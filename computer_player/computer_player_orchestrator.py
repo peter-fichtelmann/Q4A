@@ -24,6 +24,10 @@ from computer_player.moves.volleyball_crossing import VolleyballCrossing
 from computer_player.moves.volleyball_crossing_drive import VolleyballCrossingDrive
 from computer_player.moves.volleyball_block import VolleyballBlock
 from computer_player.moves.volleyball_block_drive import VolleyballBlockDrive
+from computer_player.moves.beater_get_control import BeaterGetControl
+from computer_player.moves.beater_cherry_pick_claim import BeaterCherryPickClaim
+from computer_player.moves.beater_ready_go import BeaterReadyGo
+from computer_player.moves.beater_unloaded_attack import BeaterUnloadedAttack
 from computer_player.computer_player_utility.move_around_hoop_blockage import MoveAroundHoopBlockage
 from computer_player.computer_player_utility.interception_calculator import InterceptionCalculator
 from computer_player.computer_player_utility.action_evaluator import ActionEvaluator
@@ -60,6 +64,10 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
         VolleyballCrossingDrive.name: VolleyballCrossingDrive,
         VolleyballBlock.name: VolleyballBlock,
         VolleyballBlockDrive.name: VolleyballBlockDrive,
+        BeaterGetControl.name: BeaterGetControl,
+        BeaterCherryPickClaim.name: BeaterCherryPickClaim,
+        BeaterReadyGo.name: BeaterReadyGo,
+        BeaterUnloadedAttack.name: BeaterUnloadedAttack,
     }
 
     def __init__(self,

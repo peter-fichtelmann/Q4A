@@ -214,6 +214,32 @@ class BeaterThrowDecider:
         self.pending_throws[target.id] = (dodgeball_id, beater.team)
         return True
 
+    def throw_to_point(self, process_action_logic, beater: Player, point: Vector2) -> bool:
+        """
+        Start a throw of `beater`'s dodgeball that comes to rest at `point` (e.g. to put it down for a teammate):
+        a ball thrown at speed v rolls c * v (decay_table) until it stops. Stronger than a full throw is not
+        possible, weaker than an uncharged throw neither, so far or very close points are missed.
+        Returns whether the throw started.
+        """
+        if process_action_logic.is_charging_throw(beater.id):
+            return False # already throwing
+        held_ball = self.state.balls.get(beater.has_ball) if self.state is not None and beater.has_ball else None
+        if held_ball is None:
+            return False
+        full_velocity = ProcessActionLogic.effective_throw_velocity(beater)
+        if full_velocity <= 0:
+            return False
+        # aim from where a full charge would release it; a weaker charge releases a little earlier
+        origin = ChargedThrow.release_origin(beater, held_ball.position, ChargedThrow.release_ticks(process_action_logic.state))
+        dx, dy = point.x - origin.x, point.y - origin.y
+        distance = math.hypot(dx, dy)
+        if distance == 0:
+            return False
+        table = decay_table(held_ball.deacceleration_rate)
+        strength_ratio = 1.0 if table.c is None else distance / table.c / full_velocity
+        strength_ratio = min(1.0, max(ProcessActionLogic.min_strength_ratio(beater), strength_ratio))
+        return process_action_logic.start_throw_charge(beater.id, Vector2(dx / distance, dy / distance), strength_ratio)
+
     def _teammate_in_the_way(self, beater: Player, target: Player, origin: Vector2, throw_direction: Vector2, ball) -> bool:
         """Whether a teammate of `beater` other than `target` would reflect a dodgeball thrown from `origin` along `throw_direction` before it reaches `target`."""
         if self.state is None:

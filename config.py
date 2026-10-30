@@ -374,6 +374,54 @@ class Config:
                     'hoop_switch_margin': 0.2,
                 },
             },
+            # attack beater tactics (exclusive group 'beater_tactic': at most one per team at a time)
+            'beater_get_control': { # one dodgeball: corner a loaded opponent beater, the unloaded beater catches a missed throw behind it
+                'start_probability_per_second': 0.2,
+                'cooldown': 3,
+                'max_duration': 12, # timeout
+                'max_target_distance': 15.0, # m, loaded opponent beater at most this far from the own loaded beater at the start
+                'catch_distance': 3.0, # m, catch spot of the unloaded beater behind the target on the throw line
+                'unloaded_evade_target_weight': 1.0, # the unloaded beater evades the target on the way to the catch spot
+                'loaded_evade_unloaded_opponent_weight': 1.0, # the loaded beater evades the opponent unloaded beater
+                'throw_distance': 4.0, # m, the loaded beater throws at the target this close
+                'set_distance': 1.5, # m, the catcher counts as set this close to its spot
+                'max_wait': 1.5, # game s in throw range waiting for the catcher before throwing anyway
+                'recover_duration': 4.0, # game s after the release to win the dodgeballs
+            },
+            'beater_cherry_pick_claim': { # one dodgeball: the loaded beater holds a backup spot between midline and opponent keeper zone, cherry-picks and claims the rebound
+                'start_probability_per_second': 0.2,
+                'cooldown': 3,
+                'max_duration': 20, # timeout
+                'band_margin': 1.0, # m, band from the midline + this to the opponent keeper line - this
+                'backup_distance': 4.0, # m behind the volleyball towards the own centre hoop
+                'evade_unloaded_beater_weight': 4.0, # evade unloaded opponent beaters while holding
+                'cherry_pick_distance': 2.0, # m, throw at a target this close
+                'follow_distance': 4.0, # m, follow a target this close while in the band
+                'protection_radius': 4.0, # m, no loaded opponent beater this close to the target
+                'recovery_margin': 1.0, # m, closer to the target (rebound) than every other opponent beater by this
+                'rebound_duration': 6.0, # game s after the release to get the dodgeball back
+            },
+            'beater_ready_go': { # two dodgeballs: both beaters go for an opponent beater from two sides, one throw at a time
+                'start_probability_per_second': 0.2,
+                'cooldown': 3,
+                'max_duration': 15, # timeout
+                'max_target_distance': 20.0, # m, loaded opponent beater at most this far from the own beaters (else the closest unloaded one)
+                'approach_distance': 3.0, # m, approach spots this far in front of the target
+                'side_offset': 2.0, # m, approach spots this far to both sides
+                'throw_distance': 4.0, # m, throw at the target this close
+                'evade_unloaded_beater_weight': 4.0, # evade the opponent unloaded beater (not the target)
+                'retarget': True, # after a beat, go on once against the other opponent beater
+            },
+            'beater_unloaded_attack': { # two dodgeballs before the keeper zone: one dodgeball down at the midline and guarded, the other beater tackles unloaded
+                'start_probability_per_second': 0.2,
+                'cooldown': 3,
+                'max_duration': 25, # timeout
+                'keeper_line_trigger_distance': 6.0, # m, the leading own beater at most this far before the opponent keeper line
+                'drop_offset': 1.0, # m, the dodgeball comes to rest this far before the midline (own side)
+                'guard_distance': 1.5, # m, the guard stands this far from the midline dodgeball towards the closest opponent beater
+                'protect_throw_distance': 4.0, # m, beat opponent beaters this close to the midline dodgeball
+                'own_hoop_drop_offset': 2.0, # m, hand back dodgeball comes to rest this far in front of the own centre hoop
+            },
         },
     }
 

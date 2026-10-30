@@ -57,6 +57,10 @@ class BeaterSeekerFocus(BaseStrategy):
                 return player
         return None
 
+    def uses_seeker_focus(self, team: int) -> bool:
+        """Whether `team` plays the current seeker phase with seeker focus beaters, as decided by `select` (no draw here)."""
+        return bool(self._uses_seeker_focus[team]) and self.logic.state.seeker_on_pitch
+
     def select(self, team: int) -> List[str]:
         """Ids of the team's seeker focus beaters in this step (empty before the seekers enter)."""
         state = self.logic.state
