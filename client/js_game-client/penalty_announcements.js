@@ -1,8 +1,9 @@
 // Referee calls from the server (PenaltyLogic.announcements).
 //
-// `penalty_turnover` (delay of game, stalled volleyball, third dodgeball interference):
-// the rule is drawn at the spot where it happened, in the stalled-countdown style, and
-// a voice says "<rule> - <players> back to hoops, <balls> turnover".
+// `penalty_turnover` (delay of game, stalled volleyball, third dodgeball interference,
+// illegal reset): the rule is drawn at the spot where it happened, in the stalled-countdown
+// style, and a voice says "<rule> - <players> back to hoops, <balls> turnover".
+// `reset` (first legal reset of a drive): drawn and said as "Reset used".
 // `inbounding` (volleyball out of bounds): the voice calls the inbounding team.
 
 import { Config } from './config.js';
@@ -13,6 +14,7 @@ const RULE_LABELS = {
   delay_of_game: 'Delay of game',
   stalled_volleyball: 'Stalled volleyball',
   third_dodgeball_interference: 'Third dodgeball interference',
+  illegal_reset: 'Illegal reset',
 };
 
 // Real-time ms the label stays fully visible, then how long it takes to fade out.
@@ -51,13 +53,20 @@ export function handlePenaltyTurnover(message) {
   speak(`${label} - ${calls.join(', ')}`);
 }
 
+/** Handle a `reset` message: the first legal reset of a drive. */
+export function handleReset(message) {
+  const label = 'Reset used';
+  active.push({ label, x: Number(message.x) || 0, y: Number(message.y) || 0, startMs: nowMs() });
+  speak(label);
+}
+
 /** Handle an `inbounding` message: the volleyball went out of bounds. */
 export function handleInbounding(message) {
   const team = State.teamNames[message.team];
   if (team) speak(`Inbounding ${team}`);
 }
 
-/** Draw the rule labels of recent penalty turnovers at the spots where they happened. */
+/** Draw the labels of recent referee calls (penalty turnovers, reset used) at the spots where they happened. */
 export function drawPenaltyAnnouncements(ctx, worldToScreen, xScale) {
   const now = nowMs();
   for (let i = active.length - 1; i >= 0; i--) {

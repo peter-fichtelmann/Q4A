@@ -148,6 +148,7 @@ class GameRoom:
         self.game_state.turnover_throw_block_time = Config.TURNOVER_THROW_BLOCK_TIME
         self.game_state.throw_charge_full_ticks = Config.THROW_CHARGE_FULL_TICKS
         self.game_state.stalled_turnover_tackle_immunity_time = Config.STALLED_TURNOVER_TACKLE_IMMUNITY_TIME
+        self.game_state.reset_drive_start_grace = Config.RESET_DRIVE_START_GRACE
         self.game_state.beat_attempt_time_limit = Config.BEAT_ATTEMPT_TIME_LIMIT
         self.game_state.flag_catch_continue_timer = Config.FLAG_CATCH_CONTINUE_TIMER
         self.game_state.flag_catch_continue_timer_total = Config.FLAG_CATCH_CONTINUE_TIMER

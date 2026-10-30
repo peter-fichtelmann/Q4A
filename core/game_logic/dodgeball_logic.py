@@ -161,6 +161,8 @@ class DodgeballLogic:
                 ball.velocity.x = 0
                 ball.velocity.y = 0
                 ball.possession_team = None
+                if ball.ball_type == BallType.VOLLEYBALL:
+                    ball.drive.is_loose_exempt = True # stripped by a beat: moving back is no reset
                 self.logger.info("Player %s dropped ball %s due to knockout", player.id, ball.id)
                 player.has_ball = None
             # dodgeball.possession_team = None # Only one beat at once?

@@ -225,6 +225,36 @@ class Ball:
         return copied
 
 
+@dataclass
+class VolleyballDrive:
+    """
+    Volleyball possession of one team since the latest volleyball possession of the opponents.
+
+    Holds the state of the rules bound to a drive: the protected keeper (first keeper
+    possession of the drive) and the resets (volleyball moved back across a restrictor line).
+    """
+    team: str|int|None = None                     # team of the drive, None before the first possession
+    start_time: float = 0.0                        # game time of the first possession of the drive
+    possessions: int = 0                           # pickups by the drive team since the drive started
+    keeper_has_possessed: bool = False             # whether the drive team's keeper already held the volleyball
+    protected_keeper_id: Optional[str] = None      # keeper holding the volleyball in their first possession of the drive
+    resets: int = 0                                # restrictor lines the volleyball crossed backward
+    line_sides: dict = field(default_factory=dict) # restrictor line -> 1 completely in front, -1 completely behind
+    is_loose_exempt: bool = False                  # loose volleyball made loose by a defender: its crossings are no resets
+
+    def copy(self) -> 'VolleyballDrive':
+        return VolleyballDrive(
+            team=self.team,
+            start_time=self.start_time,
+            possessions=self.possessions,
+            keeper_has_possessed=self.keeper_has_possessed,
+            protected_keeper_id=self.protected_keeper_id,
+            resets=self.resets,
+            line_sides=self.line_sides.copy(),
+            is_loose_exempt=self.is_loose_exempt,
+        )
+
+
 class VolleyBall(Ball):
     """Represents the quaffle (volleyball) in quadball."""
     def __init__(self,
@@ -237,6 +267,7 @@ class VolleyBall(Ball):
                 delay_of_game_timer: float = 0.0,
                 stalled_timer: float = 0.0,
                 time_since_carrier_tackled: float = float('inf'),
+                drive: Optional[VolleyballDrive] = None,
                 **ball_kwargs
                 ):
         super().__init__(
@@ -252,6 +283,7 @@ class VolleyBall(Ball):
         self.delay_of_game_timer = delay_of_game_timer
         self.stalled_timer = stalled_timer  # game seconds the current carrier has been held in tackles
         self.time_since_carrier_tackled = time_since_carrier_tackled  # game seconds since the carrier was last tackled
+        self.drive = drive if drive is not None else VolleyballDrive()  # possession of one team, for protected keeper and resets
 
     def copy(self) -> 'VolleyBall':
         return VolleyBall(
@@ -264,6 +296,7 @@ class VolleyBall(Ball):
             delay_of_game_timer=self.delay_of_game_timer,
             stalled_timer=self.stalled_timer,
             time_since_carrier_tackled=self.time_since_carrier_tackled,
+            drive=self.drive.copy(),
             previous_position=self.previous_position.copy(),
             velocity=self.velocity.copy(),
             deacceleration_rate=self.deacceleration_rate,

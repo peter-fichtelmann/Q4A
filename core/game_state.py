@@ -60,6 +60,7 @@ class GameState:
     stalled_turnover_tackle_immunity_time: float = 1.5         # Game seconds the player receiving a stalled volleyball turnover cannot be tackled
     is_stalled_turnover_pending: bool = False                  # True while the volleyball in turnover was turned over for being stalled
     tackle_immune_until: Dict[str, float] = field(default_factory=dict)  # player id -> game time until which the player cannot be tackled
+    reset_drive_start_grace: float = 3.0                       # Game seconds after the start of a drive in which its initiator may move the volleyball back across restrictor lines without a reset
     third_dodgeball: str = None # third dodgeball id if third dodgeball
     third_dodgeball_team: str = None # team which is assigned the third dodgeball
     potential_third_dodgeball_interference_kwargs: Dict[str, str] = field(default_factory=lambda: {'player_id': None, 'dodgeball_id': None}) # third dodgeball id and player id if potential interferenece if not beat attempt
@@ -146,6 +147,24 @@ class GameState:
         """Protect a player who just picked up a stalled volleyball turnover from tackles."""
         self.tackle_immune_until[player_id] = self.game_time + self.stalled_turnover_tackle_immunity_time
 
+    def is_in_own_keeper_zone(self, player: Player) -> bool:
+        """True while any part of the player is inside their team's keeper zone."""
+        if player.team == self.team_0:
+            return self.keeper_zone_x_0 >= player.position.x - player.radius
+        return self.keeper_zone_x_1 <= player.position.x + player.radius
+
+    def is_protected_keeper(self, player: Player) -> bool:
+        """
+        True for a keeper in their own keeper zone holding the volleyball in their first
+        possession since the latest volleyball possession of the opponents. Cannot be tackled.
+        """
+        volleyball = self.volleyball
+        if volleyball is None or player.role != PlayerRole.KEEPER or volleyball.holder_id != player.id:
+            return False
+        if volleyball.drive.protected_keeper_id != player.id:
+            return False
+        return self.is_in_own_keeper_zone(player)
+
     def update_game_time(self, dt: float) -> None:
         """Update elapsed game time."""
         self.game_time += dt
@@ -206,6 +225,7 @@ class GameState:
             stalled_turnover_tackle_immunity_time=self.stalled_turnover_tackle_immunity_time,
             is_stalled_turnover_pending=self.is_stalled_turnover_pending,
             tackle_immune_until=self.tackle_immune_until.copy(),
+            reset_drive_start_grace=self.reset_drive_start_grace,
             third_dodgeball=self.third_dodgeball,
             third_dodgeball_team=self.third_dodgeball_team,
             potential_third_dodgeball_interference_kwargs=(

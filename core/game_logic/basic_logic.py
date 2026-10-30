@@ -146,19 +146,12 @@ class BasicLogic:
         A keeper is immune while inside their own keeper zone, and the keeper of
         the possession team is also immune while the volleyball is dead.
         """
-        # TODO Add protected keeper
         keeper_0 = self.state.keeper_team_0
         keeper_1 = self.state.keeper_team_1
         if keeper_0 is not None:
-            if self.state.keeper_zone_x_0 >= keeper_0.position.x - keeper_0.radius:
-                keeper_0.dodgeball_immunity = True
-            else:
-                keeper_0.dodgeball_immunity = False
+            keeper_0.dodgeball_immunity = self.state.is_in_own_keeper_zone(keeper_0)
         if keeper_1 is not None:
-            if self.state.keeper_zone_x_1 <= keeper_1.position.x + keeper_1.radius:
-                keeper_1.dodgeball_immunity = True
-            else:
-                keeper_1.dodgeball_immunity = False
+            keeper_1.dodgeball_immunity = self.state.is_in_own_keeper_zone(keeper_1)
         volleyball = self.state.volleyball
         if volleyball is not None:
             if volleyball.is_dead:
@@ -241,6 +234,14 @@ class BasicLogic:
             ball.position.x, ball.position.y = self.get_update_position(ball, dt)
             
     
+    @staticmethod
+    def _mark_defender_deflection(ball_1: Ball, ball_2: Ball) -> None:
+        """A volleyball deflected by a dodgeball of the defending team cannot be reset until picked up again."""
+        for volleyball, dodgeball in ((ball_1, ball_2), (ball_2, ball_1)):
+            if volleyball.ball_type == BallType.VOLLEYBALL and dodgeball.ball_type == BallType.DODGEBALL:
+                if dodgeball.possession_team is not None and dodgeball.possession_team != volleyball.drive.team:
+                    volleyball.drive.is_loose_exempt = True
+
     def _check_ball_collisions(self):
         """
         Detect and resolve collisions between balls.
@@ -281,6 +282,7 @@ class BasicLogic:
                 collision_dist_sq = (ball_1.radius + ball_2.radius) ** 2
                 if dist_sq < collision_dist_sq:
                     # Collision occurred
+                    self._mark_defender_deflection(ball_1, ball_2)
                     ball_1_velocity_mag = UtilityLogic._magnitude(ball_1.velocity)
                     ball_2_velocity_mag = UtilityLogic._magnitude(ball_2.velocity)
                     if ball_1_velocity_mag == 0 and ball_2_velocity_mag == 0:
