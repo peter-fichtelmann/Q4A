@@ -44,6 +44,16 @@ class PenaltyLogic:
             'back_to_hoops': [player.role.value for player in back_to_hoops or []],
         })
 
+    def announce_reset(self, team: int, position: Vector2) -> None:
+        """
+        Queue the call of the first legal reset of a drive ("reset used").
+
+        Args:
+            team: The resetting team.
+            position: Where the volleyball crossed the restrictor line.
+        """
+        self.announcements.append({'type': 'reset', 'team': team, 'x': float(position.x), 'y': float(position.y)})
+
     def announce_inbounding(self, team: int) -> None:
         """
         Queue the call of the team inbounding an out-of-bounds volleyball.
@@ -150,6 +160,63 @@ class PenaltyLogic:
                     volleyball.delay_of_game_timer += dt * delay_velocity # less than building up due to threshold velocity
                     volleyball.delay_of_game_timer = max(0, volleyball.delay_of_game_timer) # clip to 0
                 
+
+    def _check_resets(self) -> None:
+        """
+        Count resets of the volleyball and turn over illegal ones.
+
+        The restrictor lines of the drive team are their own keeper zone line and the midline.
+        A reset is the volleyball moving from completely in front of a restrictor line to
+        completely behind it (toward the own hoops); a holder counts as part of the volleyball.
+        One reset per drive is legal and announced, the next one is an illegal reset:
+        volleyball turnover. A single move across both lines is two resets.
+
+        No resets are counted while the volleyball is dead, inbounded or in turnover, while
+        it is loose after a defender deflected or beat it loose, and right after the start of
+        a drive, while only its initiator had the volleyball (`reset_drive_start_grace`).
+        """
+        volleyball = self.state.volleyball
+        if volleyball is None:
+            return
+        drive = volleyball.drive
+        if drive.team is None:
+            return # no possession yet
+        counts = not (volleyball.is_dead or volleyball.inbounder is not None or volleyball.turnover_to_player is not None)
+        holder = self.state.players.get(volleyball.holder_id) if volleyball.holder_id is not None else None
+        if holder is None and drive.is_loose_exempt:
+            counts = False
+        if drive.possessions <= 1 and self.state.game_time - drive.start_time <= self.state.reset_drive_start_grace:
+            counts = False
+        # coordinate along the attacking direction of the drive team, larger = further forward
+        sign = 1 if drive.team == self.state.team_0 else -1
+        back = sign * volleyball.position.x - volleyball.radius
+        front = sign * volleyball.position.x + volleyball.radius
+        if holder is not None:
+            back = min(back, sign * holder.position.x - holder.radius)
+            front = max(front, sign * holder.position.x + holder.radius)
+        keeper_zone_x = self.state.keeper_zone_x_0 if drive.team == self.state.team_0 else self.state.keeper_zone_x_1
+        crossings = 0
+        for line, line_x in (('keeper_zone', keeper_zone_x), ('midline', self.state.midline_x)):
+            if back > sign * line_x:
+                side = 1
+            elif front < sign * line_x:
+                side = -1
+            else:
+                continue # on the line, keeps the side it came from
+            if counts and side == -1 and drive.line_sides.get(line) == 1:
+                crossings += 1
+            drive.line_sides[line] = side
+        if crossings == 0:
+            return
+        drive.resets += crossings
+        if drive.resets == 1:
+            self.logger.info("Reset used by team %s", drive.team)
+            self.announce_reset(drive.team, volleyball.position)
+        else:
+            self.logger.warning("Illegal reset by team %s", drive.team)
+            volleyball.possession_team = drive.team # turnover goes to the other team
+            self._designate_turnover(volleyball)
+            self.announce_turnover('illegal_reset', volleyball.position, [volleyball])
 
     def _designate_turnover(self, ball: Ball) -> None:
         """

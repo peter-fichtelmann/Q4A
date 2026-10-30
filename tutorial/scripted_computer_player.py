@@ -32,6 +32,9 @@ class ScriptedComputerPlayer(ComputerPlayer):
         """Switch the scripted behavior mode; kwargs parameterize the mode."""
         self.mode = mode
         self.mode_kwargs = kwargs
+        # a held tackle would outlive its mode otherwise (only press_keeper sets it)
+        for player in self.logic.state.players.values():
+            player.is_holding_tackle = False
         if mode != 'free_play':
             self._free_play_delegate = None
         self.logger.debug("ScriptedComputerPlayer mode set to %s %s", mode, kwargs)
@@ -95,9 +98,37 @@ class ScriptedComputerPlayer(ComputerPlayer):
     def _mode_pass_receiver(self, dt: float):
         """One teammate waits at home and catches a volleyball thrown by the trainee."""
         receiver_id = self.mode_kwargs.get('receiver_id')
-        trainee_id = self.mode_kwargs.get('trainee_id')
-        home = self.mode_kwargs.get('home')
         self._stop_all_except({receiver_id})
+        self._receive_pass(receiver_id, self.mode_kwargs.get('trainee_id'), self.mode_kwargs.get('home'))
+
+    def _mode_press_keeper(self, dt: float):
+        """
+        An enemy chaser keeps tackling the trainee keeper while they hold the volleyball,
+        a teammate waits for the pass. Used for the protected keeper demo: in their zone,
+        the keeper's first possession of the drive cannot be tackled.
+        """
+        presser_id = self.mode_kwargs.get('presser_id')
+        receiver_id = self.mode_kwargs.get('receiver_id')
+        trainee_id = self.mode_kwargs.get('trainee_id')
+        self._stop_all_except({presser_id, receiver_id})
+        self._receive_pass(receiver_id, trainee_id, self.mode_kwargs.get('home'))
+        presser = self._get_player(presser_id)
+        trainee = self._get_player(trainee_id)
+        if presser is None or trainee is None or presser.is_knocked_out:
+            return
+        if trainee.has_ball:
+            presser.is_holding_tackle = True
+            # creep into contact, so the keeper is not shoved out of position
+            dx = trainee.position.x - presser.position.x
+            dy = trainee.position.y - presser.position.y
+            close = (dx * dx + dy * dy) ** 0.5 < presser.radius + trainee.radius + 0.5
+            self._steer(presser, trainee.position.x, trainee.position.y, stop_distance=0.0, speed=0.05 if close else 0.5)
+        else:
+            presser.is_holding_tackle = False
+            self._stop(presser)
+
+    def _receive_pass(self, receiver_id, trainee_id, home):
+        """The receiver waits at home and catches (or chases down) a volleyball thrown by the trainee."""
         receiver = self._get_player(receiver_id)
         if receiver is None:
             return

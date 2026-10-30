@@ -1,7 +1,7 @@
 import logging
 import math
 from core.game_state import GameState
-from core.entities import Player, Ball, VolleyBall, DodgeBall, Vector2, PlayerRole, BallType
+from core.entities import Player, Ball, VolleyBall, VolleyballDrive, DodgeBall, Vector2, PlayerRole, BallType
 
 BASE_LOGGER = logging.getLogger('quadball.game_logic')
 
@@ -130,6 +130,7 @@ class VolleyballLogic:
                             volleyball.holder_id = player.id
                             volleyball.possession_team = player.team
                             player.has_ball = volleyball.id
+                            self.register_volleyball_possession(volleyball, player)
                             # volleyball.position = player.position
                             if volleyball.turnover_to_player is not None:
                                 volleyball.turnover_to_player = None
@@ -142,6 +143,28 @@ class VolleyballLogic:
                             break
                     else:
                         break  # Beyond pickup range, stop checking further players
+
+    def register_volleyball_possession(self, volleyball: VolleyBall, player: Player) -> None:
+        """
+        Update the drive on a volleyball pickup.
+
+        A pickup by the other team starts a new drive (resets and protected keeper start over).
+        A keeper is protected during their first possession of the drive.
+        Every pickup ends the reset exemption of a volleyball made loose by the defence.
+
+        Args:
+            volleyball: The volleyball picked up.
+            player: The player now holding it.
+        """
+        drive = volleyball.drive
+        if drive.team != player.team:
+            volleyball.drive = drive = VolleyballDrive(team=player.team, start_time=self.state.game_time)
+        drive.possessions += 1
+        drive.is_loose_exempt = False
+        drive.protected_keeper_id = None
+        if player.role == PlayerRole.KEEPER and not drive.keeper_has_possessed:
+            drive.keeper_has_possessed = True
+            drive.protected_keeper_id = player.id
 
     def _check_goals(self) -> None:
         """

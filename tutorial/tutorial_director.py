@@ -3,7 +3,7 @@ from typing import List, Optional
 
 import player_switch
 from config import Config
-from core.entities import Player, Ball, VolleyBall, Vector2, PlayerRole
+from core.entities import Player, Ball, VolleyBall, VolleyballDrive, Vector2, PlayerRole
 from core.game_logic.process_action_logic import ProcessActionLogic
 
 logger = logging.getLogger('quadball.tutorial')
@@ -126,6 +126,7 @@ class TutorialDirector:
             ball.delay_of_game_timer = 0.0
             ball.stalled_timer = 0.0
             ball.time_since_carrier_tackled = float('inf')
+            ball.drive = VolleyballDrive() # staged possessions start a fresh drive
 
     def _free_ball(self, ball: Ball, x: float, y: float):
         self._strip_ball(ball)
@@ -148,6 +149,7 @@ class TutorialDirector:
         self._teleport(ball, player.position.x, player.position.y)
         if isinstance(ball, VolleyBall):
             ball.is_dead = not alive
+            self.room.game_logic.volleyball_logic.register_volleyball_possession(ball, player)
 
     def _strip_all_balls(self):
         for ball in self.state.balls.values():
@@ -753,6 +755,49 @@ class TutorialDirector:
             return self._success()
         return []
 
+    def _setup_protected_keeper_demo(self):
+        """The trainee keeper holds the volleyball in their zone while an opponent chaser keeps tackling."""
+        events = self._swap_trainee_role(PlayerRole.KEEPER)
+        trainee = self.trainee
+        self._strip_all_balls()
+        presser = self._cpu(1 - trainee.team, PlayerRole.CHASER)
+        receiver = self._cpu(trainee.team, PlayerRole.CHASER)
+        self._park_others({p.id for p in (presser, receiver) if p is not None})
+        # forward = toward the midline, away from the own hoops
+        forward = 1 if trainee.team == self.state.team_0 else -1
+        zone_x = self.state.keeper_zone_x_0 if trainee.team == self.state.team_0 else self.state.keeper_zone_x_1
+        center_y = self.state.boundaries_y[1] / 2
+        # Deep in the zone and off the hoop line. The presser comes from the touchline,
+        # the receiver waits on the far side, so the pass does not run through the presser.
+        self._teleport(trainee, zone_x - forward * 3.0, center_y + 5.5)
+        self._give_ball(trainee, self.state.volleyball) # first possession of the drive: protected
+        home = (zone_x + forward * 4.0, center_y - 3.0)
+        if presser is not None:
+            self._teleport(presser, zone_x - forward * 3.0, center_y + 10.0)
+            self._baseline['presser_id'] = presser.id
+        if receiver is not None:
+            self._teleport(receiver, *home)
+            self._baseline['receiver_id'] = receiver.id
+        self._set_ai('press_keeper', presser_id=presser.id if presser else None,
+                     receiver_id=receiver.id if receiver else None, trainee_id=trainee.id, home=home)
+        return events
+
+    def _check_protected_keeper_demo(self):
+        trainee = self.trainee
+        volleyball = self.state.volleyball
+        if trainee is None or volleyball is None:
+            return []
+        holder = self.state.get_player(volleyball.holder_id) if volleyball.holder_id is not None else None
+        if holder is not None and holder.id == self._baseline.get('receiver_id'):
+            return self._success()
+        if (holder is not None and holder.team != trainee.team) or self._volleyball_out_of_play():
+            return self._retry()
+        if (self._phase == 0 and self._baseline.get('presser_id') in trainee.in_contact_player_ids
+                and self.state.is_protected_keeper(trainee)):
+            self._phase = 1
+            return [self._progress('tackle_blocked')]
+        return []
+
     def _setup_flag_catch_practice(self):
         """Hand the trainee their own seeker and let them run the flag runner down.
 
@@ -862,6 +907,34 @@ class TutorialDirector:
         # The designated opponent may already have collected the ball.
         holder = self.state.get_player(volleyball.holder_id) if volleyball.holder_id else None
         return holder is not None and holder.team != trainee.team
+
+    def _setup_reset_demo(self):
+        """The trainee carries the volleyball in the opponents' half: one reset is legal, the second is not."""
+        events = self._swap_trainee_role(PlayerRole.CHASER)
+        trainee = self.trainee
+        self._strip_all_balls()
+        self._park_others()
+        forward = 1 if trainee.team == self.state.team_0 else -1
+        self._teleport(trainee, self.state.midline_x + forward * 4.0, self.state.boundaries_y[1] / 2)
+        self._give_ball(trainee, self.state.volleyball)
+        self._baseline['score'] = list(self.state.score)
+        self._set_ai('idle')
+        return events
+
+    def _check_reset_demo(self):
+        trainee = self.trainee
+        volleyball = self.state.volleyball
+        if trainee is None or volleyball is None:
+            return []
+        drive = volleyball.drive
+        if drive.team == trainee.team and drive.resets >= 2:
+            return self._success() # illegal reset: the volleyball is turned over
+        if self.state.score != self._baseline.get('score') or self._volleyball_out_of_play():
+            return self._retry()
+        if self._phase == 0 and drive.team == trainee.team and drive.resets == 1:
+            self._phase = 1
+            return [self._progress('reset_used')]
+        return []
 
     def _setup_oob_demo(self):
         events = self._swap_trainee_role(PlayerRole.CHASER)

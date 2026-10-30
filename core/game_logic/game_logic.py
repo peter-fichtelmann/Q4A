@@ -156,6 +156,7 @@ class GameLogic:
 
             self.dodgeball_logic._check_third_dodgeball(dt)
             self.penalty_logic._check_delay_of_game(dt)
+            self.penalty_logic._check_resets()
             
             # Check pitch boundaries
             self.boundary_logic._enforce_pitch_boundaries() # at least after free ways and position updates
@@ -229,6 +230,7 @@ class GameLogic:
             ('volleyball._check_goals', self.volleyball_logic, '_check_goals'),
             ('dodgeball._check_third_dodgeball', self.dodgeball_logic, '_check_third_dodgeball'),
             ('penalty._check_delay_of_game', self.penalty_logic, '_check_delay_of_game'),
+            ('penalty._check_resets', self.penalty_logic, '_check_resets'),
             ('boundary._enforce_pitch_boundaries', self.boundary_logic, '_enforce_pitch_boundaries'),
         ]
 

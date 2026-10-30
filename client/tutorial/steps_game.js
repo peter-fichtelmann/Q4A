@@ -182,6 +182,30 @@ function midlineX() {
     return config ? config.PITCH_LENGTH / 2 : 30;
 }
 
+// The trainee's teammate of `role` closest to them (the others sit parked at the edge).
+function nearestTeammateRect(role, pad = 1.2) {
+    const me = trainee();
+    if (!me || !me.position) return null;
+    let best = null;
+    let bestDistance = Infinity;
+    A.findPlayers((p) => p.id !== me.id && p.team === me.team && p.role === role && p.position).forEach((p) => {
+        const distance = Math.hypot(p.position.x - me.position.x, p.position.y - me.position.y);
+        if (distance < bestDistance) {
+            best = p;
+            bestDistance = distance;
+        }
+    });
+    return best ? A.playerRect(best.id, pad) : null;
+}
+
+// Full-height band on the trainee's own keeper zone line.
+function ownKeeperLineRect() {
+    const config = A.config();
+    const zoneX = ownKeeperZoneX();
+    if (!config || zoneX === null) return null;
+    return A.worldBoxRect(zoneX - 0.5, 0, zoneX + 0.5, config.PITCH_WIDTH);
+}
+
 // Anchor for the pass step: the ball until the trainee holds it, then the receiver.
 function passAnchor() {
     const me = trainee();
@@ -500,12 +524,7 @@ const sections = [
             },
             {
                 id: 'pitch_keeper_lines',
-                anchor: () => {
-                    const config = A.config();
-                    const zoneX = ownKeeperZoneX();
-                    if (!config || zoneX === null) return null;
-                    return A.worldBoxRect(zoneX - 0.5, 0, zoneX + 0.5, config.PITCH_WIDTH);
-                },
+                anchor: () => ownKeeperLineRect(),
                 text: ['Behind this line lies keeper territory.', 'In their zone, keepers shrug off dodgeballs.'],
                 interaction: 'next',
             },
@@ -534,6 +553,27 @@ const sections = [
                 },
                 success: {
                     text: ['Ball is alive again — that is the restart.', 'The keeper carries it back into play.'],
+                },
+            },
+            {
+                id: 'protected_keeper',
+                scenario: 'protected_keeper_demo',
+                anchor: () => traineeRect(1.2),
+                quip: QUIPS.must,
+                text: ['Ball in hand, in your zone, your first touch', 'since they had it: you are a protected keeper!'],
+                interaction: 'server',
+                hint: { afterMs: 20000, text: (ctx) => (ctx.isTouch
+                    ? 'Face your chaser and tap the right side to pass.'
+                    : 'Face your chaser and click (or Space) to pass.') },
+                progressUpdates: {
+                    tackle_blocked: {
+                        text: ['See? Their tackles cannot stop you.', 'Now pass to your chaser.'],
+                        anchor: () => nearestTeammateRect('chaser'),
+                    },
+                    retry: { hint: 'They got the ball — try again, and pass away from them.' },
+                },
+                success: {
+                    text: ['Only your first touch is protected, and only in', 'your zone. Get it back later and you can be tackled.'],
                 },
             },
             {
@@ -582,6 +622,26 @@ const sections = [
                         ? ['Too slow — the referee handed the ball', 'to the other team. That is a delay turnover!']
                         : ['That is hustle! Keep the game flowing', 'or the referee takes the ball away.']),
                     quip: (ctx) => (ctx.outcome === 'turnover' ? QUIPS.moving : undefined),
+                },
+            },
+            {
+                id: 'reset',
+                scenario: 'reset_demo',
+                anchor: () => midlineRect(),
+                quip: QUIPS.stepByStep,
+                text: ['Carrying or throwing the ball back over the midline', 'or into your keeper zone is a reset. Try it!'],
+                interaction: 'server',
+                hint: { afterMs: 20000, text: 'Run back toward your own hoops until you are fully across the midline.' },
+                progressUpdates: {
+                    reset_used: {
+                        text: ['Reset used! One per possession of your team.', 'Mischief: now run into your keeper zone.'],
+                        anchor: () => ownKeeperLineRect(),
+                    },
+                    retry: { hint: 'Keep the ball on the pitch — try again.' },
+                },
+                success: {
+                    text: ['Illegal reset: the second one is a turnover.', 'Spend your one reset wisely.'],
+                    quip: QUIPS.meow,
                 },
             },
             {

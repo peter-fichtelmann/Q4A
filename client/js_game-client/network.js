@@ -7,7 +7,7 @@ import { ensureButtons, showForbidden } from './player_switch.js';
 import { ensureClaimButton, updateClaimButton } from './claim.js';
 import * as Audio from './audio.js';
 import { ensureSettingsButton, applyPauseState, sendThrowAssist } from './settings.js';
-import { handlePenaltyTurnover, handleInbounding } from './penalty_announcements.js';
+import { handlePenaltyTurnover, handleInbounding, handleReset } from './penalty_announcements.js';
 
 function getNowMs() {
   return (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
@@ -128,6 +128,8 @@ export function handleMessage(message) {
     handlePenaltyTurnover(message);
   } else if (message.type === 'inbounding') {
     handleInbounding(message);
+  } else if (message.type === 'reset') {
+    handleReset(message);
   } else if (message.type === 'team_names') {
     if (Array.isArray(message.team_names)) State.teamNames = message.team_names;
   } else if (message.type === 'game_paused') {

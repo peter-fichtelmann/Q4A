@@ -75,6 +75,12 @@ export function findPlayer(predicate) {
     return null;
 }
 
+export function findPlayers(predicate) {
+    if (!gameReady()) return [];
+    const players = GC().State.gameState.players || {};
+    return Object.values(players).filter(predicate);
+}
+
 export function playerRect(playerId, padMeters = 1.0) {
     const player = getPlayer(playerId);
     if (!player || !player.position) return null;
