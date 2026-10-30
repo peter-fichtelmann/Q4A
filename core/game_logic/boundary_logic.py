@@ -201,10 +201,9 @@ class BoundaryLogic:
         Create and enforce a free zone around the inbounder and volleyball.
         
         Ensures opponents cannot interfere with the inbounding player by:
-        - Moving nearby players away from the inbounder (priority)
-        - Moving nearby players away from the volleyball (secondary)
-        - Removing velocity component toward the inbounder/ball
-        - Adding small perpendicular velocity if players would deadlock
+        - Pushing nearby players away from the inbounder (priority), see _push_away
+        - Pushing nearby players away from the volleyball (secondary)
+        - Sidestepping players caught between inbounder and volleyball (deadlock)
         
         Free zone radius: 4× player radius (approximate)
         
@@ -223,59 +222,45 @@ class BoundaryLogic:
         if not inbounding_player:
             return
         
-        # Track players that need to be moved and their movement vectors
-        players_to_move = {}
-        normals_players_to_move = {}
-        
+        # unit normals of the players pushed away from the inbounding player
+        pushed_normals = {}
+
         # Check players too close to inbounding player
-        # for other_id, distance in self._get_sorted_distances(inbounding_player.id).items():
         for other_id, distance in self.state.squared_distances_player_player.get(inbounding_player.id, []):
             other_player = self.state.players.get(other_id)
             if other_player is None:
                 continue
             if distance < (4 * (other_player.radius)) ** 2:
-                move_away_speed = other_player.max_speed
-                move_vector, normal = self._calculate_move_away_vector(inbounding_player, other_player, dt, move_away_speed)
-                if move_vector is not None:
-                    players_to_move[other_id] = move_vector
-                    normals_players_to_move[other_id] = normal
+                normal = self._push_away(inbounding_player, other_player, 4 * other_player.radius, dt)
+                if normal is not None:
+                    pushed_normals[other_id] = normal
             else:
                 break
-        
+
         # Check players too close to volleyball (but prioritize moving away from inbounding player)
-        # for other_id, distance in self._get_sorted_distances(volleyball.id).items():
         for other_id, distance in self.state.squared_distances_ball_player.get(volleyball.id, []):
             if other_id != inbounding_player.id:
                 other_player = self.state.players[other_id]
                 if distance < (4 * (other_player.radius)) ** 2:
-                    # Only move away from volleyball if not already moving away from inbounding player
-                    move_away_speed = other_player.max_speed
-                    move_vector, normal = self._calculate_move_away_vector(volleyball, other_player, dt, move_away_speed)
-                    if move_vector is not None:
-                        if players_to_move.get(other_id) is not None:
-                            move_vector_existing = players_to_move[other_id]
-                            normal_existing = normals_players_to_move[other_id]
-                            # if normals in opposite direction, add smell perpendicular vector to avoid deadlock
-                            similar_orientation = (normal.x * normal_existing.y - normal.y * normal_existing.x)**2 < 0.15
-                            opposite_direction = (normal.x * normal_existing.x + normal.y * normal_existing.y) < 0
-                            # print((normal.x * normal_existing.y - normal.y * normal_existing.x)**2)
-                            # print('normals:', normal.x, normal.y, normal_existing.x, normal_existing.y)
-                            # print(similar_orientation, opposite_direction)
-                            if similar_orientation and opposite_direction: # same direction
-                                # add small perpendicular vector with random direction to previous move vector
-                                sign = random.choice([-1, 1])
-                                move_vector.x = move_vector_existing.x + sign * normal_existing.y * move_away_speed * dt * 0.5
-                                move_vector.y = move_vector_existing.y + sign * -normal_existing.x * move_away_speed * dt * 0.5
-                                self.logger.debug("Added perpendicular vector to avoid deadlock for player %s during inbounding free way", other_id)
-                            else:
-                                continue
-                        players_to_move[other_id]= move_vector
+                    normal_existing = pushed_normals.get(other_id)
+                    if normal_existing is None:
+                        self._push_away(volleyball, other_player, 4 * other_player.radius, dt)
+                        continue
+                    normal = Vector2(other_player.position.x - volleyball.position.x, other_player.position.y - volleyball.position.y)
+                    normal_mag = UtilityLogic._magnitude(normal)
+                    if normal_mag == 0:
+                        continue
+                    cross = (normal.x * normal_existing.y - normal.y * normal_existing.x) / normal_mag
+                    dot = normal.x * normal_existing.x + normal.y * normal_existing.y
+                    if cross ** 2 < 0.15 and dot < 0:
+                        # caught between inbounder and volleyball, the two pushes would cancel: step aside,
+                        # to the side the player already is on so the direction stays the same from tick to tick
+                        sign = (1 if cross > 0 else -1) if cross != 0 else random.choice([-1, 1])
+                        side = Vector2(sign * normal_existing.y, sign * -normal_existing.x)
+                        self._push_along(other_player, side, 0.5 * other_player.max_speed, dt)
+                        self.logger.debug("Sidestep to avoid deadlock for player %s during inbounding free way", other_id)
                 else:
                     break
-        
-        # Apply all movements
-        for player_id, move_vector in players_to_move.items():
-            self._shift_player(self.state.players[player_id], move_vector.x, move_vector.y)
 
     def _making_alive_keeper_free_way(self, dt: float) -> None:
         """
@@ -307,10 +292,7 @@ class BoundaryLogic:
             if other_player is None:
                 continue
             if distance < (4 * (other_player.radius)) ** 2:
-                move_away_speed = other_player.max_speed
-                move_vector, normal = self._calculate_move_away_vector(keeper, other_player, dt, move_away_speed)
-                if move_vector is not None:
-                    self._shift_player(other_player, move_vector.x, move_vector.y)
+                self._push_away(keeper, other_player, 4 * other_player.radius, dt)
             else:
                 break
 
@@ -338,66 +320,62 @@ class BoundaryLogic:
             if distance < (4 * (other_player.radius)) ** 2:
                 if other_player.role != PlayerRole.BEATER or other_player.is_knocked_out:
                     continue
-                move_away_speed = other_player.max_speed
-                move_vector, _ = self._calculate_move_away_vector(claiming_beater, other_player, dt, move_away_speed)
-                if move_vector is not None:
-                    self._shift_player(other_player, move_vector.x, move_vector.y)
+                self._push_away(claiming_beater, other_player, 4 * other_player.radius, dt)
             else:
                 break
 
 
-    def _calculate_move_away_vector(self, move_free_entity, move_away_entity, dt: float, move_away_speed: float) -> tuple[Optional[Vector2], Optional[Vector2]]:
+    def _push_away(self, move_free_entity, move_away_entity: Player, zone_radius: float, dt: float) -> Optional[Vector2]:
         """
-        Calculate the movement vector to move an entity away from another entity.
-        
-        Used for free way creation during inbounding. Computes the vector that will:
-        - Push the entity away along the line between them (normal vector)
-        - Remove any velocity component toward the fixed entity
-        - Apply maximum move away speed in the normal direction
-        - Add small random jitter to prevent deadlock situations
-        
+        Push a player out of the free zone around another entity, through its velocity.
+
+        The outward speed grows with the depth inside the zone: zero at the zone edge and
+        the player's max speed from half the zone radius inwards. A player at the edge only
+        stops approaching, nobody is shoved at full speed for touching the zone, and a
+        player walking into it settles at its edge instead of bouncing in and out. As the
+        push sets the velocity (not only the position), the sent velocity matches the
+        motion and clients extrapolate it smoothly instead of snapping every update.
+
         Args:
-            move_free_entity: The entity creating the free zone (inbounder/keeper)
-            move_away_entity: The entity that needs to move away
+            move_free_entity: The entity creating the free zone (inbounder/keeper/claiming beater/volleyball)
+            move_away_entity: The player that needs to move away
+            zone_radius: Radius of the free zone around move_free_entity (centre to centre)
             dt: Delta game time since last frame in seconds
-            move_away_speed: Maximum speed to move away at
-            
+
         Returns:
-            Tuple of (move_vector, normal) where:
-                - move_vector: The position offset to apply (scaled by dt)
-                - normal: The unit normal from fixed entity to moving entity
-            Returns (None, None) if entities are at same position (division by zero)
+            The unit normal from the free entity to the player, or None if the player is
+            outside the zone or both are at the same position.
         """
-        # push player away from the entity
         normal = Vector2(
             move_away_entity.position.x - move_free_entity.position.x,
             move_away_entity.position.y - move_free_entity.position.y
         )
         normal_mag = UtilityLogic._magnitude(normal)
         if normal_mag == 0:
-            self.logger.warning("Zero normal magnitude in inbounding free way (entities at same position)")
-            return None, None
+            self.logger.warning("Zero normal magnitude in free way (entities at same position)")
+            return None
+        if normal_mag >= zone_radius:
+            return None
         normal.x /= normal_mag
         normal.y /= normal_mag
-        # take into account the other player's velocity and movement this frame so no "unnatural movement" occurs
-        dot_other = move_away_entity.velocity.x * normal.x + move_away_entity.velocity.y * normal.y
-        other_velocity_along_normal = Vector2(normal.x * dot_other, normal.y * dot_other)
-        other_velocity_perpendicular = Vector2(
-            move_away_entity.velocity.x - other_velocity_along_normal.x,
-            move_away_entity.velocity.y - other_velocity_along_normal.y
-        )
-        move_away_entity.velocity.x = other_velocity_perpendicular.x
-        move_away_entity.velocity.y = other_velocity_perpendicular.y
-        # add small jitter factor to avoid deadlocks between several _inbounding_free_way calls
-        jitter_factor_x = random.uniform(0.95, 1.05) # radians
-        jitter_factor_y = random.uniform(0.95, 1.05)
-        move_away_vector = Vector2(
-            (normal.x * move_away_speed - other_velocity_along_normal.x) * jitter_factor_x,
-            (normal.y * move_away_speed - other_velocity_along_normal.y) * jitter_factor_y
-        )
-        # self.logger.debug("Calculated move away vector (%s, %s) for player %s to move away from entity %s during inbounding free way", move_away_vector.x, move_away_vector.y, move_away_entity.id, move_free_entity.id)
-        # self.logger.debug("other velocity along normal: (%s, %s), other velocity perpendicular: (%s, %s)", other_velocity_along_normal.x, other_velocity_along_normal.y, other_velocity_perpendicular.x, other_velocity_perpendicular.y)
-        return Vector2(move_away_vector.x * dt, move_away_vector.y * dt), normal
+        depth_ratio = min(1.0, (zone_radius - normal_mag) / (0.5 * zone_radius))
+        self._push_along(move_away_entity, normal, depth_ratio * move_away_entity.max_speed, dt)
+        return normal
+
+    def _push_along(self, player: Player, direction: Vector2, speed: float, dt: float) -> None:
+        """
+        Raise the player's velocity along a unit direction to at least speed.
+
+        Positions are already integrated this tick, so the player is also shifted by the
+        velocity change times dt, as if it had moved with the new velocity all tick.
+        """
+        velocity_along = player.velocity.x * direction.x + player.velocity.y * direction.y
+        if velocity_along >= speed:
+            return # already moving away fast enough
+        delta = speed - velocity_along
+        player.velocity.x += direction.x * delta
+        player.velocity.y += direction.y * delta
+        self._shift_player(player, direction.x * delta * dt, direction.y * delta * dt)
 
     # def _move_away(self, move_free_entity, move_away_entity, dt: float, move_away_speed: float) -> None:
     #     """
