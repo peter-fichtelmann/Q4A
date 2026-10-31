@@ -239,6 +239,13 @@ class Config:
         'dodgeball_assigner_kwargs': { # DodgeballAssigner
             'missed_throw_lane_margin': 0.5, # m; a thrown dodgeball with no opponent this close to its path (+ radii) is fetched by the throwing team right away (None: only once dead)
         },
+        'dodgeball_pass_fetch_kwargs': { # DodgeballPassFetch: a loaded beater passes to its unloaded teammate and fetches a free dodgeball close to it (None: off)
+            'fetch_distance': 6.0, # m, free dodgeball at most this far from the passer
+            'carrier_distance_ratio': 0.5, # in defence the fetch distance is this times the passer's distance to the volleyball carrier (at most fetch_distance)
+            'max_pass_distance': 12.0, # m, teammate at most this far from the passer
+            'reach_margin': 0.5, # game s, the passer reaches the free dodgeball at least this much before its teammate and every opponent beater
+            'max_duration': 6.0, # game s, timeout
+        },
         'beater_throw_threshold_volleyball_holder': 5, # distance in m for beater to throw at volleyball holder
         'beater_throw_threshold_loaded_beater': 4, # distance in m for beater to throw at loaded opponent beater
         'charged_throw_kwargs': { # throws are charged (Config.THROW_CHARGE_TIME_REAL) before they leave

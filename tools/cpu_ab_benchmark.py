@@ -96,6 +96,8 @@ class LogCounter(logging.Handler):
             self.counts[(self._player_team(args[0]), 'cherry picks')] += 1
         elif msg.startswith('Beater %s protects carrier'):
             self.counts[(self._player_team(args[0]), 'carrier protections')] += 1
+        elif msg.startswith('Pass and fetch ended'):
+            self.counts[(args[0], f'pass and fetch:{args[1]}')] += 1
         elif msg.startswith('Move ended'):
             name, team, status, reason = args[:4]
             self.counts[(team, f'move {name}:{status}:{reason}')] += 1
@@ -261,6 +263,9 @@ def main_cli():
         for key in sorted(t):
             if key.startswith('move '):
                 print(f'    {key[5:]}: {t[key]}')
+        for key in sorted(t):
+            if key.startswith('pass and fetch'):
+                print(f'    {key}: {t[key]}')
 
 
 if __name__ == '__main__':

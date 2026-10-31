@@ -214,6 +214,24 @@ class BeaterThrowDecider:
         self.pending_throws[target.id] = (dodgeball_id, beater.team)
         return True
 
+    def pass_to(self, process_action_logic, beater: Player, receiver: Player) -> bool:
+        """
+        Start a full-strength charged throw of `beater`'s dodgeball at its moving teammate `receiver`, who picks it up.
+        Not if another teammate would reflect it on the way (`teammate_block_margin`, 0 if None). Returns whether the throw started.
+        """
+        if process_action_logic.is_charging_throw(beater.id):
+            return False # already throwing
+        held_ball = self.state.balls.get(beater.has_ball) if self.state is not None and beater.has_ball else None
+        if held_ball is None:
+            return False
+        release_tick = ChargedThrow.release_ticks(process_action_logic.state)
+        origin = ChargedThrow.release_origin(beater, held_ball.position, release_tick)
+        throw_direction = ThrowDirector.get_throw_direction_moving_receiver(beater, receiver, origin, release_tick=release_tick)
+        margin = self.teammate_block_margin if self.teammate_block_margin is not None else 0.0
+        if self._teammate_in_the_way(beater, receiver, origin, throw_direction, held_ball, margin):
+            return False
+        return process_action_logic.start_throw_charge(beater.id, throw_direction)
+
     def throw_to_point(self, process_action_logic, beater: Player, point: Vector2) -> bool:
         """
         Start a throw of `beater`'s dodgeball that comes to rest at `point` (e.g. to put it down for a teammate):
@@ -240,10 +258,16 @@ class BeaterThrowDecider:
         strength_ratio = min(1.0, max(ProcessActionLogic.min_strength_ratio(beater), strength_ratio))
         return process_action_logic.start_throw_charge(beater.id, Vector2(dx / distance, dy / distance), strength_ratio)
 
-    def _teammate_in_the_way(self, beater: Player, target: Player, origin: Vector2, throw_direction: Vector2, ball) -> bool:
-        """Whether a teammate of `beater` other than `target` would reflect a dodgeball thrown from `origin` along `throw_direction` before it reaches `target`."""
+    def _teammate_in_the_way(self, beater: Player, target: Player, origin: Vector2, throw_direction: Vector2, ball,
+                             margin: Optional[float] = None) -> bool:
+        """
+        Whether a teammate of `beater` other than `target` would reflect a dodgeball thrown from `origin` along `throw_direction`
+        before it reaches `target` (closer than radii + `margin`, default `teammate_block_margin`).
+        """
         if self.state is None:
             return False
+        if margin is None:
+            margin = self.teammate_block_margin
         speed = math.hypot(throw_direction.x, throw_direction.y)
         if speed == 0:
             return False
@@ -265,7 +289,7 @@ class BeaterThrowDecider:
             along = x * ux + y * uy
             if along <= 0 or along >= target_distance:
                 continue
-            if abs(x * uy - y * ux) < player.radius + ball_radius + self.teammate_block_margin:
+            if abs(x * uy - y * ux) < player.radius + ball_radius + margin:
                 return True
         return False
 

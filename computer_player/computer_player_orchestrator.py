@@ -11,6 +11,7 @@ from computer_player.diamond_attack import DiamondAttackBeater, DiamondAttackCha
 from computer_player.hoop_defence import HoopDefenceBeater, HoopDefenceChaserKeeper
 from computer_player.box_defence import BoxDefenceChaserKeeper
 from computer_player.dodgeball_assigner import DodgeballAssigner
+from computer_player.dodgeball_pass_fetch import DodgeballPassFetch
 from computer_player.seeker_director import SeekerDirector
 from computer_player.dodgeball_dodger import DodgeballDodger
 from computer_player.cherry_picker import CherryPicker
@@ -51,7 +52,8 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
         1. asks the VolleyballPossessionCalculator which team possesses the volleyball (attack) and derives
            events (goal, turnover) of the actual possession,
         2. ends moves whose stop criteria are met and samples new moves for the attack and defence team,
-        3. runs the base strategies (chasers+keeper and beaters, for attack and defence) for all CPU players
+        3. lets a loaded beater pass to its unloaded teammate and fetch a free dodgeball close to it (DodgeballPassFetch),
+           runs the base strategies (chasers+keeper and beaters, for attack and defence) for all CPU players
            that no move controls, and sends the contester of a loose volleyball after it,
         4. runs the moves for their players, and the seeker director,
         5. lets CPU players about to be hit by a dodgeball sidestep it.
@@ -86,6 +88,7 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
                  bludger_control_kwargs: Optional[Dict] = None,
                  beater_throw_kwargs: Optional[Dict] = None,
                  dodgeball_assigner_kwargs: Optional[Dict] = None,
+                 dodgeball_pass_fetch_kwargs: Optional[Dict] = None, # DodgeballPassFetch; None: off
                  seeker_kwargs: Optional[Dict] = None,
                  beater_seeker_focus_kwargs: Optional[Dict] = None,
                  intercept_margin: Optional[float] = None, # game seconds; None: only the fastest player and the contester go for a loose volleyball
@@ -177,6 +180,10 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
         self.seeker_director = SeekerDirector(state, **(seeker_kwargs or {}))
         self.beater_seeker_focus = BeaterSeekerFocus(self.logic, beater_throw_decider, logger=self.logger, **(beater_seeker_focus_kwargs or {}))
         self.dodgeball_dodger = DodgeballDodger(self.logic, logger=self.logger, **(dodge_kwargs or {}))
+        self.dodgeball_pass_fetch = None if dodgeball_pass_fetch_kwargs is None else DodgeballPassFetch(
+            self.logic, self.interception_calculator, beater_throw_decider, self.dodgeball_assigner, self.beater_seeker_focus,
+            logger=self.logger, **dodgeball_pass_fetch_kwargs
+        )
 
         # moves
         self.move_specs: List[MoveSpec] = []
@@ -229,6 +236,11 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
             move_controlled_ids |= move.controlled_player_ids(ctx)
         steerable_ids = [player.id for player in self.cpu_players if player.id not in move_controlled_ids]
         steerable_id_set = set(steerable_ids)
+        if self.dodgeball_pass_fetch is not None:
+            pass_fetch_ids = self._profile_call('orchestrator.dodgeball_pass_fetch', self.dodgeball_pass_fetch, ctx, steerable_id_set)
+            if pass_fetch_ids:
+                steerable_ids = [player_id for player_id in steerable_ids if player_id not in pass_fetch_ids]
+                steerable_id_set -= pass_fetch_ids
 
         assigned_beater_ids = self._profile_call('orchestrator.dodgeball_assigner', self.dodgeball_assigner, steerable_id_set)
         # beaters with a seeker focus play the seeker game instead of the base beater strategies
