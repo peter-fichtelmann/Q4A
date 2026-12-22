@@ -62,6 +62,16 @@ class StepContext:
     # where the volleyball will be caught during a pass in flight (its position otherwise), and by whom
     anticipated_volleyball_position: Optional[Vector2] = None
     anticipated_carrier_id: Optional[str] = None
+    # team -> whether it plays against the anticipated volleyball (skill level); a missing team does
+    anticipation: Dict[int, bool] = field(default_factory=dict)
+
+    def anticipates(self, team: int) -> bool:
+        """Whether `team` plays against where a pass in flight will be caught, instead of where the volleyball is."""
+        return self.anticipation.get(team, True)
+
+    def anticipated_position_for(self, team: int) -> Optional[Vector2]:
+        """The anticipated volleyball position if `team` anticipates, else None."""
+        return self.anticipated_volleyball_position if self.anticipates(team) else None
 
 
 class BaseStrategy(ABC):

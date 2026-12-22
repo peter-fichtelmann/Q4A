@@ -94,7 +94,7 @@ class BeaterCherryPickClaim(BeaterTactic):
 
     def backup_spot(self, ctx: StepContext) -> Vector2:
         """`backup_distance` behind the volleyball towards the own centre hoop, x clamped into the band."""
-        volleyball_position = ctx.anticipated_volleyball_position
+        volleyball_position = ctx.anticipated_position_for(self.team)
         if volleyball_position is None:
             volleyball_position = self.logic.state.volleyball.position
         hoop = self.own_centre_hoop().position

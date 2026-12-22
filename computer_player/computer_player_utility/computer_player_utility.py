@@ -9,6 +9,7 @@ from core.game_logic.utility_logic import UtilityLogic
 from core.game_logic.process_action_logic import ProcessActionLogic
 from computer_player.computer_player_utility.kinematics import TICK_DT, decay_table, first_throw_tick, player_position_at
 from computer_player.computer_player_utility.interception_calculator import InterceptionCalculator
+from computer_player.skill import DEFAULT_SKILLS, TeamSkill
 
 
 class ChargedThrow:
@@ -167,6 +168,10 @@ class BeaterThrowDecider:
     reflected and loses its possession, so the beat fails. A beater does not throw if a teammate,
     moved on with its velocity until the dodgeball passes it, is closer to the throw line before the
     target than its radius + the dodgeball radius + this margin.
+
+    Skill levels (`skills`, per team): the distance of the two distance checks gets the decision noise
+    'beater_throw_distance', a throw is only started once its check has held for the team's reaction time,
+    and throws at players get the team's aim error.
     """
     def __init__(
             self,
@@ -176,10 +181,14 @@ class BeaterThrowDecider:
             keep_last_dodgeball: bool = False,
             last_dodgeball_threat_distance: float = 8.0,
             teammate_block_margin: Optional[float] = None, # m; None: teammates in the way are ignored
+            skills: Optional[Dict[int, TeamSkill]] = None, # per team; None: no handicap
             ):
         """Store squared distance thresholds used by beater throw checks."""
+        self.throw_threshold_volleyball_holder = throw_threshold_volleyball_holder
+        self.throw_threshold_loaded_beater = throw_threshold_loaded_beater
         self.squared_throw_threshold_volleyball_holder = throw_threshold_volleyball_holder**2
         self.squared_throw_threshold_loaded_beater = throw_threshold_loaded_beater**2
+        self.skills = skills or DEFAULT_SKILLS
         self.state = state
         self.keep_last_dodgeball = keep_last_dodgeball
         self.squared_last_dodgeball_threat_distance = last_dodgeball_threat_distance**2
@@ -209,7 +218,7 @@ class BeaterThrowDecider:
         throw_direction = ThrowDirector.get_throw_direction_moving_receiver(beater, target, origin, release_tick=release_tick)
         if self.teammate_block_margin is not None and self._teammate_in_the_way(beater, target, origin, throw_direction, held_ball):
             return False
-        if not process_action_logic.start_throw_charge(beater.id, throw_direction):
+        if not process_action_logic.start_throw_charge(beater.id, self.skills[beater.team].aim(throw_direction)):
             return False
         self.pending_throws[target.id] = (dodgeball_id, beater.team)
         return True
@@ -230,7 +239,7 @@ class BeaterThrowDecider:
         margin = self.teammate_block_margin if self.teammate_block_margin is not None else 0.0
         if self._teammate_in_the_way(beater, receiver, origin, throw_direction, held_ball, margin):
             return False
-        return process_action_logic.start_throw_charge(beater.id, throw_direction)
+        return process_action_logic.start_throw_charge(beater.id, self.skills[beater.team].aim(throw_direction))
 
     def throw_to_point(self, process_action_logic, beater: Player, point: Vector2) -> bool:
         """
@@ -319,19 +328,24 @@ class BeaterThrowDecider:
         """Return True when holder is throwable, not already thrown at and inside holder range threshold."""
         if volleyball_holder.dodgeball_immunity or self._is_targeted(volleyball_holder):
             return False
-        squared_distance = UtilityLogic._squared_distance(beater.position, volleyball_holder.position)
-        if squared_distance <= self.squared_throw_threshold_volleyball_holder:
-            return True
-        return False
+        return self._in_throw_range(beater, volleyball_holder, self.throw_threshold_volleyball_holder, self.squared_throw_threshold_volleyball_holder)
     
     def should_throw_at_loaded_beater(self, beater: Player, loaded_beater: Player) -> bool:
         """Return True when a loaded opposing beater is not already thrown at and within throw range."""
         if self._is_targeted(loaded_beater):
             return False
-        squared_distance = UtilityLogic._squared_distance(beater.position, loaded_beater.position)
-        if squared_distance <= self.squared_throw_threshold_loaded_beater:
-            return True
-        return False
+        return self._in_throw_range(beater, loaded_beater, self.throw_threshold_loaded_beater, self.squared_throw_threshold_loaded_beater)
+
+    def _in_throw_range(self, beater: Player, target: Player, threshold: float, squared_threshold: float) -> bool:
+        """Whether `beater` throws at `target` by its distance, as its team judges it (decision noise) and after its reaction time."""
+        skill = self.skills[beater.team]
+        squared_distance = UtilityLogic._squared_distance(beater.position, target.position)
+        noise = skill.noise('beater_throw_distance', (beater.id, target.id))
+        if noise:
+            in_range = math.sqrt(squared_distance) + noise <= threshold
+        else:
+            in_range = squared_distance <= squared_threshold
+        return skill.reacted('beater_throw', (beater.id, target.id), in_range)
 
 
 class ThrowDirector:
@@ -495,6 +509,10 @@ class ScoreAttempter:
     a 90° shot may take the risk of the plain threshold, a 20° shot only about a third (sin 20° = 0.34).
     Risk is 1 - score in the 'beam' model, and 1 / (1 + exp(margin / `shot_risk_time_scale`)) in the
     'time_margin' model. Among the hoops, the one exceeding its required score the most is shot at.
+
+    Skill levels (`skills`, per team): `attempt` judges the time margins with the decision noise
+    'shot_time_margin' ('time_margin' model only) and shoots once a shot has been good enough for the team's
+    reaction time; `shoot` adds the team's aim error. Shooting range and `min_shot_angle` stay exact.
     """
     def __init__(self,
                  interception_calculator: InterceptionCalculator,
@@ -508,9 +526,11 @@ class ScoreAttempter:
                  angle_scaled_risk: bool = False,
                  shot_risk_time_scale: float = 0.5,
                  shoot_standing: Optional[float] = None, # m; for hoops closer than this the shooter stops running (no stick input) for the charge, margins and aim assume it; None: never
+                 skills: Optional[Dict[int, TeamSkill]] = None, # per team; None: no handicap
                  logger: Optional[logging.Logger] = None):
         """Store the interception model and the shot thresholds."""
         self.interception_calculator = interception_calculator
+        self.skills = skills or DEFAULT_SKILLS
         self.process_action_logic = process_action_logic
         # only consider scoring on hoops within this squared distance from the volleyball, since far shots are unlikely to be good opportunities
         self.score_squared_max_distance = score_squared_max_distance
@@ -640,14 +660,17 @@ class ScoreAttempter:
             return False
         # get hoop whose score exceeds its required score the most (lowest chance of being intercepted for its angle)
         hoops_by_id = {hoop.id: hoop for hoop in attack_hoops}
+        skill = self.skills[volleyball_holder.team]
         excess_dict = {}
         for hoop_id, score in intercepting_scores_dict.items():
             hoop = hoops_by_id[hoop_id]
+            if self.use_time_margin:
+                score = skill.noisy('shot_time_margin', score, (volleyball_holder.id, hoop_id)) # as the team judges it
             excess_dict[hoop_id] = score - self.required_score(hoop.position.x - volleyball.position.x, hoop.position.y - volleyball.position.y)
         best_hoop_id = max(excess_dict, key=excess_dict.get)
         best_score = intercepting_scores_dict[best_hoop_id]
         good_enough = excess_dict[best_hoop_id] >= 0 if self.use_time_margin else excess_dict[best_hoop_id] > 0
-        if good_enough:
+        if skill.reacted('shoot', volleyball_holder.id, good_enough):
             return self.shoot(volleyball, volleyball_holder, hoops_by_id[best_hoop_id], best_score)
         return False
 
@@ -655,7 +678,7 @@ class ScoreAttempter:
         """Start a full-strength charged shot at `hoop`. Returns False if the throw is refused (e.g. right after receiving a turnover ball)."""
         # aim from the held ball at the release, which is offset from the holder's centre by about the player radius
         origin = self._release_origin(volleyball, volleyball_holder, hoop, ChargedThrow.release_ticks(self.process_action_logic.state))
-        throw_direction = Vector2(hoop.position.x - origin.x, hoop.position.y - origin.y)
+        throw_direction = self.skills[volleyball_holder.team].aim(Vector2(hoop.position.x - origin.x, hoop.position.y - origin.y))
         if self._stands_for(volleyball, hoop):
             # stop running for the charge (the orchestrator's hold_input_while_charging keeps it); a shooter running on
             # bumps into a hoop defender and releases short of the predicted point, straight into that defender
@@ -676,6 +699,8 @@ class PassOption:
     time_margin: Optional[float] = None # game seconds the ball arrives before the fastest defender could reach it ('time_margin' model)
     strength_ratio: float = 1.0 # charge of the throw; below 1 only for very short passes that arrive earlier that way
     catch_time: Optional[float] = None # game seconds from now (charge + flight) until the ball reaches the receiver (analytic motion model)
+    origin: Optional[Vector2] = None # where the ball leaves the passer
+    throw_speed: Optional[float] = None # speed of the ball at the release
 
 
 class PassEvaluator:
@@ -691,6 +716,9 @@ class PassEvaluator:
             game seconds before the fastest defender could reach it (analytic motion model).
             With `active_receiver`, the receiver runs to the ball like the defenders do, instead of
             keeping its stick input.
+
+    Skill levels (`skills`, per team): `is_safe` judges the time margin with the decision noise
+    'pass_time_margin', and `throw` adds the team's aim error (never through the own hoops).
     """
     def __init__(self,
                  interception_calculator: InterceptionCalculator,
@@ -698,9 +726,11 @@ class PassEvaluator:
                  interception_model: str = 'beam',
                  pass_time_margin: float = 0.5,
                  time_margin_cap: float = 3.0,
-                 active_receiver: bool = False):
+                 active_receiver: bool = False,
+                 skills: Optional[Dict[int, TeamSkill]] = None): # per team; None: no handicap
         """Store the interception model and the evade weight of the position penalty."""
         self.interception_calculator = interception_calculator
+        self.skills = skills or DEFAULT_SKILLS
         self.passing_evade_vector_position_penalty_weight = passing_evade_vector_position_penalty_weight
         self.use_time_margin = interception_model == 'time_margin' and Config.MOTION_MODEL == 'analytic'
         self.pass_time_margin = pass_time_margin
@@ -710,7 +740,9 @@ class PassEvaluator:
     def is_safe(self, pass_option: PassOption, beam_threshold: float, strict: bool = False) -> bool:
         """Whether the pass is safe enough: time margin model, or the beam score against the caller's threshold."""
         if self.use_time_margin:
-            return pass_option.time_margin >= self.pass_time_margin
+            # as the passing team (the receiver's) judges it
+            team = self.interception_calculator.logic.state.players[pass_option.receiver_id].team
+            return self.skills[team].noisy('pass_time_margin', pass_option.time_margin, pass_option.receiver_id) >= self.pass_time_margin
         if strict:
             return pass_option.interception_score > beam_threshold
         return pass_option.interception_score >= beam_threshold
@@ -789,10 +821,25 @@ class PassEvaluator:
             mag_moving_entity_velocity=throw_velocity,
         )
         return PassOption(receiver.id, throw_direction, predicted_receiver_position, interception_score, time_margin,
-                          strength_ratio=strength_ratio, catch_time=catch_time)
+                          strength_ratio=strength_ratio, catch_time=catch_time, origin=origin, throw_speed=throw_velocity)
 
-    @staticmethod
-    def throw(process_action_logic, volleyball_holder: Player, pass_option: PassOption) -> bool:
+    def throw(self, process_action_logic, volleyball_holder: Player, pass_option: PassOption) -> bool:
         """Start the charged throw of `pass_option`. Returns False if refused (e.g. right after receiving a turnover ball, or already throwing)."""
         return process_action_logic.start_throw_charge(
-            volleyball_holder.id, pass_option.throw_direction, pass_option.strength_ratio)
+            volleyball_holder.id, self._aimed_direction(volleyball_holder, pass_option), pass_option.strength_ratio)
+
+    def _aimed_direction(self, volleyball_holder: Player, pass_option: PassOption) -> Vector2:
+        """The pass direction with the aim error of the passer's team; the exact direction if the error would send the ball through the own hoops."""
+        direction = pass_option.throw_direction
+        aimed = self.skills[volleyball_holder.team].aim(direction)
+        if aimed is direction:
+            return direction
+        magnitude = math.hypot(aimed.x, aimed.y)
+        if magnitude == 0 or pass_option.origin is None or not pass_option.throw_speed:
+            return aimed
+        state = self.interception_calculator.logic.state
+        own_hoops = [hoop for hoop in state.hoops.values() if hoop.team == volleyball_holder.team]
+        throw_velocity = Vector2(aimed.x / magnitude * pass_option.throw_speed, aimed.y / magnitude * pass_option.throw_speed)
+        if InterceptionCalculator.throw_through_hoop(ChargedThrow.released_ball(state.volleyball, pass_option.origin), throw_velocity, own_hoops):
+            return direction
+        return aimed

@@ -29,6 +29,16 @@
         <div class="room-board">
             <section class="board-column">
                 <h2 id="teamAName" class="team-name">Team A</h2>
+                <div id="teamASkill" class="cpu-skill" role="group" data-team="0"
+                     aria-label="Skill level of this team's computer controlled players"
+                     title="Sets the skill level of this team's computer controlled players">
+                    <span class="cpu-skill-label">Computer skill</span>
+                    <div class="cpu-skill-options">
+                        <button type="button" class="cpu-skill-btn" data-level="low" aria-pressed="false">Low</button>
+                        <button type="button" class="cpu-skill-btn" data-level="medium" aria-pressed="false">Medium</button>
+                        <button type="button" class="cpu-skill-btn" data-level="high" aria-pressed="false">High</button>
+                    </div>
+                </div>
                 <div id="teamASlots" class="slot-grid"></div>
             </section>
 
@@ -39,6 +49,16 @@
 
             <section class="board-column">
                 <h2 id="teamBName" class="team-name">Team B</h2>
+                <div id="teamBSkill" class="cpu-skill" role="group" data-team="1"
+                     aria-label="Skill level of this team's computer controlled players"
+                     title="Sets the skill level of this team's computer controlled players">
+                    <span class="cpu-skill-label">Computer skill</span>
+                    <div class="cpu-skill-options">
+                        <button type="button" class="cpu-skill-btn" data-level="low" aria-pressed="false">Low</button>
+                        <button type="button" class="cpu-skill-btn" data-level="medium" aria-pressed="false">Medium</button>
+                        <button type="button" class="cpu-skill-btn" data-level="high" aria-pressed="false">High</button>
+                    </div>
+                </div>
                 <div id="teamBSlots" class="slot-grid"></div>
             </section>
         </div>

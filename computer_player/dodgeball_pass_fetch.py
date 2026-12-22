@@ -131,7 +131,9 @@ class DodgeballPassFetch:
             return None
         squared_fetch_distance = self.squared_fetch_distance
         if ctx.attack_team is not None and ctx.attack_team != team:
-            carrier_position = ctx.anticipated_volleyball_position
+            carrier_position = ctx.anticipated_position_for(team)
+            if carrier_position is None:
+                carrier_position = state.volleyball.position
         else:
             carrier_position = None
         opponent_beater_ids = self.beater_ids[1 - team]

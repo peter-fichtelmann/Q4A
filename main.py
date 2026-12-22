@@ -126,7 +126,10 @@ class GameRoom:
         self.slot_assignments: Dict[str, Optional[str]] = self._build_slot_assignments()
         # Display names of team 0 and team 1, editable in the room lobby.
         self.team_names: List[str] = list(DEFAULT_TEAM_NAMES)
-        
+        # Skill level of the computer players of team 0 and team 1 (a key of
+        # skill_kwargs['levels']), set in the room lobby, also while a game runs.
+        self.cpu_skill: List[str] = [Config.COMPUTER_PLAYER_DEFAULT_SKILL] * 2
+
         # Game state for this room
         self.game_state = GameState()
         self.game_state.boundaries_x = [0, Config.PITCH_LENGTH]
@@ -694,6 +697,7 @@ async def websocket_lobby(websocket: WebSocket):
                     "players": room.lobby_players(),
                     "slots": room.slot_assignments,
                     "team_names": room.team_names,
+                    "cpu_skill": room.cpu_skill,
                     "tutorial": room.is_tutorial,
                 })
             
@@ -731,6 +735,7 @@ async def websocket_lobby(websocket: WebSocket):
                         "players": room.lobby_players(),
                         "slots": room.slot_assignments,
                         "team_names": room.team_names,
+                        "cpu_skill": room.cpu_skill,
                     })
                     # Notify other lobby connections in the room about the new player
                     await broadcast_lobby(room, {
@@ -739,6 +744,7 @@ async def websocket_lobby(websocket: WebSocket):
                         "players": room.lobby_players(),
                         "slots": room.slot_assignments,
                         "team_names": room.team_names,
+                        "cpu_skill": room.cpu_skill,
                     })
                 else:
                     await websocket.send_json({
@@ -771,6 +777,7 @@ async def websocket_lobby(websocket: WebSocket):
                     "players": room.lobby_players(),
                     "slots": room.slot_assignments,
                     "team_names": room.team_names,
+                    "cpu_skill": room.cpu_skill,
                 })
 
             elif message_type == "set_room_slot":
@@ -804,6 +811,7 @@ async def websocket_lobby(websocket: WebSocket):
                     "players": room.lobby_players(),
                     "slots": room.slot_assignments,
                     "team_names": room.team_names,
+                    "cpu_skill": room.cpu_skill,
                 })
 
                 if room.game_started:
@@ -895,6 +903,7 @@ async def websocket_lobby(websocket: WebSocket):
                             "players": room.lobby_players(),
                             "slots": room.slot_assignments,
                             "team_names": room.team_names,
+                            "cpu_skill": room.cpu_skill,
                         })
 
             elif message_type == "update_team_name":
@@ -924,9 +933,45 @@ async def websocket_lobby(websocket: WebSocket):
                     "players": room.lobby_players(),
                     "slots": room.slot_assignments,
                     "team_names": room.team_names,
+                    "cpu_skill": room.cpu_skill,
                 })
                 if room.game_started:
                     await broadcast_to_room(room, {"type": "team_names", "team_names": room.team_names})
+
+            elif message_type == "set_cpu_skill":
+                # Skill level of one team's computer players. Anyone in the room may set it
+                # for either team, before and during the game.
+                room_id = message.get("room_id")
+                player_id = message.get("player_id")
+                team = message.get("team")
+                level = message.get("level")
+                room = lobby_manager.get_room(room_id)
+
+                if not room:
+                    await websocket.send_json({"type": "update_failed", "error": "Room not found", "field": "cpu_skill"})
+                    continue
+                if player_id not in room.players:
+                    await websocket.send_json({"type": "update_failed", "error": "Player not found in room", "field": "cpu_skill"})
+                    continue
+                # type checks first: JSON may carry 1.0, true or a list here
+                if type(team) is not int or team not in (0, 1):
+                    await websocket.send_json({"type": "update_failed", "error": "Invalid team", "field": "cpu_skill"})
+                    continue
+                if not isinstance(level, str) or level not in Config.COMPUTER_PLAYER_KWARGS['skill_kwargs']['levels']:
+                    await websocket.send_json({"type": "update_failed", "error": "Invalid computer skill level", "field": "cpu_skill"})
+                    continue
+
+                room.cpu_skill[team] = level
+                if room.computer_player is not None:
+                    room.computer_player.set_skill(team, level)
+                await broadcast_lobby(room, {
+                    "type": "players_updated",
+                    "room_id": room_id,
+                    "players": room.lobby_players(),
+                    "slots": room.slot_assignments,
+                    "team_names": room.team_names,
+                    "cpu_skill": room.cpu_skill,
+                })
 
             elif message_type == "start_game":
                 # Room creator requests to start the game
@@ -1087,6 +1132,7 @@ async def websocket_lobby(websocket: WebSocket):
                         room.game_logic,
                         computer_player_log_level=Config.COMPUTER_PLAYER_LOG_LEVEL,
                         logger_name=room.room_jsonl_logger.computer_player_logger_name,
+                        skill_levels=list(room.cpu_skill),
                         **Config.COMPUTER_PLAYER_KWARGS
                     )
 

@@ -1,10 +1,11 @@
 import logging
 import math
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from core.entities import Player, PlayerRole, Vector2
 from core.game_logic.game_logic import GameLogic
 from computer_player.computer_player_utility.kinematics import TICK_DT, decay_table
+from computer_player.skill import DEFAULT_SKILLS, TeamSkill
 
 
 class DodgeballDodger:
@@ -18,16 +19,21 @@ class DodgeballDodger:
 
     A dodgeball is a threat while nobody holds it and it still belongs to the throwing team
     (it loses its possession team when it slows down to dead or is reflected).
+
+    Skill levels (`skills`, per team): a team sidesteps only its `dodge_probability` share of the throws
+    that would hit, decided once per player and throw (TeamSkill.dodges) when the throw first threatens the player.
     """
     def __init__(self,
                  logic: GameLogic,
                  dodge_horizon: Optional[float] = None, # game seconds; None: no dodging
                  dodge_buffer: float = 0.3, # m added to the hit distance (player radius + ball radius)
+                 skills: Optional[Dict[int, TeamSkill]] = None, # per team; None: no handicap
                  logger: Optional[logging.Logger] = None):
         """Store the dodge horizon and buffer."""
         self.logic = logic
         self.dodge_horizon = dodge_horizon
         self.dodge_buffer = dodge_buffer
+        self.skills = skills or DEFAULT_SKILLS
         self.logger = logger or logging.getLogger("computer_player")
 
     def __call__(self, players: List[Player]) -> None:
@@ -39,6 +45,9 @@ class DodgeballDodger:
             if dodgeball.holder_id is None and dodgeball.possession_team is not None
             and (dodgeball.velocity.x != 0 or dodgeball.velocity.y != 0)
         ]
+        for team, skill in self.skills.items():
+            # the next throw of a dodgeball is decided anew
+            skill.forget_dodgeballs({dodgeball.id for dodgeball in threats if dodgeball.possession_team != team})
         if not threats:
             return
         for player in players:
@@ -48,7 +57,8 @@ class DodgeballDodger:
                 if dodgeball.possession_team == player.team:
                     continue
                 dodge_direction = self._dodge_direction(player, dodgeball)
-                if dodge_direction is not None:
+                if dodge_direction is not None and self.skills[player.team].dodges(player.id, dodgeball.id):
+                    self.logger.debug("Player %s dodges dodgeball %s", player.id, dodgeball.id)
                     player.direction = dodge_direction
                     break
 
@@ -63,7 +73,6 @@ class DodgeballDodger:
         if abs(lateral) > player.radius + dodgeball.radius + self.dodge_buffer:
             return None
         side = 1.0 if lateral >= 0 else -1.0
-        self.logger.debug("Player %s dodges dodgeball %s arriving in %.2f s", player.id, dodgeball.id, arrival_time)
         return Vector2(-uy * side, ux * side)
 
 

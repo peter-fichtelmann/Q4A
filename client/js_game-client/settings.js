@@ -111,7 +111,7 @@ function buildPanel() {
   viewLabel.appendChild(el('span', '', 'Broadcast camera (3D view, key V)'));
   card.appendChild(viewLabel);
 
-  const lobbyBtn = el('button', BTN_CSS, 'Change game room (teams & positions)');
+  const lobbyBtn = el('button', BTN_CSS, 'Change game room (teams, positions & computer skill)');
   lobbyBtn.addEventListener('click', showLobby);
   card.appendChild(lobbyBtn);
 

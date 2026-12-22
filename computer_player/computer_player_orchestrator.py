@@ -33,6 +33,7 @@ from computer_player.computer_player_utility.move_around_hoop_blockage import Mo
 from computer_player.computer_player_utility.interception_calculator import InterceptionCalculator
 from computer_player.computer_player_utility.action_evaluator import ActionEvaluator
 from computer_player.computer_player_utility.computer_player_utility import BeaterThrowDecider, PassEvaluator, ScoreAttempter
+from computer_player.skill import LevelSpec, TeamSkill, build_team_skills
 
 
 @dataclass
@@ -57,6 +58,11 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
            that no move controls, and sends the contester of a loose volleyball after it,
         4. runs the moves for their players, and the seeker director,
         5. lets CPU players about to be hit by a dodgeball sidestep it.
+
+    Skill levels: each team has a TeamSkill (`skills`, from `skill_levels` and `skill_kwargs`) that the deciding
+    components look up by the team of the acting player: decision noise, reaction time, dodge probability,
+    aim error and anticipation. The volleyball possession (which team attacks) is shared by both teams and
+    never gets noise. `set_skill` changes a team's level during the game.
     """
     MOVE_CLASSES: Dict[str, type] = {
         VolleyballShift.name: VolleyballShift,
@@ -96,6 +102,8 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
                  charged_throw_kwargs: Optional[Dict] = None, # charged throws: 'unaware_ticks' (InterceptionCalculator.charge_unaware_ticks)
                  action_evaluator_kwargs: Optional[Dict] = None, # ActionEvaluator, decision_model 'rules' (default) or 'value'
                  moves: Optional[Dict[str, Dict]] = None,
+                 skill_levels: Optional[List[LevelSpec]] = None, # level of team 0 and team 1: a name of skill_kwargs['levels'] or a dict of level fields over 'high'; None: 'high' for both
+                 skill_kwargs: Optional[Dict] = None, # TeamSkill: 'levels', 'decision_noise', 'noise_hold_time'
                  beater_throw_threshold_volleyball_holder: float = 5,
                  beater_throw_threshold_loaded_beater: float = 4,
                  computer_player_log_level: int = logging.INFO,
@@ -107,6 +115,7 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
         hoop_defence_kwargs = hoop_defence_kwargs or {}
         box_defence_kwargs = box_defence_kwargs or {}
         state = self.logic.state
+        self.skills: Dict[int, TeamSkill] = build_team_skills(skill_levels, skill_kwargs)
 
         volleyball_radius = state.volleyball.radius if state.volleyball is not None else 0
         # per team, around the team's own hoops
@@ -128,22 +137,24 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
             throw_threshold_volleyball_holder=beater_throw_threshold_volleyball_holder,
             throw_threshold_loaded_beater=beater_throw_threshold_loaded_beater,
             state=state,
+            skills=self.skills,
             **(bludger_control_kwargs or {}),
             **(beater_throw_kwargs or {})
         )
         self.score_attempter = ScoreAttempter(
             self.interception_calculator,
             self.logic.process_action_logic,
+            skills=self.skills,
             logger=self.logger,
             **(scoring_kwargs or {})
         )
-        self.pass_evaluator = PassEvaluator(self.interception_calculator, **(passing_kwargs or {}))
+        self.pass_evaluator = PassEvaluator(self.interception_calculator, skills=self.skills, **(passing_kwargs or {}))
         self.dodgeball_assigner = DodgeballAssigner(self.logic, self.interception_calculator, logger=self.logger, **(dodgeball_assigner_kwargs or {}))
 
         # base strategies
         self.diamond_attack_chaser_keeper = DiamondAttackChaserKeeper(
             self.logic, move_around_hoop_blockages, self.score_attempter, self.pass_evaluator,
-            logger=self.logger, **diamond_attack_kwargs.get('chaser_keeper', {})
+            skills=self.skills, logger=self.logger, **diamond_attack_kwargs.get('chaser_keeper', {})
         )
         chaser_keeper_kwargs = diamond_attack_kwargs.get('chaser_keeper', {})
         self.action_evaluator = ActionEvaluator(
@@ -164,7 +175,7 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
         self.hoop_defence_beater = HoopDefenceBeater(
             self.logic, beater_throw_decider, logger=self.logger, **hoop_defence_kwargs.get('beater', {})
         )
-        cherry_picker = CherryPicker(self.logic, beater_throw_decider, logger=self.logger, **(cherry_pick_kwargs or {}))
+        cherry_picker = CherryPicker(self.logic, beater_throw_decider, skills=self.skills, logger=self.logger, **(cherry_pick_kwargs or {}))
         self.diamond_attack_beater.cherry_picker = cherry_picker
         self.hoop_defence_beater.cherry_picker = cherry_picker
         self.box_defence_chaser_keeper = BoxDefenceChaserKeeper(
@@ -179,7 +190,7 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
         self.defence_chaser_keeper_strategies: Dict[int, BaseStrategy] = {}
         self.seeker_director = SeekerDirector(state, **(seeker_kwargs or {}))
         self.beater_seeker_focus = BeaterSeekerFocus(self.logic, beater_throw_decider, logger=self.logger, **(beater_seeker_focus_kwargs or {}))
-        self.dodgeball_dodger = DodgeballDodger(self.logic, logger=self.logger, **(dodge_kwargs or {}))
+        self.dodgeball_dodger = DodgeballDodger(self.logic, skills=self.skills, logger=self.logger, **(dodge_kwargs or {}))
         self.dodgeball_pass_fetch = None if dodgeball_pass_fetch_kwargs is None else DodgeballPassFetch(
             self.logic, self.interception_calculator, beater_throw_decider, self.dodgeball_assigner, self.beater_seeker_focus,
             logger=self.logger, **dodgeball_pass_fetch_kwargs
@@ -203,10 +214,17 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
         self._previous_possession_team: Optional[int] = None # actual possession, not the prediction for a loose volleyball
         self._previous_score: List[int] = list(state.score)
 
+    def set_skill(self, team: int, level: LevelSpec) -> None:
+        """Change the skill level of `team`'s computer players (a level name or a dict of level fields over 'high')."""
+        self.skills[team].set_level(level)
+        self.logger.info("CPU skill: team=%s level=%s", team, level)
+
     def make_move(self, dt: float, cpu_player_ids: List[str]):
         """Run one decision cycle for all controlled players."""
         self._bind_cpu_players(cpu_player_ids)
         self.game_time += dt
+        for skill in self.skills.values():
+            skill.begin_step(self.game_time)
         self.beater_throw_decider.update_pending_throws(self.logic.state)
         possession = self._profile_call('orchestrator.possession_calculator', self.possession_calculator, dt)
         possession_team = self._actual_possession_team()
@@ -226,6 +244,7 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
             rosters=self.rosters,
             anticipated_volleyball_position=anticipated_position,
             anticipated_carrier_id=anticipated_carrier_id,
+            anticipation={team: skill.anticipation for team, skill in self.skills.items()},
         )
         self._select_defence_strategy(ctx)
         self._profile_call('orchestrator.update_moves', self._update_moves, ctx)
@@ -285,12 +304,12 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
         return self.interception_calculator.predict_entity_position(volleyball, catch_time), carrier_id
 
     def _steer_contester(self, possession: VolleyballPossession, steerable_id_set: set) -> None:
-        """The other team's fastest player races for a loose volleyball it can nearly reach first, overriding its base strategy."""
+        """The other team's fastest player races for a loose volleyball it can nearly reach first, overriding its base strategy (not without anticipation, skill level)."""
         contester_id = possession.contester_id
         if contester_id is None or contester_id not in steerable_id_set:
             return
         contester = self.logic.state.players[contester_id]
-        if contester.is_knocked_out:
+        if contester.is_knocked_out or not self.skills[contester.team].anticipation:
             return
         aim = possession.contester_intercepting_position
         contester.direction = Vector2(aim.x - contester.position.x, aim.y - contester.position.y)
@@ -337,7 +356,8 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
         The deadline is when the throwing team's fastest chaser/keeper gets the volleyball (the receiver)
         or when the volleyball passes one of the defending team's hoops (a shot), whichever is first.
         Every steerable defender that reaches the volleyball at most `intercept_margin` game seconds
-        after the deadline runs to its interception point.
+        after the deadline runs to its interception point, if its team anticipates (skill level) and
+        after the team's reaction time.
         """
         if self.intercept_margin is None or possession.interception_times is None:
             return
@@ -357,7 +377,11 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
             player = state.players[player_id]
             if player.team == throwing_team or player_id not in steerable_id_set or player.is_knocked_out:
                 continue
-            if time <= deadline + self.intercept_margin:
+            skill = self.skills[player.team]
+            if not skill.anticipation:
+                continue
+            # goes for it once it could reach it for the team's reaction time
+            if skill.reacted('intercept', player_id, time <= deadline + self.intercept_margin):
                 aim = self.interception_calculator.get_aim_position(player, volleyball, time)
                 player.direction = Vector2(aim.x - player.position.x, aim.y - player.position.y)
 

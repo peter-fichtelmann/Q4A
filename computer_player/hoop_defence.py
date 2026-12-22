@@ -51,9 +51,13 @@ class HoopDefenceChaserKeeper(BaseStrategy):
         self.between_hoops_fraction = between_hoops_fraction
         self.stable_hoop_assignment = stable_hoop_assignment
 
-    def reference_position(self, ctx: StepContext) -> Vector2:
-        """Volleyball position the defence positions against: where it will be caught with `anticipate_volleyball`."""
-        if self.anticipate_volleyball and ctx.anticipated_volleyball_position is not None:
+    def anticipates(self, ctx: StepContext, team: int) -> bool:
+        """Whether `team` defends against the anticipated volleyball: `anticipate_volleyball` and the team's skill level."""
+        return self.anticipate_volleyball and ctx.anticipates(team)
+
+    def reference_position(self, ctx: StepContext, team: int) -> Vector2:
+        """Volleyball position the defence of `team` positions against: where it will be caught if the team anticipates."""
+        if self.anticipates(ctx, team) and ctx.anticipated_volleyball_position is not None:
             return ctx.anticipated_volleyball_position
         return self.logic.state.volleyball.position
 
@@ -66,7 +70,7 @@ class HoopDefenceChaserKeeper(BaseStrategy):
         volleyball = self.logic.state.volleyball
         defence_hoops = ctx.rosters[team].own_hoops
         controlled_id_set = set(controlled_ids)
-        reference_position = self.reference_position(ctx)
+        reference_position = self.reference_position(ctx, team)
 
         volleyball_hoop_distances = {
             hoop.id: (reference_position.x - hoop.position.x) ** 2 + (reference_position.y - hoop.position.y) ** 2
@@ -88,7 +92,7 @@ class HoopDefenceChaserKeeper(BaseStrategy):
                     for hoop in defence_hoops:
                         chaser_hoop_squared_distances[hoop.id][player.id] = (player.position.x - hoop.position.x) ** 2 + (player.position.y - hoop.position.y) ** 2
         self.chasers_action(sorted_hoop_distances, chaser_hoop_squared_distances, volleyball, ctx.dt, team, controlled_id_set,
-                            reference_position if self.anticipate_volleyball else None)
+                            reference_position if self.anticipates(ctx, team) else None)
 
     def chasers_action(self, sorted_hoop_distances, chaser_hoop_squared_distances, volleyball: VolleyBall, dt: float, team: int, controlled_id_set: set,
                        reference_position: Optional[Vector2] = None):
@@ -272,10 +276,11 @@ class HoopDefenceBeater(BaseStrategy):
         defence_beaters = [player for player in self.logic.state.players.values() if player.team == team and player.role == PlayerRole.BEATER]
         attack_players = [player for player in self.logic.state.players.values() if player.team != team]
         volleyball_position = volleyball.position
-        if self.anticipate_volleyball and ctx.anticipated_volleyball_position is not None:
+        anticipates = ctx.anticipates(team) # skill level
+        if self.anticipate_volleyball and anticipates and ctx.anticipated_volleyball_position is not None:
             volleyball_position = ctx.anticipated_volleyball_position
         receiver = None
-        if self.throw_at_receiver and volleyball.holder_id is None and not volleyball.is_dead and ctx.anticipated_carrier_id is not None:
+        if self.throw_at_receiver and anticipates and volleyball.holder_id is None and not volleyball.is_dead and ctx.anticipated_carrier_id is not None:
             receiver = self.logic.state.players[ctx.anticipated_carrier_id]
             if receiver.team == team or receiver.is_knocked_out:
                 receiver = None

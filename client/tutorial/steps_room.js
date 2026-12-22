@@ -87,6 +87,14 @@ const sections = [
                 interaction: 'next',
             },
             {
+                id: 'cpu_skill',
+                anchor: () => domRect('#teamBSkill'),
+                text: ['Here you set how good the computer', 'players of each team are.'],
+                interaction: 'next',
+                // Part of the explanation rather than help for someone stuck, so it shows at once.
+                hint: { afterMs: 1, text: 'Anyone in the room can change it, also during a game: settings menu (⚙).' },
+            },
+            {
                 id: 'choose_slot',
                 anchor: () => domRect(`.slot-box[data-slot-id="${TARGET_SLOT}"]`),
                 extraHighlight: () => domRect('.player-card.me'),
