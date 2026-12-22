@@ -460,6 +460,26 @@ class TutorialDirector:
         self._set_ai('hold_positions', targets=targets)
         return events
 
+    def _setup_camera_demo(self):
+        """Controls: something to look at while the client shows the broadcast camera.
+
+        The same gathering as the switch demo (own line-up around the trainee near the
+        midline), but switching stays off: `start_scenario` only enables it by scenario
+        name. There is nothing to check: the step is completed on the client, which
+        knows which view is on screen.
+        """
+        events = self._setup_player_switch_demo()
+        # A teammate carries the volleyball: a held ball to look at, and none lying next
+        # to the trainee to pick up and draw referee calls with while trying the camera.
+        trainee = self.trainee
+        chasers = [player for player in self._cpu_players()
+                   if player.team == trainee.team and player.role == PlayerRole.CHASER]
+        if chasers and self.state.volleyball is not None:
+            carrier = min(chasers, key=lambda player: (player.position.x - trainee.position.x) ** 2
+                          + (player.position.y - trainee.position.y) ** 2)
+            self._give_ball(carrier, self.state.volleyball)
+        return events
+
     def _own_hoops(self, team: int) -> List:
         return [hoop for hoop in self.state.hoops.values() if hoop.team == team]
 

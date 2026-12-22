@@ -70,10 +70,14 @@ export async function setBroadcast(enabled, { remember = true } = {}) {
   return true;
 }
 
-/** The tutorial explains what the top-down picture shows, so it always uses that one. */
+/**
+ * The tutorial explains what the top-down picture shows, so it stays in that one, except
+ * in the steps that teach the broadcast camera (they set State.view.tutorialUnlocked).
+ * Trying the camera there is not a choice for later games, so it is not remembered.
+ */
 export function toggleBroadcast() {
-  if (State.isTutorial) return Promise.resolve(false);
-  return setBroadcast(!wantBroadcast);
+  if (State.isTutorial && !State.view.tutorialUnlocked) return Promise.resolve(isBroadcast());
+  return setBroadcast(!wantBroadcast, { remember: !State.isTutorial });
 }
 
 /** Bring up the view the player chose in an earlier game. Call once the initial state is in. */
