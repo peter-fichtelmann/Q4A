@@ -141,10 +141,10 @@ class Config:
                 # noise_scale: factor of the decision noise (a number, or {variable: factor} with 0 for the others)
                 # dodge_probability: share of the opponent dodgeball throws that are sidestepped, decided once per player and throw
                 # aim_error_deg: standard deviation of the angle error of shots, passes and beats
-                # reaction_time: game seconds a chance to shoot, pass, beat or intercept has to last before it is taken
+                # reaction_time: game seconds a chance to shoot, pass, beat or intercept has to last before it is taken (0 for all levels: every level decides at each computer player step)
                 # anticipation: play against where a pass in flight will be caught (incl. interception runs, contesting a loose volleyball, tackle support)
-                'low': {'noise_scale': 1.0, 'dodge_probability': 0.0, 'aim_error_deg': 4.0, 'reaction_time': 1.5, 'anticipation': False},
-                'medium': {'noise_scale': 0.5, 'dodge_probability': 0.5, 'aim_error_deg': 2.0, 'reaction_time': 0.75, 'anticipation': True},
+                'low': {'noise_scale': 1.2, 'dodge_probability': 0.0, 'aim_error_deg': 4.0, 'reaction_time': 0.0, 'anticipation': False},
+                'medium': {'noise_scale': 0.6, 'dodge_probability': 0.5, 'aim_error_deg': 2.0, 'reaction_time': 0.0, 'anticipation': True},
                 'high': {'noise_scale': 0.0, 'dodge_probability': 1.0, 'aim_error_deg': 0.0, 'reaction_time': 0.0, 'anticipation': True},
             },
         },
