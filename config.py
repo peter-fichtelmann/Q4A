@@ -383,9 +383,9 @@ class Config:
             },
             # attack beater tactics (exclusive group 'beater_tactic': at most one per team at a time)
             'beater_get_control': { # one dodgeball: corner a loaded opponent beater, the unloaded beater catches a missed throw behind it
-                'start_probability_per_second': 0.2,
+                'start_probability_per_second': 0.1,
                 'cooldown': 3,
-                'max_duration': 12, # timeout
+                'max_duration': 20, # timeout
                 'max_target_distance': 15.0, # m, loaded opponent beater at most this far from the own loaded beater at the start
                 'catch_distance': 3.0, # m, catch spot of the unloaded beater behind the target on the throw line
                 'unloaded_evade_target_weight': 1.0, # the unloaded beater evades the target on the way to the catch spot
@@ -396,7 +396,7 @@ class Config:
                 'recover_duration': 4.0, # game s after the release to win the dodgeballs
             },
             'beater_cherry_pick_claim': { # one dodgeball: the loaded beater holds a backup spot between midline and opponent keeper zone, cherry-picks and claims the rebound
-                'start_probability_per_second': 0.2,
+                'start_probability_per_second': 0.1,
                 'cooldown': 3,
                 'max_duration': 20, # timeout
                 'band_margin': 1.0, # m, band from the midline + this to the opponent keeper line - this
@@ -409,9 +409,9 @@ class Config:
                 'rebound_duration': 6.0, # game s after the release to get the dodgeball back
             },
             'beater_ready_go': { # two dodgeballs: both beaters go for an opponent beater from two sides, one throw at a time
-                'start_probability_per_second': 0.2,
+                'start_probability_per_second': 0.1,
                 'cooldown': 3,
-                'max_duration': 15, # timeout
+                'max_duration': 20, # timeout
                 'max_target_distance': 20.0, # m, loaded opponent beater at most this far from the own beaters (else the closest unloaded one)
                 'approach_distance': 3.0, # m, approach spots this far in front of the target
                 'side_offset': 2.0, # m, approach spots this far to both sides
