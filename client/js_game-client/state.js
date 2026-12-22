@@ -7,7 +7,8 @@ export const State = {
   // WebGL canvas of the broadcast view, under `canvas`; hidden in the top-down view.
   canvas3d: null,
   // mode: 'topdown' | 'broadcast' - the picture drawn right now (see view.js).
-  view: { mode: 'topdown' },
+  // tutorialUnlocked: the tutorial step that teaches the broadcast camera is running.
+  view: { mode: 'topdown', tutorialUnlocked: false },
   // The entity we currently steer. Starts as the connection's own player and
   // follows player switches, so rendering, camera and input all track it.
   localPlayerId: null,

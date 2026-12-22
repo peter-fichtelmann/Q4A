@@ -67,6 +67,7 @@ function resolve(value, context) {
  *   success?: {text: string[] | fn, quip?: string}      (congratulation bubble)
  *   buttons?: (ctx, finish) => button[]   (interaction 'buttons'; finish(result))
  *   onEnter?, onSkip?: (ctx) => void
+ *   onLeave?: (ctx, result) => void       (step is over, whichever way it ended; after its success bubble)
  */
 function runStep(step, context, progress) {
     return new Promise((resolveStep) => {
@@ -296,6 +297,7 @@ export async function runSections(sections, context) {
         saveState({ active: true, section: section.id, step: stepIndex });
         const progress = progressLabel(section.id, stepIndex, section.steps.length);
         const result = await runStep(step, context, progress);
+        if (step.onLeave && result !== 'done-silent') step.onLeave(context, result);
 
         if (result === 'exit') {
             clearState();

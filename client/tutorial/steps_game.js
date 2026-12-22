@@ -206,6 +206,27 @@ function ownKeeperLineRect() {
     return A.worldBoxRect(zoneX - 0.5, 0, zoneX + 0.5, config.PITCH_WIDTH);
 }
 
+// ---- broadcast camera steps ----
+// The rest of the tutorial describes the top-down picture, so the camera can only be
+// switched while these steps run, and leaving them always lands back in the top view.
+
+function broadcastOn() {
+    const view = A.view();
+    return Boolean(view && view.isBroadcast());
+}
+
+function unlockCamera() {
+    const state = A.state();
+    if (state) state.view.tutorialUnlocked = true;
+}
+
+function lockCameraTopDown() {
+    const state = A.state();
+    if (state) state.view.tutorialUnlocked = false;
+    const view = A.view();
+    if (view) view.setBroadcast(false, { remember: false });
+}
+
 // Anchor for the pass step: the ball until the trainee holds it, then the receiver.
 function passAnchor() {
     const me = trainee();
@@ -419,9 +440,77 @@ const sections = [
                 },
             },
             {
+                // Keyboard: the trainee switches the camera with V themselves.
+                id: 'broadcast_camera',
+                when: (ctx) => !ctx.isTouch,
+                scenario: 'camera_demo',
+                anchor: () => traineeRect(1.2),
+                quip: QUIPS.surroundings,
+                text: ['There is a second camera, trainee.', 'Press V to watch from the sideline!'],
+                interaction: 'client',
+                onEnter: unlockCamera,
+                check: () => broadcastOn(),
+                hint: { afterMs: 12000, text: 'No 3D on your device? Just skip this step.' },
+                success: {
+                    text: ['The broadcast camera! Same pitch, same game,', 'now seen from a seat in the stands.'],
+                    quip: QUIPS.meow,
+                },
+                // Going on leads into the next step, which is still about this camera.
+                onLeave: (ctx, result) => { if (result !== 'done') lockCameraTopDown(); },
+            },
+            {
+                // Touch: no V key, and the settings menu is closed in the tutorial, so a button switches.
+                id: 'broadcast_camera_touch',
+                when: (ctx) => ctx.isTouch,
+                scenario: 'camera_demo',
+                anchor: () => traineeRect(1.2),
+                quip: QUIPS.surroundings,
+                text: ['There is a second camera, trainee:', 'the broadcast view from the sideline.'],
+                interaction: 'buttons',
+                onEnter: unlockCamera,
+                buttons: (ctx, finish) => [{
+                    label: '🎥 Show me',
+                    // Without WebGL the view stays as it is: skip, the next step is hidden then.
+                    onClick: () => A.view().setBroadcast(true, { remember: false })
+                        .then((on) => finish(on ? 'done' : 'skip-step')),
+                }],
+                success: {
+                    text: ['The broadcast camera! Same pitch, same game,', 'now seen from a seat in the stands.'],
+                    quip: QUIPS.meow,
+                },
+                onLeave: (ctx, result) => { if (result !== 'done') lockCameraTopDown(); },
+            },
+            {
+                // Only while the broadcast camera is on (skipped steps and devices without 3D pass by).
+                id: 'broadcast_move',
+                when: () => broadcastOn(),
+                anchor: () => traineeRect(1.2),
+                quip: QUIPS.moving,
+                text: ['Up is still up, right is still right:', 'you steer exactly as before. Take a few steps!'],
+                interaction: 'client',
+                onEnter: (ctx) => { unlockCamera(); ctx.moveAccum = 0; ctx.lastPos = null; },
+                check: (ctx) => {
+                    const me = trainee();
+                    if (!me || !me.position) return false;
+                    if (ctx.lastPos) {
+                        ctx.moveAccum += Math.hypot(me.position.x - ctx.lastPos.x, me.position.y - ctx.lastPos.y);
+                    }
+                    ctx.lastPos = { x: me.position.x, y: me.position.y };
+                    return ctx.moveAccum > 6;
+                },
+                hint: { afterMs: 12000, text: (ctx) => (ctx.isTouch
+                    ? 'Touch the left side for the joystick, as before.'
+                    : 'Your player still follows the mouse or WASD/arrows.') },
+                success: {
+                    text: (ctx) => (ctx.isTouch
+                        ? ['In a match, the ⚙ menu switches cameras.', 'Now back up: lessons are easier from above.']
+                        : ['In a match, V or the ⚙ menu switches cameras.', 'Now back up: lessons are easier from above.']),
+                },
+                onLeave: lockCameraTopDown,
+            },
+            {
                 // Switching is refused everywhere else in the tutorial (the forbidden
                 // sign shows on the buttons); this scenario is where it is unlocked.
-                id: 'switch_player',
                 scenario: 'player_switch_demo',
                 anchor: () => A.domRect('#switchSamePositionButton'),
                 extraHighlight: () => [A.domRect('#switchNextPositionButton')].filter(Boolean),
@@ -707,6 +796,8 @@ const sections = [
                     {
                         label: '🐾 Free play',
                         onClick: () => {
+                            // nothing left to explain: either camera is fine from here on
+                            unlockCamera();
                             ctx.sendScenario('free_play');
                             finish('done');
                         },

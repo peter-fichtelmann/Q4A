@@ -12,18 +12,22 @@ export function gameReady() {
     return Boolean(gc && gc.State && gc.State.gameState && gc.State.canvas);
 }
 
-/** Viewport pixel of a world point. */
-function toViewport(wx, wy) {
+// Middle of a standing player's body, in meters above the pitch. Only the broadcast
+// camera sees height; in the top-down view a rect sits on the pitch position either way.
+const BODY_CENTER_HEIGHT = 0.9;
+
+/** Viewport pixel of a world point, `height` meters above the pitch. */
+function toViewport(wx, wy, height = 0) {
     const { View, State } = GC();
     const rect = State.canvas.getBoundingClientRect();
-    const screen = View.worldToScreen(wx, wy);
+    const screen = View.worldToScreen(wx, wy, height);
     return { x: screen.x + rect.left, y: screen.y + rect.top };
 }
 
-/** Rect around a world point with a radius in meters. */
-export function worldRect(wx, wy, radiusMeters = 1) {
+/** Rect around a world point (optionally `height` meters up) with a radius in meters. */
+export function worldRect(wx, wy, radiusMeters = 1, height = 0) {
     if (!gameReady()) return null;
-    const { x, y } = toViewport(wx, wy);
+    const { x, y } = toViewport(wx, wy, height);
     const r = Math.max(10, radiusMeters * GC().View.pxPerMeterAt(wx, wy));
     return { left: x - r, top: y - r, width: r * 2, height: r * 2 };
 }
@@ -46,6 +50,11 @@ export function config() {
 
 export function state() {
     return gameReady() ? GC().State : null;
+}
+
+/** The view module: which picture is on screen (top-down or broadcast) and how to switch it. */
+export function view() {
+    return gameReady() ? GC().View : null;
 }
 
 export function traineeId() {
@@ -75,7 +84,7 @@ export function findPlayers(predicate) {
 export function playerRect(playerId, padMeters = 1.0) {
     const player = getPlayer(playerId);
     if (!player || !player.position) return null;
-    return worldRect(player.position.x, player.position.y, padMeters);
+    return worldRect(player.position.x, player.position.y, padMeters, BODY_CENTER_HEIGHT);
 }
 
 export function getBall(ballId) {
@@ -86,7 +95,7 @@ export function getBall(ballId) {
 export function ballRect(ballId, padMeters = 0.8) {
     const ball = getBall(ballId);
     if (!ball || !ball.position) return null;
-    return worldRect(ball.position.x, ball.position.y, padMeters);
+    return worldRect(ball.position.x, ball.position.y, padMeters, GC().View.ballHeight(ballId));
 }
 
 export function findBall(predicate) {
@@ -115,7 +124,7 @@ export function flagRunnerRect(padMeters = 1.2) {
     if (!gameReady() || !GC().State.gameState.flag_runner_on_pitch) return null;
     const runner = flagRunner();
     if (!runner || !runner.position) return null;
-    return worldRect(runner.position.x, runner.position.y, padMeters);
+    return worldRect(runner.position.x, runner.position.y, padMeters, BODY_CENTER_HEIGHT);
 }
 
 export function findBalls(predicate) {
