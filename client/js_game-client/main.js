@@ -7,12 +7,14 @@ import * as Input from './input.js';
 import * as Rendering from './rendering.js';
 import * as PlayerSwitch from './player_switch.js';
 import * as Audio from './audio.js';
+import * as View from './view.js';
 
 function gameLoop() { Rendering.renderGame(); requestAnimationFrame(gameLoop); }
 
 export function initializeCanvas() {
   State.canvas = document.getElementById('gameCanvas');
   State.ctx = State.canvas.getContext('2d');
+  State.canvas3d = document.getElementById('gameCanvas3d');
   State.isTouchDevice = Input.detectTouchDevice();
 
   document.addEventListener('fullscreenchange', Fullscreen.updateState);
@@ -20,6 +22,7 @@ export function initializeCanvas() {
   document.addEventListener('msfullscreenchange', Fullscreen.updateState);
   document.addEventListener('mozfullscreenchange', Fullscreen.updateState);
   document.addEventListener('fullscreen-toggle', () => Fullscreen.toggle());
+  document.addEventListener('view-toggle', () => View.toggleBroadcast());
   document.addEventListener('switch-player-same', () => PlayerSwitch.sendSwitch(PlayerSwitch.SAME_POSITION));
   document.addEventListener('switch-player-next', () => PlayerSwitch.sendSwitch(PlayerSwitch.NEXT_POSITION));
 
@@ -105,7 +108,7 @@ window.addEventListener('keydown', Input.onKeyDown);
 window.addEventListener('keyup', Input.onKeyUp);
 
 // Optional: expose namespace for debugging
-window.GameClient = { Config, State, Viewport, Fullscreen, Network, Input, Rendering, PlayerSwitch, Audio, initializeCanvas };
+window.GameClient = { Config, State, View, Viewport, Fullscreen, Network, Input, Rendering, PlayerSwitch, Audio, initializeCanvas };
 
 // Initialize on load
 window.addEventListener('load', initializeCanvas);

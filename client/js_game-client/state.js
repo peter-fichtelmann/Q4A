@@ -4,6 +4,10 @@ export const State = {
   ballVelocities: {},
   canvas: null,
   ctx: null,
+  // WebGL canvas of the broadcast view, under `canvas`; hidden in the top-down view.
+  canvas3d: null,
+  // mode: 'topdown' | 'broadcast' - the picture drawn right now (see view.js).
+  view: { mode: 'topdown' },
   // The entity we currently steer. Starts as the connection's own player and
   // follows player switches, so rendering, camera and input all track it.
   localPlayerId: null,

@@ -1,5 +1,6 @@
 // Anchor resolvers for the game page: convert world coordinates (meters) to
-// viewport pixel rects using the same transform as the game renderer.
+// viewport pixel rects using the same transform as the game renderer
+// (GameClient.View: the top-down picture or the broadcast camera).
 // All functions return null when the required state is unavailable.
 
 function GC() {
@@ -11,42 +12,32 @@ export function gameReady() {
     return Boolean(gc && gc.State && gc.State.gameState && gc.State.canvas);
 }
 
-function transform() {
-    const { Config, State } = GC();
-    let xScale, yScale, offsetX = 0, offsetY = 0;
-    if (State.viewport.enabled) {
-        xScale = Config.CANVAS_WIDTH / State.viewport.worldWidth;
-        yScale = Config.CANVAS_HEIGHT / State.viewport.worldHeight;
-        offsetX = State.viewport.offsetX;
-        offsetY = State.viewport.offsetY;
-    } else {
-        xScale = Config.CANVAS_WIDTH / Config.PITCH_LENGTH;
-        yScale = Config.CANVAS_HEIGHT / Config.PITCH_WIDTH;
-    }
+/** Viewport pixel of a world point. */
+function toViewport(wx, wy) {
+    const { View, State } = GC();
     const rect = State.canvas.getBoundingClientRect();
-    return { xScale, yScale, offsetX, offsetY, canvasLeft: rect.left, canvasTop: rect.top };
+    const screen = View.worldToScreen(wx, wy);
+    return { x: screen.x + rect.left, y: screen.y + rect.top };
 }
 
 /** Rect around a world point with a radius in meters. */
 export function worldRect(wx, wy, radiusMeters = 1) {
     if (!gameReady()) return null;
-    const t = transform();
-    const x = wx * t.xScale + t.offsetX + t.canvasLeft;
-    const y = wy * t.yScale + t.offsetY + t.canvasTop;
-    const rx = Math.max(10, radiusMeters * t.xScale);
-    const ry = Math.max(10, radiusMeters * t.yScale);
-    return { left: x - rx, top: y - ry, width: rx * 2, height: ry * 2 };
+    const { x, y } = toViewport(wx, wy);
+    const r = Math.max(10, radiusMeters * GC().View.pxPerMeterAt(wx, wy));
+    return { left: x - r, top: y - r, width: r * 2, height: r * 2 };
 }
 
 /** Rect spanning a world-coordinate box (x0,y0)..(x1,y1). */
 export function worldBoxRect(x0, y0, x1, y1) {
     if (!gameReady()) return null;
-    const t = transform();
-    const left = x0 * t.xScale + t.offsetX + t.canvasLeft;
-    const top = y0 * t.yScale + t.offsetY + t.canvasTop;
-    const right = x1 * t.xScale + t.offsetX + t.canvasLeft;
-    const bottom = y1 * t.yScale + t.offsetY + t.canvasTop;
-    return { left, top, width: right - left, height: bottom - top };
+    // All four corners: seen through the broadcast camera the box is not a rectangle.
+    const corners = [toViewport(x0, y0), toViewport(x1, y0), toViewport(x0, y1), toViewport(x1, y1)];
+    const xs = corners.map((c) => c.x);
+    const ys = corners.map((c) => c.y);
+    const left = Math.min(...xs);
+    const top = Math.min(...ys);
+    return { left, top, width: Math.max(...xs) - left, height: Math.max(...ys) - top };
 }
 
 export function config() {

@@ -1,7 +1,7 @@
-import { Config } from './config.js';
 import { State } from './state.js';
 import { sendPlayerInput, sendThrowStart, sendThrowEnd } from './network.js';
 import { canClaim, sendClaim } from './claim.js';
+import { screenToWorld } from './view.js';
 
 export const keys = {};
 
@@ -18,6 +18,7 @@ export function onKeyDown(e) {
   if (e.key === 'q' || e.key === 'Q') { e.preventDefault(); document.dispatchEvent(new CustomEvent('switch-player-same')); }
   if (e.key === 'e' || e.key === 'E') { e.preventDefault(); document.dispatchEvent(new CustomEvent('switch-player-next')); }
   if (e.key === 'c' || e.key === 'C') { e.preventDefault(); if (canClaim()) sendClaim(); }
+  if (e.key === 'v' || e.key === 'V') { e.preventDefault(); if (!e.repeat) document.dispatchEvent(new CustomEvent('view-toggle')); }
 }
 
 export function onKeyUp(e) {
@@ -46,18 +47,8 @@ export function update() {
     }
   } else if (dirX === 0 && dirY === 0 && !State.isTouchDevice && State.mousePos && State.gameState && State.localPlayerId && State.gameState.players && State.gameState.players[State.localPlayerId]) {
     try {
-      let mx, my;
-      if (State.viewport.enabled) {
-        const xScale = Config.CANVAS_WIDTH / State.viewport.worldWidth;
-        const yScale = Config.CANVAS_HEIGHT / State.viewport.worldHeight;
-        mx = (State.mousePos.x - State.viewport.offsetX) / xScale;
-        my = (State.mousePos.y - State.viewport.offsetY) / yScale;
-      } else {
-        const xScale = Config.CANVAS_WIDTH / Config.PITCH_LENGTH;
-        const yScale = Config.CANVAS_HEIGHT / Config.PITCH_WIDTH;
-        mx = State.mousePos.x / xScale;
-        my = State.mousePos.y / yScale;
-      }
+      // The spot on the pitch under the cursor, in whichever view is on screen.
+      const { x: mx, y: my } = screenToWorld(State.mousePos.x, State.mousePos.y);
       const p = State.gameState.players[State.localPlayerId];
       const pp = p.position || p.pos || p;
       // A thrown ball leaves from where it is held (around the player radius off-centre), so aim from there:

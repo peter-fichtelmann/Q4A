@@ -1,0 +1,256 @@
+// Balls for the broadcast view. The simulation is flat, so the height a ball is drawn at is
+// invented for looks; the blob shadow and team ring on the grass always mark its true 2D position.
+import * as THREE from './three.js';
+import { Config } from '../config.js';
+import { isDodgeball, isHeld, dodgeballTeam } from '../palette.js';
+
+const SIZE_SCALE = 1.3; // bigger than life: a real ball is ~6 px from the broadcast camera
+const MIN_DRAWN_RADIUS = 0.15;
+const HAND_HEIGHT = 1.15;
+const WINDUP_HEIGHT = 1.9; // local player's held ball at full charge
+const FLIGHT_HEIGHT = 1.3;
+const REST_SPEED = 1.5; // m/s real: below this a free ball rolls on the grass
+const FLIGHT_SPEED = 5.0; // m/s real: above this it flies at FLIGHT_HEIGHT
+const HEIGHT_TAU = 0.15; // s, easing of the drawn height
+const HOOP_REACH_X = 3.0; // m before/after a hoop's x where shots are lifted into the ring
+const HOOP_MARGIN_Y = 0.25; // m beyond the inner radius over which the lift fades out
+const SHADOW_Y = 0.03;
+const RING_Y = 0.04;
+const DEAD_ALPHA = 0.5;
+const SHADOW_ALPHA = 0.55;
+
+function smoothstep(e0, e1, v) {
+  const t = Math.min(1, Math.max(0, (v - e0) / (e1 - e0)));
+  return t * t * (3 - 2 * t);
+}
+
+// Equirectangular seam texture: white base so material.color tints it, darker seams show the spin.
+function makeSeamTexture(curves, seamColor) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256; canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, 256, 128);
+  ctx.strokeStyle = seamColor;
+  ctx.lineWidth = 5;
+  for (const c of curves) {
+    ctx.beginPath();
+    for (let x = 0; x <= 256; x += 4) {
+      const y = c.y + c.amp * Math.sin((x / 256) * Math.PI * 2 * c.freq + c.phase);
+      if (x === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  return tex;
+}
+
+function makeShadowTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 64; canvas.height = 64;
+  const ctx = canvas.getContext('2d');
+  const g = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+  g.addColorStop(0, 'rgba(0,0,0,1)');
+  g.addColorStop(0.5, 'rgba(0,0,0,0.7)');
+  g.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 64, 64);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+export function createBalls() {
+  const group = new THREE.Group();
+  group.name = 'balls';
+  const held = new Map();
+  const pool = new Map(); // ball id -> per-ball state and meshes
+
+  const sphereGeo = new THREE.SphereGeometry(1, 28, 18);
+  const shadowGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+  const ringGeo = new THREE.RingGeometry(1, 1.45, 48).rotateX(-Math.PI / 2);
+
+  // Volleyball: three wavy panel seams; dodgeball: one subtle seam so its spin reads too.
+  const volleyTex = makeSeamTexture([
+    { y: 34, amp: 14, freq: 2, phase: 0 },
+    { y: 64, amp: 14, freq: 2, phase: Math.PI },
+    { y: 94, amp: 14, freq: 2, phase: 0 },
+  ], '#7a7a7a');
+  const dodgeTex = makeSeamTexture([{ y: 64, amp: 30, freq: 2, phase: 0 }], '#9a9a9a');
+  const shadowTex = makeShadowTexture();
+
+  const qDelta = new THREE.Quaternion();
+  const axis = new THREE.Vector3();
+  let frameId = 0;
+
+  function createEntry(dodge) {
+    const ballMat = new THREE.MeshStandardMaterial({
+      map: dodge ? dodgeTex : volleyTex, roughness: 0.5, metalness: 0.0,
+    });
+    const mesh = new THREE.Mesh(sphereGeo, ballMat);
+    // A sun shadow would land away from the true position and mislead; the blob marks it instead.
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
+
+    const shadowMat = new THREE.MeshBasicMaterial({
+      map: shadowTex, transparent: true, depthWrite: false,
+      polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2,
+    });
+    const shadow = new THREE.Mesh(shadowGeo, shadowMat);
+    shadow.renderOrder = 1;
+
+    const ringMat = new THREE.MeshBasicMaterial({
+      transparent: true, depthWrite: false, side: THREE.DoubleSide,
+      polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4,
+    });
+    const ring = new THREE.Mesh(ringGeo, ringMat);
+    ring.renderOrder = 2;
+    ring.visible = false;
+
+    group.add(mesh, shadow, ring);
+    return {
+      dodge, mesh, shadow, ring, ballMat, shadowMat, ringMat,
+      h: -1, seen: 0, dead: null, ballColor: '', ringColor: '',
+      heldInfo: { x: 0, y: 0, height: 0 },
+    };
+  }
+
+  function disposeEntry(e) {
+    group.remove(e.mesh, e.shadow, e.ring);
+    e.ballMat.dispose(); e.shadowMat.dispose(); e.ringMat.dispose();
+  }
+
+  // Weight (0..1) pulling the ball to a hoop's centre height, so shots pass through the ring.
+  function hoopBlend(x, y, hoops, out) {
+    out.w = 0; out.h = 0;
+    if (!hoops) return;
+    for (let i = 0; i < hoops.length; i++) {
+      const hp = hoops[i];
+      const dx = Math.abs(x - hp.x);
+      if (dx >= HOOP_REACH_X) continue;
+      const dy = Math.abs(y - hp.y);
+      const wy = 1 - smoothstep(hp.radius, hp.radius + HOOP_MARGIN_Y, dy);
+      if (wy <= 0) continue;
+      const w = wy * smoothstep(0, 1, 1 - dx / HOOP_REACH_X);
+      if (w > out.w) { out.w = w; out.h = hp.centerHeight; }
+    }
+  }
+  const blend = { w: 0, h: 0 };
+
+  function update(gs, frame) {
+    frameId++;
+    held.clear();
+    const balls = (gs && gs.balls) || null;
+    const colors = frame.colors;
+    const dt = frame.dt;
+    const ease = 1 - Math.exp(-dt / HEIGHT_TAU);
+    const timeRatio = frame.timeRatio || 1;
+    const holders = frame.holders;
+
+    if (balls) {
+      for (const id in balls) {
+        const ball = balls[id];
+        if (!ball) continue;
+        const dodge = isDodgeball(ball);
+        let e = pool.get(id);
+        if (e && e.dodge !== dodge) { disposeEntry(e); pool.delete(id); e = null; }
+        if (!e) { e = createEntry(dodge); pool.set(id, e); }
+        e.seen = frameId;
+
+        const pos = ball.position || ball.pos || ball;
+        const px = pos.x; const py = pos.y;
+        const realR = dodge ? Config.DODGEBALL_RADIUS : Config.VOLLEYBALL_RADIUS;
+        const r = Math.max(MIN_DRAWN_RADIUS, SIZE_SCALE * (realR || 0.14));
+
+        // Map keys are type-strict; ids may arrive as numbers or as the object's string keys.
+        let holderId;
+        if (holders) {
+          if (ball.id !== undefined) holderId = holders.get(ball.id);
+          if (holderId === undefined) holderId = holders.get(id);
+        }
+        const holding = holderId !== undefined || isHeld(ball);
+        const isLocal = holderId !== undefined && frame.localPlayerId !== undefined &&
+          frame.localPlayerId !== null && String(holderId) === String(frame.localPlayerId);
+        const vel = ball.velocity;
+        const speed = (!holding && vel) ? Math.hypot(vel.x || 0, vel.y || 0) * timeRatio : 0;
+
+        let target;
+        if (holding) {
+          target = HAND_HEIGHT;
+          if (isLocal) {
+            const c = Math.min(1, Math.max(0, frame.chargeFraction || 0));
+            target = HAND_HEIGHT + (WINDUP_HEIGHT - HAND_HEIGHT) * c;
+          }
+        } else {
+          target = r + (FLIGHT_HEIGHT - r) * smoothstep(REST_SPEED, FLIGHT_SPEED, speed);
+        }
+        if (e.h < 0) e.h = target; else e.h += (target - e.h) * ease;
+
+        // The hoop lift is applied after easing: it depends only on position, so it is continuous
+        // and a fast shot is exactly at ring height when it crosses the hoop's x.
+        hoopBlend(px, py, frame.hoops, blend);
+        const h = e.h + (blend.h - e.h) * blend.w;
+
+        e.mesh.position.set(px, h, py);
+        e.mesh.scale.setScalar(r);
+
+        if (speed > 0.01 && dt > 0) {
+          // Roll about the horizontal axis perpendicular to the velocity (up x v), world space.
+          const inv = 1 / Math.hypot(vel.x, vel.y);
+          axis.set(vel.y * inv, 0, -vel.x * inv);
+          qDelta.setFromAxisAngle(axis, speed * dt / r);
+          e.mesh.quaternion.premultiply(qDelta).normalize();
+        }
+
+        const dead = !!ball.is_dead;
+        if (dead !== e.dead) {
+          e.dead = dead;
+          e.ballMat.transparent = dead;
+          e.ballMat.opacity = dead ? DEAD_ALPHA : 1;
+          e.ballMat.needsUpdate = true;
+          e.mesh.renderOrder = dead ? 3 : 0;
+        }
+        const ballColor = dodge ? colors.dodgeball : colors.volleyball;
+        if (ballColor !== e.ballColor) { e.ballColor = ballColor; e.ballMat.color.set(ballColor); }
+
+        // Blob shadow: true 2D position, a little fainter the higher the ball is drawn.
+        const lift = Math.min(1, Math.max(0, (h - r) / 2));
+        e.shadow.position.set(px, SHADOW_Y, py);
+        e.shadow.scale.set(r * 2.8, 1, r * 2.8);
+        e.shadowMat.opacity = SHADOW_ALPHA * (1 - 0.45 * lift) * (dead ? DEAD_ALPHA : 1);
+
+        const team = dodge ? dodgeballTeam(ball, gs) : null;
+        if (team) {
+          const ringColor = team === 'A' ? colors.teamA : colors.teamB;
+          if (ringColor !== e.ringColor) { e.ringColor = ringColor; e.ringMat.color.set(ringColor); }
+          e.ringMat.opacity = dead ? DEAD_ALPHA : 1;
+          e.ring.position.set(px, RING_Y, py);
+          e.ring.scale.set(r * 1.5, 1, r * 1.5);
+          e.ring.visible = true;
+        } else {
+          e.ring.visible = false;
+        }
+
+        if (holderId !== undefined && holderId !== true) {
+          const info = e.heldInfo;
+          info.x = px; info.y = py; info.height = h;
+          held.set(holderId, info);
+        }
+      }
+    }
+
+    for (const [id, e] of pool) {
+      if (e.seen !== frameId) { disposeEntry(e); pool.delete(id); }
+    }
+  }
+
+  /** Height (m) a ball is drawn at right now, for labels that belong to it; 0 for an unknown id. */
+  function heightOf(id) {
+    const e = pool.get(id);
+    return e ? e.mesh.position.y : 0;
+  }
+
+  return { group, held, update, heightOf };
+}

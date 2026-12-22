@@ -8,6 +8,7 @@ import { ensureClaimButton, updateClaimButton } from './claim.js';
 import * as Audio from './audio.js';
 import { ensureSettingsButton, applyPauseState, sendThrowAssist } from './settings.js';
 import { handlePenaltyTurnover, handleInbounding, handleReset } from './penalty_announcements.js';
+import { applySavedViewMode } from './view.js';
 
 function getNowMs() {
   return (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
@@ -114,6 +115,8 @@ export function handleMessage(message) {
     State.humanNames = message.human_names || {};
     rememberServerUpdateTime();
     try { resizeCanvasToFit(); } catch (e) {}
+    // after isTutorial is known: the tutorial always stays top-down
+    applySavedViewMode();
     showPrompt();
     ensureButtons();
     ensureClaimButton();

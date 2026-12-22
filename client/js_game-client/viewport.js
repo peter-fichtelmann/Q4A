@@ -2,6 +2,9 @@ import { Config } from './config.js';
 import { State } from './state.js';
 import { screenTooSmallRatio } from './utils.js';
 
+const BROADCAST_MIN_ASPECT = 4 / 3;
+const BROADCAST_MAX_ASPECT = 21 / 9;
+
 export function resizeCanvasToFit() {
   const canvas = State.canvas;
   if (!canvas) return;
@@ -21,6 +24,10 @@ export function resizeCanvasToFit() {
   let targetRatio = State.viewport.enabled
     ? State.viewport.worldWidth / State.viewport.worldHeight
     : (Config.PITCH_WIDTH > 0 ? (Config.PITCH_LENGTH / Config.PITCH_WIDTH) : (60 / 33));
+  // The broadcast camera has no pitch-shaped picture: it fills the window, within sane shapes.
+  if (State.view.mode === 'broadcast' && maxHeight > 0) {
+    targetRatio = Math.max(BROADCAST_MIN_ASPECT, Math.min(BROADCAST_MAX_ASPECT, maxWidth / maxHeight));
+  }
 
   let newWidth = maxWidth;
   let newHeight = newWidth / targetRatio;
@@ -36,6 +43,11 @@ export function resizeCanvasToFit() {
   canvas.height = Config.CANVAS_HEIGHT;
   canvas.style.width = `${Config.CANVAS_WIDTH}px`;
   canvas.style.height = `${Config.CANVAS_HEIGHT}px`;
+  // Same box for the 3D canvas underneath; its pixel buffer is the broadcast renderer's business.
+  if (State.canvas3d) {
+    State.canvas3d.style.width = `${Config.CANVAS_WIDTH}px`;
+    State.canvas3d.style.height = `${Config.CANVAS_HEIGHT}px`;
+  }
 
   State.ctx = canvas.getContext('2d');
 }
