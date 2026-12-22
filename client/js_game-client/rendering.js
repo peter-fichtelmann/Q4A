@@ -3,61 +3,9 @@ import { State } from './state.js';
 import { updateViewport } from './viewport.js';
 import { updateMatchPopups, teamScoreText } from './match_popups.js';
 import { drawPenaltyAnnouncements } from './penalty_announcements.js';
-
-function cloneGameStateForRendering(gameState) {
-  if (!gameState) return null;
-  if (typeof structuredClone === 'function') {
-    try {
-      return structuredClone(gameState);
-    } catch (err) {
-      // Fall back to JSON cloning for plain network state objects.
-    }
-  }
-  return JSON.parse(JSON.stringify(gameState));
-}
-
-// Real seconds the renderer predicts ahead at most, a few server ticks: when updates
-// stop (lag, or a stale update time) entities hold still instead of flying off.
-const MAX_PREDICTION_SECONDS = 0.25;
-
-/** Game seconds since the last server update (velocities are in m per game second). */
-function getPredictionDeltaSeconds() {
-  const tickSeconds = Number(State.network?.tickSeconds) || 0;
-  const lastUpdateAtMs = Number(State.network?.lastUpdateAtMs) || 0;
-  if (!tickSeconds || !lastUpdateAtMs) return 0;
-  const nowMs = State.paused ? State.pausedAtMs : ((typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now());
-  const realSeconds = Math.min(MAX_PREDICTION_SECONDS, Math.max(0, (nowMs - lastUpdateAtMs) / 1000));
-  const ratio = Number(Config.GAME_TIME_TO_REAL_TIME_RATIO) || 1;
-  return realSeconds * ratio;
-}
-
-function extrapolateEntities(entityMap, deltaSeconds) {
-  if (!entityMap) return;
-  for (const entity of Object.values(entityMap)) {
-    const position = entity.position || entity.pos;
-    const velocity = entity.velocity || entity.vel;
-    if (!position || !velocity) continue;
-    const vx = Number(velocity.x) || 0;
-    const vy = Number(velocity.y) || 0;
-    position.x = (Number(position.x) || 0) + vx * deltaSeconds;
-    position.y = (Number(position.y) || 0) + vy * deltaSeconds;
-  }
-}
-
-function buildRenderableState() {
-  const baseState = State.gameState;
-  if (!baseState) return null;
-  const renderState = cloneGameStateForRendering(baseState);
-  // Nothing moves while the server holds the match on a flag catch, so predicting
-  // ahead there would only drift entities away from where they stopped.
-  const deltaSeconds = baseState.is_game_live === false ? 0 : getPredictionDeltaSeconds();
-  if (deltaSeconds > 0) {
-    extrapolateEntities(renderState.players, deltaSeconds);
-    extrapolateEntities(renderState.balls, deltaSeconds);
-    if (renderState.flag_runner) extrapolateEntities({ flag_runner: renderState.flag_runner }, deltaSeconds);
-  }
-  return renderState;
-}
+import { buildRenderableState } from './render_state.js';
+import { getColors, teamLetter, roleName, isDodgeball, isVolleyball, dodgeballTeam } from './palette.js';
+import * as View from './view.js';
 
 // Full pulse sweep (faint -> clear -> faint) of the dodgeball immunity shield, in ms.
 const IMMUNITY_SHIELD_CYCLE_MS = 2000;
@@ -173,23 +121,21 @@ function drawThrowChargeBars(ctx) {
   ctx.restore();
 }
 
-export function drawOffScreenBallIndicators(offScreenBalls, xScale) {
-  const ctx = State.ctx;
-  if (!State.viewport.enabled || !State.gameState || !State.localPlayerId) return;
-  const triangleSize = Math.max(3, 0.35 * xScale);
-  const edgeMargin = Math.max(5, 0.5 * xScale);
+// Arrows at the screen edge toward balls that are outside the picture.
+function drawOffScreenBallIndicators(ctx, offScreenBalls, scale) {
+  const triangleSize = Math.max(3, 0.35 * scale);
+  const edgeMargin = Math.max(5, 0.5 * scale);
+  const halfWidth = Config.CANVAS_WIDTH / 2;
+  const halfHeight = Config.CANVAS_HEIGHT / 2;
   ctx.save();
   for (const ballInfo of offScreenBalls) {
-    const ballPos = ballInfo.position;
-    const dirX = ballPos.x - State.viewport.centerX;
-    const dirY = ballPos.y - State.viewport.centerY;
+    const dirX = ballInfo.screen.x - halfWidth;
+    const dirY = ballInfo.screen.y - halfHeight;
     if (dirX === 0 && dirY === 0) continue;
     const distance = Math.sqrt(dirX * dirX + dirY * dirY);
     const normalizedX = dirX / distance;
     const normalizedY = dirY / distance;
     let edgeX, edgeY;
-    const halfWidth = Config.CANVAS_WIDTH / 2;
-    const halfHeight = Config.CANVAS_HEIGHT / 2;
     const timeToVerticalEdge = normalizedX > 0 ? (halfWidth - edgeMargin) / normalizedX : (-halfWidth + edgeMargin) / normalizedX;
     const timeToHorizontalEdge = normalizedY > 0 ? (halfHeight - edgeMargin) / normalizedY : (-halfHeight + edgeMargin) / normalizedY;
     const time = Math.min(Math.abs(timeToVerticalEdge), Math.abs(timeToHorizontalEdge));
@@ -206,19 +152,98 @@ export function drawOffScreenBallIndicators(offScreenBalls, xScale) {
   ctx.restore();
 }
 
-export function renderGame() {
-  const ctx = State.ctx; const gs = buildRenderableState();
-  if (!ctx) { console.log('No canvas context available'); return; }
-  if (!gs) { if (State.debug.enabled) console.log('No game state available'); return; }
+// Delay-of-game clock next to the volleyball: an arrow in the direction the team in possession
+// has to advance, through a clock face that fills up with the delay bin.
+function drawDelayClock(ctx, bx, by, delayBin, possessionCode, scale, lineThickness) {
+  const indicatorRadius = Math.max(3, Config.VOLLEYBALL_RADIUS * scale * 5);
+  const baseOffsetX = Math.max(6, Config.VOLLEYBALL_RADIUS * scale * 10);
+  // positive offset if team_0 (possession_code=1), negative if team_1 (possession_code=2)
+  const offsetDirection = (possessionCode === 1) ? 1 : -1;
+  const offsetX = offsetDirection * baseOffsetX;
+  // draw arrow from volleyball through clock indicator center
+  try {
+    // line from ball to clock edge
+    const dx1 = offsetX - offsetDirection * indicatorRadius;
+    ctx.save();
+    ctx.globalAlpha = 0.6;
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = Math.max(1, 2 * lineThickness);
+    ctx.beginPath();
+    ctx.moveTo(bx, by);
+    ctx.lineTo(bx + dx1, by);
+    ctx.stroke();
+    // line from clock edge to arrow head
+    const dx2 = 2 * offsetX; const dy2 = 0;
+    const startX2 = bx + offsetX + offsetDirection * indicatorRadius;
+    const endX2 = bx + dx2;
+    const angle = Math.atan2(dy2, dx2);
+    const arrowHead = Math.max(3, 0.8 * indicatorRadius);
+    ctx.beginPath();
+    ctx.moveTo(startX2, by);
+    ctx.lineTo(endX2, by);
+    ctx.stroke();
+    // arrow head
+    ctx.translate(endX2 + offsetDirection * arrowHead, by);
+    ctx.rotate(angle);
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(-arrowHead, arrowHead * 0.5);
+    ctx.lineTo(-arrowHead, -arrowHead * 0.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  } catch (e) { console.log('Error drawing delay-of-game arrow:', e); }
+  const endAngle = (Math.PI * 2) * (Math.min(7, delayBin) / 8);
+  const startAngle = -Math.PI / 2;
+  const fillAngle = startAngle + endAngle;
+  const cx = bx + offsetX;
+  const cy = by;
+  // draw faint circle outline of the clock
+  ctx.save();
+  ctx.globalAlpha = 0.6;
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = Math.max(1, indicatorRadius * 0.1);
+  ctx.beginPath();
+  ctx.arc(cx, cy, indicatorRadius, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
 
-  updateViewport(gs);
+  // draw filled wedge corresponding to the delay bin in the clock
+  ctx.save();
+  ctx.globalAlpha = 0.7;
+  ctx.fillStyle = '#808080';
+  ctx.beginPath();
+  ctx.moveTo(cx, cy);
+  ctx.arc(cx, cy, indicatorRadius, startAngle, fillAngle, false);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
 
-  let xScale, yScale, offsetX = 0, offsetY = 0;
-  if (State.viewport.enabled) {
-    xScale = Config.CANVAS_WIDTH / State.viewport.worldWidth;
-    yScale = Config.CANVAS_HEIGHT / State.viewport.worldHeight;
-    offsetX = State.viewport.offsetX; offsetY = State.viewport.offsetY;
-  } else { xScale = Config.CANVAS_WIDTH / Config.PITCH_LENGTH; yScale = Config.CANVAS_HEIGHT / Config.PITCH_WIDTH; }
+  // draw clock quarter marks
+  for (let i = 0; i < 8; i++) {
+    const angle = startAngle + (i * Math.PI / 4);
+    const innerRadius = indicatorRadius * 0.75;
+    const outerRadius = indicatorRadius;
+    const x1 = cx + innerRadius * Math.cos(angle);
+    const y1 = cy + innerRadius * Math.sin(angle);
+    const x2 = cx + outerRadius * Math.cos(angle);
+    const y2 = cy + outerRadius * Math.sin(angle);
+    ctx.save();
+    ctx.globalAlpha = 0.6;
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = Math.max(1, indicatorRadius * 0.1);
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+/** The pitch from above: lines, hoops, players and balls as flat shapes. The top-down view only. */
+function drawTopDownWorld(ctx, gs) {
+  const { xScale, yScale, offsetX, offsetY } = View.topDownTransform();
 
   function worldToScreen(x, y) { return { x: x * xScale + offsetX, y: y * yScale + offsetY }; }
   function isVisible(x, y, m = 2) {
@@ -246,23 +271,7 @@ export function renderGame() {
     ctx.beginPath(); ctx.rect(topLeft.x, topLeft.y, bottomRight.x - topLeft.x, bottomRight.y - topLeft.y); ctx.stroke();
   } else { ctx.beginPath(); ctx.rect(0, 0, Config.CANVAS_WIDTH, Config.CANVAS_HEIGHT); ctx.stroke(); }
 
-  const palette = (typeof window !== 'undefined' && window.CLIENT_COLORS) ? window.CLIENT_COLORS : {};
-  const roleColors = palette.roles || {};
-  const teamColors = palette.teams || {};
-  const ballColors = palette.balls || {};
-
-  const colour_player_A = teamColors.a || '#c878ff';
-  const colour_player_B = teamColors.b || '#ff9632';
-  const colour_keeper = roleColors.keeper || '#7cfc00';
-  const colour_chaser = roleColors.chaser || '#ffffff';
-  const colour_beater = roleColors.beater || '#000000';
-  const colour_seeker = roleColors.seeker || '#ffff00';
-  const colour_quaffle = ballColors.volleyball || '#e6e6e6';
-  const colour_bludger = ballColors.dodgeball || '#ff0064';
-  const colour_flag_runner = palette.flagRunner || '#ffff00';
-  const colour_selected_player = palette.selectedPlayer || '#ffff00';
-  const colour_immunity_shield = palette.immunityShield || '#808080';
-  const colour_claim_line = palette.claimLine || '#ff0000';
+  const colors = getColors();
   const knocked_out_alpha = 0.5; const is_dead_alpha = 0.5;
 
   if (gs.hoops) {
@@ -284,25 +293,23 @@ export function renderGame() {
     if (frPos && isVisible(frPos.x, frPos.y)) {
       const frs = worldToScreen(frPos.x, frPos.y);
       const frRadius = (gs.flag_runner.radius !== undefined) ? gs.flag_runner.radius : Config.FLAG_RUNNER_RADIUS;
-      ctx.save(); ctx.fillStyle = colour_flag_runner;
+      ctx.save(); ctx.fillStyle = colors.flagRunner;
       ctx.beginPath(); ctx.arc(frs.x, frs.y, Math.max(2, frRadius * xScale), 0, Math.PI * 2); ctx.fill(); ctx.restore();
     }
   }
 
   // Under players and balls, so it reads as a lane on the pitch.
-  drawClaimLine(ctx, gs, worldToScreen, xScale, colour_claim_line);
+  drawClaimLine(ctx, gs, worldToScreen, xScale, colors.claimLine);
 
   if (gs.players) {
     for (const player of Object.values(gs.players)) {
-      const isSeeker = (player.role === 'seeker' || player.role === 'SEEKER');
-      if (isSeeker && !gs.seeker_on_pitch) continue;
+      const role = roleName(player);
+      if (role === 'seeker' && !gs.seeker_on_pitch) continue;
       const pos = player.position || player.pos || player;
       const margin = (player.id === State.localPlayerId) ? 10 : 2;
       if (!isVisible(pos.x, pos.y, margin)) continue;
       const ps = worldToScreen(pos.x, pos.y); const px = ps.x, py = ps.y;
-      const boxW = Config.PLAYER_RADIUS * xScale; const boxH = Config.PLAYER_RADIUS * yScale;
-      const team = (player.team === 'A' || player.team === 0 || player.team === '0') ? 'A' : 'B';
-      const colour = team === 'A' ? colour_player_A : colour_player_B; let sizePx = Config.PLAYER_RADIUS * xScale;
+      const colour = teamLetter(player.team) === 'A' ? colors.teamA : colors.teamB; let sizePx = Config.PLAYER_RADIUS * xScale;
       ctx.fillStyle = colour; ctx.save(); if (player.is_knocked_out) ctx.globalAlpha = knocked_out_alpha; else ctx.globalAlpha = 1.0;
       ctx.beginPath(); ctx.arc(px, py, Math.max(2, sizePx), 0, Math.PI * 2); ctx.fill(); ctx.restore();
 
@@ -311,28 +318,15 @@ export function renderGame() {
       const velMag = Math.hypot(vel.x * xScale || 0, vel.y * yScale || 0);
       const angle = velMag > 1e-3 ? Math.atan2(vel.y * yScale, vel.x * xScale) : 0;
       ctx.save(); ctx.translate(px, py); ctx.rotate(angle);
-      let hbColor = colour_chaser;
-      if (player.role === 'keeper' || player.role === 'KEEPER') hbColor = colour_keeper;
-      else if (player.role === 'chaser' || player.role === 'CHASER') hbColor = colour_chaser;
-      else if (player.role === 'beater' || player.role === 'BEATER') hbColor = colour_beater;
-      else if (player.role === 'seeker' || player.role === 'SEEKER') hbColor = colour_seeker;
-      ctx.fillStyle = hbColor; if (player.is_knocked_out) ctx.globalAlpha = knocked_out_alpha; else ctx.globalAlpha = 1.0;
+      ctx.fillStyle = colors[role] || colors.chaser; if (player.is_knocked_out) ctx.globalAlpha = knocked_out_alpha; else ctx.globalAlpha = 1.0;
       ctx.fillRect(-0.01 * headbandW, -0.5 * headbandH, Math.max(0.5, headbandW), Math.max(1, headbandH)); ctx.restore();
 
-      if (player.dodgeball_immunity) drawImmunityShield(ctx, px, py, Math.max(2, sizePx) * 0.8, colour_immunity_shield);
-
-      const humanName = State.showNames && !State.isTutorial ? State.humanNames[player.id] : null;
-      if (humanName) {
-        ctx.save(); ctx.globalAlpha = player.is_knocked_out ? 0.3 : 0.55; ctx.fillStyle = '#cccccc';
-        ctx.font = `${Math.max(9, Math.round(0.75 * Config.PLAYER_RADIUS * yScale))}px sans-serif`;
-        ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
-        ctx.fillText(humanName, px, py - Math.max(2, sizePx) - 3); ctx.restore();
-      }
+      if (player.dodgeball_immunity) drawImmunityShield(ctx, px, py, Math.max(2, sizePx) * 0.8, colors.immunityShield);
 
       if (player.id === State.localPlayerId) {
-        const lw = 0.15 * Config.PLAYER_RADIUS * xScale; ctx.save(); ctx.strokeStyle = colour_selected_player; ctx.lineWidth = lw;
+        const lw = 0.15 * Config.PLAYER_RADIUS * xScale; ctx.save(); ctx.strokeStyle = colors.selectedPlayer; ctx.lineWidth = lw;
         ctx.beginPath(); ctx.arc(px, py, Math.max(2, sizePx + lw), 0, Math.PI * 2); ctx.stroke(); ctx.restore();
-        if (player.has_ball) {
+        if (player.has_ball && player.direction) {
           const dirX = player.direction.x; const dirY = player.direction.y; const dm = Math.sqrt(dirX * dirX + dirY * dirY);
           if (dm > 0.001) {
             const ndx = dirX / dm; const ndy = dirY / dm; const maxD = Math.max(Config.CANVAS_WIDTH, Config.CANVAS_HEIGHT);
@@ -357,52 +351,24 @@ export function renderGame() {
     }
   }
 
-  const offScreenBalls = [];
   if (gs.balls) {
     for (const ball of Object.values(gs.balls)) {
       const bpos = ball.position || ball.pos || ball;
-      if (!isVisible(bpos.x, bpos.y)) {
-        if (State.viewport.enabled) {
-          let color = colour_quaffle;
-          if (ball.ball_type === 'dodgeball' || ball.ball_type === 'DODGEBALL' || ball.ball_type === 'bludger') color = colour_bludger;
-          else if (ball.ball_type === 'volleyball' || ball.ball_type === 'VOLLEYBALL' || ball.ball_type === 'quaffle') color = colour_quaffle;
-          offScreenBalls.push({ position: bpos, color, isDead: ball.is_dead });
-        }
-        continue;
-      }
+      if (!isVisible(bpos.x, bpos.y)) continue;
       const bs = worldToScreen(bpos.x, bpos.y); const bx = bs.x, by = bs.y;
-      let color = colour_quaffle; let sizePx = xScale * 0.3;
-      const isDodgeball = (ball.ball_type === 'dodgeball' || ball.ball_type === 'DODGEBALL' || ball.ball_type === 'bludger');
-      if (isDodgeball) {
-        // // interesting concept to change ball color based on possession team, but can lead to confusion since possession can be ambiguous and rapidly changing for dodgeballs
-        // if (ball.possession_team === 'team_0') color = colour_player_A;
-        // else if (ball.possession_team === 'team_1') color = colour_player_B;
-        // else color = colour_bludger;
-        color = colour_bludger;
-        sizePx = Config.DODGEBALL_RADIUS * xScale;
-      }
-      else if (ball.ball_type === 'volleyball' || ball.ball_type === 'VOLLEYBALL' || ball.ball_type === 'quaffle') { color = colour_quaffle; sizePx = Config.VOLLEYBALL_RADIUS * xScale; }
+      let color = colors.volleyball; let sizePx = xScale * 0.3;
+      if (isDodgeball(ball)) { color = colors.dodgeball; sizePx = Config.DODGEBALL_RADIUS * xScale; }
+      else if (isVolleyball(ball)) { color = colors.volleyball; sizePx = Config.VOLLEYBALL_RADIUS * xScale; }
       ctx.fillStyle = color; ctx.save(); if (ball.is_dead) { ctx.globalAlpha = is_dead_alpha; } else { ctx.globalAlpha = 1.0; }
       ctx.beginPath(); ctx.arc(bx, by, Math.max(1, sizePx), 0, Math.PI * 2); ctx.fill(); ctx.restore();
 
+      // A dodgeball carries an edge in the colour of the team it belongs to right now.
       let possessionEdgeColor = null;
-      if (isDodgeball) {
-        const hasHolder = ball.holder_id !== undefined && ball.holder_id !== null && ball.holder_id !== false;
-        if (hasHolder && ball.holder_id !== true && gs.players && gs.players[ball.holder_id]) {
-          const holder = gs.players[ball.holder_id];
-          const team = (holder.team === 'A' || holder.team === 0 || holder.team === '0' || holder.team === 'team_0') ? 'A' : 'B';
-          possessionEdgeColor = (team === 'A') ? colour_player_A : colour_player_B;
-          if (State.debug && State.debug.enabled) {
-            console.log('Dodgeball edge: holder_id', ball.holder_id, 'holder.team', holder.team, 'edgeColor', possessionEdgeColor);
-          }
-        } else if (ball.possession_team !== undefined && ball.possession_team !== null) {
-          const team = (ball.possession_team === 'A' || ball.possession_team === 0 || ball.possession_team === '0' || ball.possession_team === 'team_0') ? 'A' : 'B';
-          possessionEdgeColor = (team === 'A') ? colour_player_A : colour_player_B;
-          if (State.debug && State.debug.enabled) {
-            console.log('Dodgeball edge: possession_team', ball.possession_team, 'edgeColor', possessionEdgeColor);
-          }
-        } else if (State.debug && State.debug.enabled) {
-          console.log('Dodgeball edge: no holder or possession_team', { holder_id: ball.holder_id, possession_team: ball.possession_team });
+      if (isDodgeball(ball)) {
+        const team = dodgeballTeam(ball, gs);
+        if (team) possessionEdgeColor = (team === 'A') ? colors.teamA : colors.teamB;
+        if (State.debug && State.debug.enabled) {
+          console.log('Dodgeball edge:', { holder_id: ball.holder_id, possession_team: ball.possession_team, edgeColor: possessionEdgeColor });
         }
       }
       if (possessionEdgeColor) {
@@ -411,113 +377,72 @@ export function renderGame() {
         if (ball.is_dead) { ctx.globalAlpha = is_dead_alpha; } else { ctx.globalAlpha = 1.0; }
         ctx.beginPath(); ctx.arc(bx, by, Math.max(1 + edgeWidth, sizePx + edgeWidth), 0, Math.PI * 2); ctx.stroke(); ctx.restore();
       }
+    }
+  }
+}
 
-      // render delay-of-game indicator near volleyball when bin > 0
-      const delayBin = (State.gameState && State.gameState.delay_bin !== undefined) ? State.gameState.delay_bin : 0;
-      const possessionCode = (State.gameState && State.gameState.possession_code !== undefined) ? State.gameState.possession_code : 0;
-      const isVolley = (ball.ball_type === 'volleyball' || ball.ball_type === 'VOLLEYBALL' || ball.ball_type === 'quaffle');
-      if (isVolley && delayBin > 0) {
-        const indicatorRadius = Math.max(3, Config.VOLLEYBALL_RADIUS * xScale * 5);
-        const baseOffsetX = Math.max(6, Config.VOLLEYBALL_RADIUS * xScale * 10);
-        // positive offset if team_0 (possession_code=1), negative if team_1 (possession_code=2)
-        const offsetDirection = (possessionCode === 1) ? 1 : -1;
-        // const offsetX = (possessionCode === 2) ? -baseOffsetX : baseOffsetX;
-        const offsetX = offsetDirection * baseOffsetX;
-        // draw arrow from volleyball through clock indicator center
-        try {
-          // line from ball to clock edge
-          const dx1 = offsetX - offsetDirection * indicatorRadius; const dy1 = 0;
-          const startX1 = bx;
-          const startY1 = by;
-          const endX1 = bx + dx1;
-          const endY1 = by;
-          ctx.save();
-          ctx.globalAlpha = 0.6;
-          ctx.strokeStyle = '#ffffff';
-          ctx.lineWidth = Math.max(1, 2 * lineThickness);
-          ctx.beginPath();
-          ctx.moveTo(startX1, startY1);
-          ctx.lineTo(endX1, endY1);
-          ctx.stroke();
-          // line from clock edge to arrow head
-          const dx2 = 2 * offsetX; const dy2 = 0;
-          const startX2 = bx + offsetX + offsetDirection * indicatorRadius;
-          const startY2 = by;
-          const endX2 = bx + dx2;
-          const endY2 = by;
-          const angle = Math.atan2(dy2, dx2);
-          const arrowHead = Math.max(3, 0.8 * indicatorRadius);
-          ctx.beginPath();
-          ctx.moveTo(startX2, startY2);
-          ctx.lineTo(endX2, endY2);
-          ctx.stroke();
-          // arrow head
-          ctx.translate(endX2 + offsetDirection * arrowHead, endY2);
-          ctx.rotate(angle);
-          ctx.fillStyle = '#ffffff';
-          ctx.beginPath();
-          ctx.moveTo(0, 0);
-          ctx.lineTo(-arrowHead, arrowHead * 0.5);
-          ctx.lineTo(-arrowHead, -arrowHead * 0.5);
-          ctx.closePath();
-          ctx.fill();
-          ctx.restore();
-        } catch (e) {console.log('Error drawing delay-of-game arrow:', e); }
-        const endAngle = (Math.PI * 2) * (Math.min(7, delayBin) / 8);
-        const startAngle = -Math.PI / 2;
-        const fillAngle = startAngle + endAngle;
-        const cx = bx + offsetX;
-        const cy = by;
-        // draw faint circle outline of the clock
-        ctx.save();
-        ctx.globalAlpha = 0.6;
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = Math.max(1, indicatorRadius * 0.1);
-        ctx.beginPath();
-        ctx.arc(cx, cy, indicatorRadius, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.restore();
+// Height above the grass (m) at which a name floats in the broadcast view: over the head.
+const NAME_LABEL_HEIGHT = 2.0;
 
-        // draw filled wedge corresponding to the delay bin in the clock
-        ctx.save();
-        ctx.globalAlpha = 0.7;
-        ctx.fillStyle = '#808080';
-        ctx.beginPath();
-        ctx.moveTo(cx, cy);
-        ctx.arc(cx, cy, indicatorRadius, startAngle, fillAngle, false);
-        ctx.closePath();
-        ctx.fill();
-        ctx.restore();
+/**
+ * Everything drawn over the picture of the pitch, in either view: names, the volleyball's
+ * delay clock and stalled countdown, referee calls, arrows to off-screen balls, the throw
+ * charge bars and the touch joystick. Also keeps the score bug and match popups up to date.
+ */
+function drawHud(ctx, gs) {
+  const colors = getColors();
+  const broadcast = View.isBroadcast();
+  const scale = View.refScale();
+  const lineThickness = Math.max(1, scale / 15);
+  // The top-down view without the follow viewport shows the whole pitch: nothing is off screen there.
+  const wholePitchVisible = !broadcast && !State.viewport.enabled;
+  const onScreen = (s, m = 2) => wholePitchVisible
+    || (s.x >= -m && s.x <= Config.CANVAS_WIDTH + m && s.y >= -m && s.y <= Config.CANVAS_HEIGHT + m);
 
-        // draw clock quarter marks
-        for (let i = 0; i < 8; i++) {
-          const angle = startAngle + (i * Math.PI / 4);
-          const innerRadius = indicatorRadius * 0.75;
-          const outerRadius = indicatorRadius;
-          const x1 = cx + innerRadius * Math.cos(angle);
-          const y1 = cy + innerRadius * Math.sin(angle);
-          const x2 = cx + outerRadius * Math.cos(angle);
-          const y2 = cy + outerRadius * Math.sin(angle);
-          ctx.save();
-          ctx.globalAlpha = 0.6;
-          ctx.strokeStyle = '#ffffff';
-          ctx.lineWidth = Math.max(1, indicatorRadius * 0.1);
-          ctx.beginPath();
-          ctx.moveTo(x1, y1);
-          ctx.lineTo(x2, y2);
-          ctx.stroke();
-          ctx.restore();
-        }
+  if (gs.players && State.showNames && !State.isTutorial) {
+    for (const player of Object.values(gs.players)) {
+      const humanName = State.humanNames[player.id];
+      if (!humanName) continue;
+      if (roleName(player) === 'seeker' && !gs.seeker_on_pitch) continue;
+      const pos = player.position || player.pos || player;
+      const local = View.pxPerMeterAt(pos.x, pos.y);
+      // Above the circle in the top-down view, above the head in the broadcast view.
+      const anchor = View.worldToScreen(pos.x, pos.y, NAME_LABEL_HEIGHT);
+      if (!onScreen(anchor, (player.id === State.localPlayerId) ? 10 : 2)) continue;
+      const bottom = broadcast ? anchor.y - 3 : anchor.y - Math.max(2, Config.PLAYER_RADIUS * local) - 3;
+      ctx.save(); ctx.globalAlpha = player.is_knocked_out ? 0.3 : 0.55; ctx.fillStyle = '#cccccc';
+      ctx.font = `${Math.max(9, Math.round(0.75 * Config.PLAYER_RADIUS * local))}px sans-serif`;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+      if (broadcast) { ctx.globalAlpha = player.is_knocked_out ? 0.45 : 0.9; ctx.fillStyle = '#ffffff'; ctx.shadowColor = 'rgba(0,0,0,0.8)'; ctx.shadowBlur = 3; }
+      ctx.fillText(humanName, anchor.x, bottom); ctx.restore();
+    }
+  }
+
+  const offScreenBalls = [];
+  if (gs.balls) {
+    const delayBin = gs.delay_bin !== undefined ? gs.delay_bin : 0;
+    const possessionCode = gs.possession_code !== undefined ? gs.possession_code : 0;
+    const stalledCountdown = gs.stalled_countdown || 0;
+    for (const ball of Object.values(gs.balls)) {
+      const bpos = ball.position || ball.pos || ball;
+      const ground = View.worldToScreen(bpos.x, bpos.y);
+      if (!onScreen(ground)) {
+        if (!wholePitchVisible) offScreenBalls.push({ screen: ground, color: isDodgeball(ball) ? colors.dodgeball : colors.volleyball, isDead: ball.is_dead });
+        continue;
       }
-
+      if (!isVolleyball(ball)) continue;
+      // beside and above the ball where it is drawn, which in the broadcast view is up in the air
+      const anchor = broadcast ? View.worldToScreen(bpos.x, bpos.y, View.ballHeight(ball.id)) : ground;
+      const local = View.pxPerMeterAt(bpos.x, bpos.y);
+      // render delay-of-game indicator near volleyball when bin > 0
+      if (delayBin > 0) drawDelayClock(ctx, anchor.x, anchor.y, delayBin, possessionCode, local, lineThickness);
       // stalled volleyball: count down the last seconds above the ball of a tackled carrier
-      const stalledCountdown = (State.gameState && State.gameState.stalled_countdown) || 0;
-      if (isVolley && stalledCountdown > 0) drawStalledCountdown(ctx, bx, by, stalledCountdown, xScale);
+      if (stalledCountdown > 0) drawStalledCountdown(ctx, anchor.x, anchor.y, stalledCountdown, local);
     }
   }
 
   // rule of a recent penalty turnover, at the spot where it happened
-  drawPenaltyAnnouncements(ctx, worldToScreen, xScale);
+  drawPenaltyAnnouncements(ctx, (x, y) => View.worldToScreen(x, y), scale);
 
   // The catching team's score keeps a star after it, here and in the popups.
   if (gs.score) { document.getElementById('score0').textContent = teamScoreText(gs, 0); document.getElementById('score1').textContent = teamScoreText(gs, 1); }
@@ -526,7 +451,10 @@ export function renderGame() {
     const total = Math.floor(gs.game_time); const m = Math.floor(total / 60); const s = total % 60; document.getElementById('gameTime').textContent = `${m}:${s.toString().padStart(2, '0')}`;
   }
 
-  if (State.viewport.enabled && offScreenBalls.length > 0) drawOffScreenBallIndicators(offScreenBalls, xScale);
+  // The follow viewport keeps a spectator's picture still, so it points at no balls for them;
+  // the broadcast camera moves for everybody.
+  const showArrows = broadcast || (State.viewport.enabled && State.gameState && State.localPlayerId);
+  if (showArrows && offScreenBalls.length > 0) drawOffScreenBallIndicators(ctx, offScreenBalls, scale);
   drawThrowChargeBars(ctx);
 
   if (State.isTouchDevice && (State.joystick.active || State.joystick.opacity > 0)) {
@@ -536,4 +464,20 @@ export function renderGame() {
     ctx.fillStyle = 'rgba(255,255,255,0.8)'; ctx.beginPath(); ctx.arc(State.joystick.currentX, State.joystick.currentY, State.joystick.knobRadius, 0, Math.PI * 2); ctx.fill();
     ctx.restore();
   }
+}
+
+export function renderGame() {
+  const ctx = State.ctx; const gs = buildRenderableState();
+  if (!ctx) { console.log('No canvas context available'); return; }
+  if (!gs) { if (State.debug.enabled) console.log('No game state available'); return; }
+
+  if (View.isBroadcast()) {
+    // The pitch is drawn in 3D on the canvas underneath; this one only carries the HUD.
+    ctx.clearRect(0, 0, Config.CANVAS_WIDTH, Config.CANVAS_HEIGHT);
+    View.renderBroadcast(gs);
+  } else {
+    updateViewport(gs);
+    drawTopDownWorld(ctx, gs);
+  }
+  drawHud(ctx, gs);
 }

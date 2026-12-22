@@ -1,5 +1,5 @@
 // In-game settings menu. Opening it pauses the game for everybody; it offers this
-// player's audio volume, the throw assist toggle and a way into the room lobby (positions and teams, spectating).
+// player's audio volume, the throw assist toggle, the broadcast camera toggle and a way into the room lobby (positions and teams, spectating).
 //
 // Imports no network.js (network.js imports this module); the socket is reached
 // through State, like player_switch.js does.
@@ -8,6 +8,7 @@ import { State } from './state.js';
 import { onActivate } from './utils.js';
 import { buttonStyle } from './player_switch.js';
 import * as Audio from './audio.js';
+import * as View from './view.js';
 
 // Continues the fullscreen / switch / mute button column.
 const SETTINGS_BUTTON_TOP = 202;
@@ -98,6 +99,17 @@ function buildPanel() {
   namesLabel.appendChild(namesBox);
   namesLabel.appendChild(el('span', '', 'Show names of human players above their players'));
   card.appendChild(namesLabel);
+
+  // 3D sideline camera instead of the top-down picture (view.js); the game itself is the same.
+  const viewLabel = el('label', 'display: flex; align-items: center; gap: 8px; margin-top: 10px; cursor: pointer;');
+  const viewBox = el('input', 'width: 18px; height: 18px;');
+  viewBox.type = 'checkbox';
+  viewBox.checked = View.broadcastWanted();
+  // Falls back to unchecked when the browser cannot show it.
+  viewBox.addEventListener('change', async () => { viewBox.checked = await View.setBroadcast(viewBox.checked); });
+  viewLabel.appendChild(viewBox);
+  viewLabel.appendChild(el('span', '', 'Broadcast camera (3D view, key V)'));
+  card.appendChild(viewLabel);
 
   const lobbyBtn = el('button', BTN_CSS, 'Change game room (teams & positions)');
   lobbyBtn.addEventListener('click', showLobby);

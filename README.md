@@ -116,13 +116,17 @@ Press `Ctrl+C` in the terminal where the server is running to stop it.
 		- `main.js` — entrypoint wiring inputs, sockets, loop, fullscreen
 		- `network.js` — WebSocket connect, binary state parsing, input/throw send
 		- `input.js` — keyboard/mouse/touch/joystick handling
-		- `rendering.js` — pitch, players, balls and HUD rendering
+		- `rendering.js` — top-down pitch, players and balls, and the HUD shared by both views
+		- `view.js` — which view is on screen (top-down or broadcast) and pitch ↔ screen mapping for it
+		- `render_state.js`, `palette.js` — predicted state to draw and colors, shared by both views
+		- `broadcast/` — 3D broadcast camera view (three.js): scene, hoops, player figures, balls, camera
 		- `audio.js` — pitch atmosphere and event sounds
 		- `claim.js` — third-dodgeball claim button
 		- `player_switch.js` — switching the controlled player
 		- `match_popups.js` — match event popups (goals, flag catch, overtime, ...)
 		- `config.js`, `state.js`, `utils.js`, `viewport.js`, `fullscreen.js` — constants, runtime state, helpers, canvas sizing, fullscreen
 	- `tutorial/` — client side of the tutorial (Donatella guide, speech bubbles, tutorial steps)
+	- `vendor/three/` — vendored three.js build for the broadcast view
 - `assets/` — sound effects
 - `images/` — graphics for this README
 
@@ -142,6 +146,7 @@ Press `Ctrl+C` in the terminal where the server is running to stop it.
 - Browser client:
 	- main lobby to create, join or browse rooms by ID, and a room lobby to set up teams and roles
 	- 2D canvas rendering of the game with HUD, match popups and pitch sounds
+	- optional 3D broadcast camera view of the same 2D game (settings menu or key `V`)
 	- mouse/keyboard controls on PC and joystick/touch controls on mobile devices
 	- fullscreen and viewport for better visibility
 
