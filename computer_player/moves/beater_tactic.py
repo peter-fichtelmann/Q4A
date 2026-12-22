@@ -151,7 +151,7 @@ class BeaterTactic(Move):
 
     def default_beater_move(self, ctx: StepContext, beater: Player) -> None:
         """Move like the DiamondAttackBeater (to the volleyball) when the tactic has nothing for `beater` to do."""
-        volleyball_position = ctx.anticipated_volleyball_position
+        volleyball_position = ctx.anticipated_position_for(self.team)
         if volleyball_position is None:
             volleyball_position = self.logic.state.volleyball.position
         self.orchestrator.diamond_attack_beater.beater_move_action(beater, volleyball_position, self.roster.opponent_beater_ids)

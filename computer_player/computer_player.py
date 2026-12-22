@@ -135,6 +135,10 @@ class ComputerPlayer(ABC):
         """Execute a callable through the step profiler wrapper."""
         return self._step_profiler.time_call(step_name, fn, *args, **kwargs)
 
+    def set_skill(self, team: int, level) -> None:
+        """Change the skill level of `team`'s computer players. Computer players without skill levels ignore it."""
+        pass
+
     @abstractmethod
     def make_move(self, dt: float, cpu_player_ids: List[str]):
         """Compute CPU actions for one game tick of length `dt` for `cpu_player_ids`."""

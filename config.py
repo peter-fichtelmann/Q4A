@@ -126,7 +126,28 @@ class Config:
     COMPUTER_PLAYER_MIN_SPEED_REAL = 0
     COMPUTER_PLAYER_MIN_SPEED = COMPUTER_PLAYER_MIN_SPEED_REAL / GAME_TIME_TO_REAL_TIME_RATIO
     COMPUTER_PLAYER_LOG_LEVEL = logging.DEBUG
+    COMPUTER_PLAYER_DEFAULT_SKILL = 'medium' # skill level of a team's computer players in a new room (a key of skill_kwargs['levels']), set per team in the room lobby
     COMPUTER_PLAYER_KWARGS = {
+        'skill_kwargs': { # TeamSkill: what differs between the skill levels of a team's computer players
+            'noise_hold_time': 2.0, # game seconds a decision noise value of one (variable, player, target) is kept before it is redrawn (+-25 %)
+            'decision_noise': { # the only variables that get noise: standard deviation at noise_scale 1, in the unit of the variable; used for the decision only, never for aim or motion
+                'shot_time_margin': 0.3, # game seconds, ScoreAttempter: time margin of a shot at a hoop
+                'pass_time_margin': 0.3, # game seconds, PassEvaluator: time margin of a pass
+                'pass_position_penalty': 0.3, # relative (penalty * exp(noise)), base attack: ranking of the pass receivers
+                'beater_throw_distance': 1.0, # m, BeaterThrowDecider: distance to the volleyball holder / loaded opponent beater
+                'cherry_pick_distance': 0.5, # m, CherryPicker: distance to the cherry pick target
+            },
+            'levels': { # 'high' is the computer player without any handicap
+                # noise_scale: factor of the decision noise (a number, or {variable: factor} with 0 for the others)
+                # dodge_probability: share of the opponent dodgeball throws that are sidestepped, decided once per player and throw
+                # aim_error_deg: standard deviation of the angle error of shots, passes and beats
+                # reaction_time: game seconds a chance to shoot, pass, beat or intercept has to last before it is taken
+                # anticipation: play against where a pass in flight will be caught (incl. interception runs, contesting a loose volleyball, tackle support)
+                'low': {'noise_scale': 1.0, 'dodge_probability': 0.0, 'aim_error_deg': 4.0, 'reaction_time': 1.5, 'anticipation': False},
+                'medium': {'noise_scale': 0.5, 'dodge_probability': 0.5, 'aim_error_deg': 2.0, 'reaction_time': 0.75, 'anticipation': True},
+                'high': {'noise_scale': 0.0, 'dodge_probability': 1.0, 'aim_error_deg': 0.0, 'reaction_time': 0.0, 'anticipation': True},
+            },
+        },
         # 'throwing_probability': 0.3, # for RandomComputerPlayer, probability of throwing each tick
         'move_buffer_factor_x': 1.4, # for ComputerPlayerOrchestrator move_around_hoop_blockage, how much m extra space to add when blocking the hoop with the volleyball, to ensure blockage but not cause unnecessary movement
         'move_buffer_factor_y': 1.4, # for ComputerPlayerOrchestrator move_around_hoop_blockage, how much m extra space to add when blocking the hoop with the volleyball, to ensure blockage but not cause unnecessary movement

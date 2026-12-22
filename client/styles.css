@@ -494,6 +494,76 @@ input:focus, select:focus {
     box-shadow: 0 0 0 2px rgba(63, 107, 255, 0.15);
 }
 
+/* Skill level of a team's computer controlled players: a label and a
+   three-button segmented control between the team name and its slots. */
+.team-name {
+    margin-bottom: 8px;
+}
+
+.cpu-skill {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    margin-bottom: 12px;
+}
+
+.cpu-skill-label {
+    font-size: 0.8rem;
+    color: #4c5d87;
+}
+
+.cpu-skill-options {
+    display: flex;
+    width: 100%;
+    max-width: 260px;
+    border: 1px solid #6a7899;
+    border-radius: 6px;
+    overflow: hidden;
+    background: #ffffff;
+}
+
+.cpu-skill-btn {
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 6px 2px;
+    border: none;
+    border-left: 1px solid #6a7899;
+    background: transparent;
+    color: #203050;
+    font: inherit;
+    font-size: 0.8rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.2s;
+}
+
+.cpu-skill-btn:first-child {
+    border-left: none;
+}
+
+.cpu-skill-btn:hover {
+    background: #e9efff;
+}
+
+.cpu-skill-btn.active {
+    background: #667eea;
+    color: #ffffff;
+}
+
+.cpu-skill-btn:focus-visible {
+    outline: 2px solid #3f6bff;
+    outline-offset: -2px;
+}
+
+/* A finger needs a taller target than a mouse pointer. */
+@media (pointer: coarse) {
+    .cpu-skill-btn {
+        padding: 11px 2px;
+        font-size: 0.85rem;
+    }
+}
+
 .slot-hover {
     border-color: #4f7dff !important;
     background: #f0f5ff !important;
@@ -546,6 +616,20 @@ input:focus, select:focus {
         font-size: 0.8rem;
         margin-top: 0;
         margin-bottom: 6px;
+    }
+
+    .cpu-skill {
+        gap: 2px;
+        margin-bottom: 6px;
+    }
+
+    .cpu-skill-label {
+        font-size: 0.65rem;
+    }
+
+    .cpu-skill-btn {
+        padding: 4px 1px;
+        font-size: 0.65rem;
     }
 
     .slot-grid {
@@ -606,6 +690,11 @@ input:focus, select:focus {
 
     .spectator-dropzone {
         min-height: 140px;
+    }
+
+    .cpu-skill-btn {
+        padding: 8px 1px;
+        font-size: 0.7rem;
     }
 }
 

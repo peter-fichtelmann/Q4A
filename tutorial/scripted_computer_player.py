@@ -1,5 +1,5 @@
 import logging
-from typing import List
+from typing import List, Optional
 
 from core.game_logic.game_logic import GameLogic
 from core.entities import Vector2, BallType
@@ -21,12 +21,25 @@ class ScriptedComputerPlayer(ComputerPlayer):
                  game_logic: GameLogic,
                  computer_player_log_level: int = logging.INFO,
                  logger_name: str = "computer_player",
+                 skill_levels: Optional[List[str]] = None,
                  **_ignored_kwargs):
         # Swallows Config.COMPUTER_PLAYER_KWARGS passed by the generic room setup.
         super().__init__(game_logic, computer_player_log_level=computer_player_log_level, logger_name=logger_name)
         self.mode = 'idle'
         self.mode_kwargs = {}
         self._free_play_delegate = None
+        # Skill level per team from the room lobby; only the free play delegate uses it
+        # (None: the orchestrator's own default).
+        self.skill_levels = list(skill_levels) if skill_levels else None
+
+    def set_skill(self, team: int, level: str) -> None:
+        """Change the skill level of one team's computer players (room lobby setting)."""
+        # None means 'high' for both teams in the orchestrator
+        levels = list(self.skill_levels) if self.skill_levels else ['high', 'high']
+        levels[team] = level
+        self.skill_levels = levels
+        if self._free_play_delegate is not None:
+            self._free_play_delegate.set_skill(team, level)
 
     def set_mode(self, mode: str, **kwargs):
         """Switch the scripted behavior mode; kwargs parameterize the mode."""
@@ -367,6 +380,7 @@ class ScriptedComputerPlayer(ComputerPlayer):
                 self.logic,
                 computer_player_log_level=self.logger.level,
                 logger_name=self.logger.name,
+                skill_levels=self.skill_levels,
                 **Config.COMPUTER_PLAYER_KWARGS
             )
         self._free_play_delegate.make_move(dt, self.cpu_player_ids)

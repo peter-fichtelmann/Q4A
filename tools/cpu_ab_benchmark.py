@@ -11,10 +11,18 @@ Reported per config: goal difference per game (mean +- standard error), goals pe
 shots, passes, knockouts suffered, volleyball turnovers suffered by rule, move endings, and the
 cost of make_move.
 
+Skill mode (--skill-a and/or --skill-b): each game is driven by ONE shared orchestrator, like the live
+server, built from config A with skill_levels = [level of team 0, level of team 1]. A and B then
+only differ in the skill level of their team; --b is ignored and make_move is timed once for both.
+
 Usage (from anywhere, with the q4a conda env):
     python tools/cpu_ab_benchmark.py --seeds 1-5 --ticks 6000 --a '{}' --b '{"box_defence_probability": 1}'
     python tools/cpu_ab_benchmark.py --b overrides.json --jobs 4
+    python tools/cpu_ab_benchmark.py --skill-a high --skill-b low
+    python tools/cpu_ab_benchmark.py --skill-b '{"aim_error_deg": 4}'
 Overrides are JSON strings or paths to JSON files; a null value removes the key (e.g. to disable a move).
+Skill levels are a level name (a key of skill_kwargs['levels']), a JSON dict of level fields merged
+over the 'high' level, or a path to a JSON file holding either.
 """
 import argparse
 import copy
@@ -66,6 +74,31 @@ def load_override(text: str) -> dict:
     return json.loads(text)
 
 
+def load_skill(text: str):
+    """Skill level of a team: level name, JSON dict of level fields, or path to a JSON file holding either."""
+    if os.path.isfile(text):
+        with open(text, encoding='utf-8') as file:
+            return json.load(file)
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        return text # a bare word is a level name
+
+
+def check_skill(level, levels: dict) -> None:
+    """Raise ValueError unless `level` is a name in `levels` or a dict of the fields of a level."""
+    if isinstance(level, str):
+        if level not in levels:
+            raise ValueError(f'unknown skill level {level!r}, expected one of {sorted(levels)} or a dict of level fields')
+    elif isinstance(level, dict):
+        fields = set().union(*(set(fields) for fields in levels.values()))
+        unknown = sorted(set(level) - fields)
+        if unknown:
+            raise ValueError(f'unknown skill level fields {unknown}, expected some of {sorted(fields)}')
+    else:
+        raise ValueError(f'a skill level is a level name or a dict of level fields, not {level!r}')
+
+
 class LogCounter(logging.Handler):
     """Counts the computer player log lines that matter for the comparison, per team."""
 
@@ -103,8 +136,24 @@ class LogCounter(logging.Handler):
             self.counts[(team, f'move {name}:{status}:{reason}')] += 1
 
 
-def play(seed: int, ticks: int, configs: dict, a_team: int) -> dict:
-    """One game; config 'A' drives `a_team`, 'B' the other team. Returns counters keyed by config label."""
+def play(seed: int, ticks: int, configs: dict, a_team: int, skill: dict = None) -> dict:
+    """
+    One game; label 'A' plays `a_team`, 'B' the other team. Returns counters keyed by label.
+
+    Args:
+        seed: Seed of the random stream of the game.
+        ticks: Maximum number of game ticks.
+        configs: Label -> orchestrator kwargs. Without `skill`, each team gets its own orchestrator
+            built from the config of its label; with `skill` only configs['A'] is used.
+        a_team: Team (0 or 1) played by label 'A'.
+        skill: None, or label -> skill level (level name or dict of level fields, 'high' if missing).
+            Then one shared orchestrator built from configs['A'] steers both teams, like the live
+            server, with the skill level of each team's label.
+
+    Returns:
+        'seed', 'a_team', 'result' (label -> Counter), 'times' (make_move ms per call, keyed by
+        label or by 'shared' in the skill mode) and 'ticks' (game ticks played).
+    """
     global _uuid_counter
     _uuid_counter = itertools.count()
     random.seed(seed)
@@ -121,21 +170,28 @@ def play(seed: int, ticks: int, configs: dict, a_team: int) -> dict:
     cp_logger.handlers = [counter]
     cp_logger.propagate = False
     label_of_team = {a_team: 'A', 1 - a_team: 'B'}
-    # all players incl. the room's seekers, as the server hands every not human controlled player to the CPU
-    team_ids = {team: [pid for pid in room.get_cpu_controlled_player_ids() if state.players[pid].team == team] for team in (0, 1)}
-    controllers = {
-        team: room.computer_player_class(room.game_logic, computer_player_log_level=logging.INFO, **configs[label_of_team[team]])
-        for team in (0, 1)
-    }
+    if skill is None:
+        # all players incl. the room's seekers, as the server hands every not human controlled player to the CPU
+        team_ids = {team: [pid for pid in room.get_cpu_controlled_player_ids() if state.players[pid].team == team] for team in (0, 1)}
+        controllers = {
+            team: room.computer_player_class(room.game_logic, computer_player_log_level=logging.INFO, **configs[label_of_team[team]])
+            for team in (0, 1)
+        }
+        times = {label: [] for label in ('A', 'B')}
+    else:
+        shared_kwargs = dict(configs['A'], skill_levels=[skill.get(label_of_team[team], 'high') for team in (0, 1)])
+        shared_controller = room.computer_player_class(room.game_logic, computer_player_log_level=logging.INFO, **shared_kwargs)
+        times = {'shared': []}
 
     dt = 1 / Config.FPS * Config.GAME_TIME_TO_REAL_TIME_RATIO
     result = {label: Counter() for label in ('A', 'B')}
-    times = {label: [] for label in ('A', 'B')}
     knocked = {pid: False for pid in state.players}
     previous_possession = None
+    ticks_played = 0
     for tick in range(ticks):
         if state.is_game_over:
             break
+        ticks_played += 1
         room.game_logic.update(dt)
         for announcement in room.game_logic.penalty_logic.pop_announcements():
             if announcement.get('type') != 'penalty_turnover':
@@ -176,12 +232,18 @@ def play(seed: int, ticks: int, configs: dict, a_team: int) -> dict:
             result[label_of_team[possession]]['possessions'] += 1
             previous_possession = possession
         if tick % Config.COMPUTER_PLAYER_TICK_RATE == 0:
-            # the defending team first, like defence before attack within one orchestrator
-            first = 1 - possession if possession is not None else 0
-            for team in (first, 1 - first):
+            if skill is None:
+                # the defending team first, like defence before attack within one orchestrator
+                first = 1 - possession if possession is not None else 0
+                for team in (first, 1 - first):
+                    start = time.perf_counter_ns()
+                    controllers[team].make_move(dt * Config.COMPUTER_PLAYER_TICK_RATE, team_ids[team])
+                    times[label_of_team[team]].append((time.perf_counter_ns() - start) / 1e6)
+            else:
+                # like the game loop of the server: all CPU driven players at once, the ids recomputed every CPU tick
                 start = time.perf_counter_ns()
-                controllers[team].make_move(dt * Config.COMPUTER_PLAYER_TICK_RATE, team_ids[team])
-                times[label_of_team[team]].append((time.perf_counter_ns() - start) / 1e6)
+                shared_controller.make_move(dt * Config.COMPUTER_PLAYER_TICK_RATE, room.get_cpu_controlled_player_ids())
+                times['shared'].append((time.perf_counter_ns() - start) / 1e6)
     if state.flag_catched_team is not None:
         result[label_of_team[state.flag_catched_team]]['flag catches'] += 1
     for team in (0, 1):
@@ -191,7 +253,7 @@ def play(seed: int, ticks: int, configs: dict, a_team: int) -> dict:
     for (team, key), count in counter.counts.items():
         if team in label_of_team:
             result[label_of_team[team]][key] += count
-    return {'seed': seed, 'a_team': a_team, 'result': result, 'times': times}
+    return {'seed': seed, 'a_team': a_team, 'result': result, 'times': times, 'ticks': ticks_played}
 
 
 def _play_job(job):
@@ -221,10 +283,24 @@ def main_cli():
     parser.add_argument('--seeds', default='1-3')
     parser.add_argument('--ticks', type=int, default=6000)
     parser.add_argument('--jobs', type=int, default=1, help='parallel processes (timings get noisier)')
+    parser.add_argument('--skill-a', default=None, help="skill level of A's team (level name, JSON dict of level fields or file); "
+                        "giving --skill-a or --skill-b switches to one shared orchestrator per game, the other one defaults to 'high'")
+    parser.add_argument('--skill-b', default=None, help="skill level of B's team, see --skill-a")
     args = parser.parse_args()
 
     configs = {label: deep_merge(Config.COMPUTER_PLAYER_KWARGS, load_override(text)) for label, text in (('A', args.a), ('B', args.b))}
-    jobs = [(seed, args.ticks, configs, a_team) for seed in parse_seeds(args.seeds) for a_team in (0, 1)]
+    skill = None
+    if args.skill_a is not None or args.skill_b is not None:
+        skill = {label: load_skill(text) if text is not None else 'high' for label, text in (('A', args.skill_a), ('B', args.skill_b))}
+        for level in skill.values():
+            try:
+                check_skill(level, configs['A'].get('skill_kwargs', {}).get('levels', {}))
+            except ValueError as error:
+                parser.error(str(error))
+        if load_override(args.b):
+            print('warning: --b is ignored in the skill mode, the shared orchestrator is built from config A (--a)', file=sys.stderr)
+        print(f'skill mode, one shared orchestrator per game: A = {json.dumps(skill["A"])}, B = {json.dumps(skill["B"])}')
+    jobs = [(seed, args.ticks, configs, a_team, skill) for seed in parse_seeds(args.seeds) for a_team in (0, 1)]
     if args.jobs > 1:
         with Pool(args.jobs) as pool:
             games = pool.map(_play_job, jobs)
@@ -232,7 +308,7 @@ def main_cli():
         games = [_play_job(job) for job in jobs]
 
     totals = {label: Counter() for label in ('A', 'B')}
-    times = {label: [] for label in ('A', 'B')}
+    times = {} # label, or 'shared' in the skill mode -> make_move ms per call
     diffs = []
     for game in games:
         a, b = game['result']['A'], game['result']['B']
@@ -240,23 +316,29 @@ def main_cli():
         print(f"seed {game['seed']} A=team{game['a_team']}: A {a['goals for']} - {b['goals for']} B")
         for label in ('A', 'B'):
             totals[label].update(game['result'][label])
-            times[label] += game['times'][label]
+        for key, ms in game['times'].items():
+            times.setdefault(key, []).extend(ms)
+
+    def make_move_line(ms):
+        return f'make_move: mean {sum(ms)/len(ms):.3f} ms  p95 {percentile(ms, .95):.3f}  p99 {percentile(ms, .99):.3f}  max {max(ms):.3f}'
 
     n = len(diffs)
     mean = sum(diffs) / n
     stderr = math.sqrt(sum((d - mean) ** 2 for d in diffs) / (n - 1) / n) if n > 1 else float('nan')
     wins, draws = sum(d > 0 for d in diffs), sum(d == 0 for d in diffs)
     print(f'\ngames {n}: goal difference A-B per game {mean:+.2f} +- {stderr:.2f} (stderr); A wins {wins}, draws {draws}, losses {n - wins - draws}')
+    if times.get('shared'):
+        print(f'{make_move_line(times["shared"])}  (one call for both teams)')
     for label in ('A', 'B'):
         t = totals[label]
         per_possession = t['goals for'] / t['possessions'] if t['possessions'] else float('nan')
         conversion = t['goals for'] / t['shots'] if t['shots'] else float('nan')
-        ms = times[label]
         print(f'\n[{label}] goals {t["goals for"]}, possessions {t["possessions"]}, goals/possession {per_possession:.3f}, '
               f'shots {t["shots"]}, goals/shot {conversion:.2f}, passes {t["passes"]}, cherry picks {t["cherry picks"]}, carrier protections {t["carrier protections"]}, flag catches {t["flag catches"]}')
         print(f'    passes: own {t["pass own"]}, intercepted {t["pass intercepted"]}, goal {t["pass goal"]}, other {t["pass other"]}; '
               f'shots: goal {t["shot goal"]}, intercepted {t["shot intercepted"]}, own {t["shot own"]}, other {t["shot other"]}')
-        print(f'    make_move: mean {sum(ms)/len(ms):.3f} ms  p95 {percentile(ms, .95):.3f}  p99 {percentile(ms, .99):.3f}  max {max(ms):.3f}')
+        if times.get(label):
+            print(f'    {make_move_line(times[label])}')
         for key in sorted(t):
             if key.startswith(('knocked out', 'turnover', 'other penalty')):
                 print(f'    {key}: {t[key]}')

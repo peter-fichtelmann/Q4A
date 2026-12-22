@@ -6,6 +6,7 @@ from core.game_logic.game_logic import GameLogic
 from core.game_logic.utility_logic import UtilityLogic
 from computer_player.base_strategy import TeamRoster
 from computer_player.computer_player_utility.computer_player_utility import BeaterThrowDecider
+from computer_player.skill import DEFAULT_SKILLS, TeamSkill
 
 
 class CherryPicker:
@@ -34,6 +35,9 @@ class CherryPicker:
     that distance of the own volleyball holder is a target with priority, followed and beaten the
     same way. Freeing the carrier matters more than the rebound, so only the bludger control
     criterion applies to it.
+
+    Skill levels (`skills`, per team): the distance of the throw gets the decision noise
+    'cherry_pick_distance', and the throw waits for the team's reaction time (the beater keeps following).
     """
     def __init__(self,
                  logic: GameLogic,
@@ -46,9 +50,11 @@ class CherryPicker:
                  own_hoop_safe_distance: float = 15.0,
                  include_seekers: bool = False,
                  protect_carrier_distance: Optional[float] = None, # m; None: no carrier protection
+                 skills: Optional[Dict[int, TeamSkill]] = None, # per team; None: no handicap
                  logger: Optional[logging.Logger] = None):
         """Store the cherry pick criteria."""
         self.logic = logic
+        self.skills = skills or DEFAULT_SKILLS
         self.beater_throw_decider = beater_throw_decider
         self.squared_cherry_pick_distance = cherry_pick_distance ** 2 if cherry_pick_distance is not None else None
         self.squared_follow_distance = follow_distance ** 2 if follow_distance is not None else None
@@ -117,7 +123,15 @@ class CherryPicker:
             if target is None:
                 return False
 
-        if UtilityLogic._squared_distance(beater.position, target.position) <= self.squared_cherry_pick_distance:
+        # close enough, as the beater's team judges it (decision noise) and after its reaction time
+        skill = self.skills[beater.team]
+        squared_distance = UtilityLogic._squared_distance(beater.position, target.position)
+        noise = skill.noise('cherry_pick_distance', (beater.id, target.id))
+        if noise:
+            close_enough = squared_distance ** 0.5 + noise <= self.squared_cherry_pick_distance ** 0.5
+        else:
+            close_enough = squared_distance <= self.squared_cherry_pick_distance
+        if skill.reacted('cherry_pick', (beater.id, target.id), close_enough):
             if self.beater_throw_decider.throw_at(self.logic.process_action_logic, beater, target):
                 if target.id in carrier_threats:
                     self.logger.info("Beater %s protects carrier %s by beating %s", beater.id, state.volleyball.holder_id, target.id)

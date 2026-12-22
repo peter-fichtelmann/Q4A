@@ -5,6 +5,9 @@ let isCreator = false;
 let roomPlayers = [];
 let roomSlots = {};
 let teamNames = ['Team A', 'Team B'];
+// Skill level of the computer controlled players of team 0 and team 1.
+let cpuSkill = ['medium', 'medium'];
+const CPU_SKILL_ELEMENT_IDS = ['teamASkill', 'teamBSkill'];
 
 function getRequiredParams() {
     const params = new URLSearchParams(window.location.search);
@@ -43,11 +46,11 @@ function handleLobbyMessage(message) {
         currentPlayerId = message.player_id;
         isCreator = Boolean(message.is_creator);
         renderRoomHeader();
-        applyRoomState(message.players || [], message.slots || {}, message.team_names);
+        applyRoomState(message.players || [], message.slots || {}, message.team_names, message.cpu_skill);
         toggleStartButton();
         updateStatus('Connected to room lobby.', 'success');
     } else if (message.type === 'players_updated') {
-        applyRoomState(message.players || [], message.slots || {}, message.team_names);
+        applyRoomState(message.players || [], message.slots || {}, message.team_names, message.cpu_skill);
     } else if (message.type === 'attach_failed') {
         updateStatus(`Unable to attach to room: ${message.error}`, 'error');
     } else if (message.type === 'update_failed') {
@@ -59,6 +62,7 @@ function handleLobbyMessage(message) {
         // A rejected name: put the accepted one back into the input.
         if (message.field === 'name') renderBoard();
         if (message.field === 'team_name') renderTeamNames(true);
+        if (message.field === 'cpu_skill') renderCpuSkill();
     } else if (message.type === 'start_failed') {
         updateStatus(message.error || 'Failed to start game.', 'error');
     } else if (message.type === 'start_successful') {
@@ -77,15 +81,46 @@ function renderRoomHeader() {
     if (roomIdEl) roomIdEl.textContent = currentRoom || '';
 }
 
-function applyRoomState(players, slots, names) {
+function applyRoomState(players, slots, names, skill) {
     roomPlayers = players;
     roomSlots = slots;
     if (Array.isArray(names) && names.length === 2) teamNames = names;
+    if (Array.isArray(skill) && skill.length === 2) cpuSkill = skill;
     renderTeamNames(false);
+    renderCpuSkill();
     renderBoard();
     document.dispatchEvent(new CustomEvent('q4a:room_state', {
-        detail: { players, slots, playerId: currentPlayerId }
+        detail: { players, slots, playerId: currentPlayerId, cpuSkill }
     }));
+}
+
+// Marks the active level in both teams' "Computer skill" controls.
+function renderCpuSkill() {
+    CPU_SKILL_ELEMENT_IDS.forEach((elementId, team) => {
+        const container = document.getElementById(elementId);
+        if (!container) return;
+        container.querySelectorAll('.cpu-skill-btn').forEach((button) => {
+            const active = button.dataset.level === cpuSkill[team];
+            button.classList.toggle('active', active);
+            button.setAttribute('aria-pressed', active ? 'true' : 'false');
+        });
+    });
+}
+
+// Everyone in the room may set the computer skill of either team, so no creator check.
+// The buttons only send; the highlight follows the server's players_updated.
+function initCpuSkillControls() {
+    CPU_SKILL_ELEMENT_IDS.forEach((elementId, team) => {
+        const container = document.getElementById(elementId);
+        if (!container) return;
+        container.querySelectorAll('.cpu-skill-btn').forEach((button) => {
+            button.addEventListener('click', () => {
+                const level = button.dataset.level;
+                if (level !== cpuSkill[team]) updateCpuSkill(team, level);
+            });
+        });
+    });
+    renderCpuSkill();
 }
 
 function canRenameTeam(team) {
@@ -421,6 +456,18 @@ function updateTeamName(team, name) {
     }));
 }
 
+function updateCpuSkill(team, level) {
+    if (!currentRoom || !currentPlayerId || !lobbySocket) return;
+
+    lobbySocket.send(JSON.stringify({
+        type: 'set_cpu_skill',
+        room_id: currentRoom,
+        player_id: currentPlayerId,
+        team,
+        level
+    }));
+}
+
 function formatSlotLabel(slotId) {
     const parts = slotId.split('_');
     if (parts.length !== 4) return slotId;
@@ -532,6 +579,7 @@ function updateStatus(message, type = 'info') {
 
 window.addEventListener('load', () => {
     const params = getRequiredParams();
+    initCpuSkillControls();
 
     if (!params.roomId || !params.playerId) {
         updateStatus('Missing room_id or player_id in URL.', 'error');

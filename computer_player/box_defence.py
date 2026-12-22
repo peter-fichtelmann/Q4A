@@ -104,7 +104,7 @@ class BoxDefenceChaserKeeper(HoopDefenceChaserKeeper):
         ]
         hoop_chasers = [chaser for chaser in chasers if not chaser.is_knocked_out and chaser not in box_players]
 
-        reference_position = self.reference_position(ctx)
+        reference_position = self.reference_position(ctx, team)
         sorted_hoop_distances = sorted(
             ((hoop.id, (reference_position.x - hoop.position.x) ** 2 + (reference_position.y - hoop.position.y) ** 2) for hoop in defence_hoops),
             key=lambda item: item[1]
@@ -127,10 +127,10 @@ class BoxDefenceChaserKeeper(HoopDefenceChaserKeeper):
             for hoop in defence_hoops:
                 hoop_defender_squared_distances[hoop.id][player.id] = (player.position.x - hoop.position.x) ** 2 + (player.position.y - hoop.position.y) ** 2
         self.chasers_action(sorted_hoop_distances, hoop_defender_squared_distances, volleyball, ctx.dt, team, controlled_id_set,
-                            reference_position if self.anticipate_volleyball else None)
+                            reference_position if self.anticipates(ctx, team) else None)
         center_hoop = defence_hoops[1] if len(defence_hoops) == 3 else defence_hoops[0]
         y_limits = (center_hoop.position.y - self.max_y_offset, center_hoop.position.y + self.max_y_offset)
-        carrier_id = ctx.anticipated_carrier_id if self.anticipate_volleyball else volleyball.holder_id
+        carrier_id = ctx.anticipated_carrier_id if self.anticipates(ctx, team) else volleyball.holder_id
         split_y = center_hoop.position.y if self.split_at_centre_y and volleyball_in_front else None
         self.press_and_mark_action(pressing_players, reference_position, carrier_id, closest_hoop, team, ctx, controlled_id_set, x_limits, y_limits, split_y)
 

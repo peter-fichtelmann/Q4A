@@ -11,6 +11,7 @@ from core.game_logic.game_logic import GameLogic
 from core.game_logic.process_action_logic import ProcessActionLogic
 from core.game_logic.utility_logic import UtilityLogic
 from computer_player.computer_player_utility.interception_calculator import InterceptionCalculator
+from computer_player.skill import DEFAULT_SKILLS, TeamSkill
 
 
 class DiamondAttackChaserKeeper(BaseStrategy):
@@ -78,10 +79,12 @@ class DiamondAttackChaserKeeper(BaseStrategy):
                 tackle_support_margin_cap: float = 1.0, # game seconds
                 tackle_support_travel_weight: float = 0.3, # rating per game second of running to the spot
                 tackle_support_spacing: float = 2.0, # m between the spots of two supporters
+                skills: Optional[Dict[int, TeamSkill]] = None, # per team; None: no handicap
                 logger: Optional[logging.Logger] = None
                 ):
         """Configure attack-team positioning, passing, and scoring heuristics."""
         super().__init__(logic, logger)
+        self.skills = skills or DEFAULT_SKILLS
         self.move_around_hoop_blockages = move_around_hoop_blockages
         self.score_attempter = score_attempter
         self.pass_evaluator = pass_evaluator
@@ -379,6 +382,7 @@ class DiamondAttackChaserKeeper(BaseStrategy):
         """
         if volleyball.is_dead:
             return # don't pass if ball is dead, just try to get it back to life
+        skill = self.skills[volleyball_holder.team]
         position_penalty_dict = {}
         for player_id in self.roster.chaser_keeper_ids:
             player = self.logic.state.players[player_id]
@@ -387,6 +391,10 @@ class DiamondAttackChaserKeeper(BaseStrategy):
             if self.logic.state.squared_distances_ball_player_dicts[volleyball.id][player_id] > self.passing_squared_max_distance:
                 continue
             position_penalty_dict[player.id] = self.position_penalty(player)
+            # as the team judges it (decision noise, relative as the penalty is a squared distance)
+            noise = skill.noise('pass_position_penalty', player.id)
+            if noise:
+                position_penalty_dict[player.id] *= math.exp(noise)
         sorted_position_penalty = sorted(position_penalty_dict.items(), key=lambda x: x[1])
 
         # loop through sorted position penalty and pass to the first teammate that has a good enough interception score, if there is no such teammate then keep the ball
@@ -399,8 +407,10 @@ class DiamondAttackChaserKeeper(BaseStrategy):
             if pass_option is None:
                 continue # unreachable or through own hoops, look for next best player
             if self.pass_evaluator.is_safe(pass_option, self.passing_threshold, strict=True):
-                if self.pass_evaluator.throw(self.logic.process_action_logic, volleyball_holder, pass_option):
-                    self.logger.info("Passing from player %s to player %s with position penalty %s and interception score %s", volleyball_holder.id, best_player_id, best_position_penalty, pass_option.interception_score)
+                # the pass is played once it has been the choice for the team's reaction time; until then the holder keeps the ball
+                if skill.reacted('pass', (volleyball_holder.id, best_player_id), True):
+                    if self.pass_evaluator.throw(self.logic.process_action_logic, volleyball_holder, pass_option):
+                        self.logger.info("Passing from player %s to player %s with position penalty %s and interception score %s", volleyball_holder.id, best_player_id, best_position_penalty, pass_option.interception_score)
                 return
 
     def solve_assignment_problem(self, player_positions: List[Vector2], target_positions: List[Vector2]):
@@ -440,7 +450,8 @@ class DiamondAttackChaserKeeper(BaseStrategy):
         next_volleyball_holder_id = ctx.possession.player_id
         controlled_id_set = set(controlled_ids)
         support_targets = {}
-        if self.tackle_support_players is not None and volleyball.holder_id is not None and volleyball.time_since_carrier_tackled <= self.tackle_support_window:
+        if (self.tackle_support_players is not None and ctx.anticipates(team) # skill level
+                and volleyball.holder_id is not None and volleyball.time_since_carrier_tackled <= self.tackle_support_window):
             holder = self.logic.state.players[volleyball.holder_id]
             if holder.team == team:
                 support_targets = self.tackle_support_targets(holder, controlled_ids)
@@ -591,7 +602,7 @@ class DiamondAttackBeater(BaseStrategy):
                  assigned_beater_ids: List[str]):
         """Move and throw for the attacking beaters in `controlled_ids` not fetching a dodgeball."""
         volleyball_position = self.logic.state.volleyball.position
-        if self.anticipate_volleyball and ctx.anticipated_volleyball_position is not None:
+        if self.anticipate_volleyball and ctx.anticipates(team) and ctx.anticipated_volleyball_position is not None:
             volleyball_position = ctx.anticipated_volleyball_position
         roster = ctx.rosters[team]
         for player_id in controlled_ids:
