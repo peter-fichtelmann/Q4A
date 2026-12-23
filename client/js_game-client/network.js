@@ -275,7 +275,7 @@ export function sendPlayerInput(dirX, dirY) {
   }
 }
 
-// The throw action is held to charge the throw: throw_start when pressed (also tackles), throw_end when
+// The throw action is held to charge the throw: throw_start when pressed (also tackles until throw_end), throw_end when
 // let go. The server throws on throw_end, or by itself once the charge is full.
 export function sendThrowStart() {
   if (State.throwCharge.pressed) return;

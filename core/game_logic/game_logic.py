@@ -126,7 +126,7 @@ class GameLogic:
 
             # Check player collisions and enforce tackle effects before updating positions and after updating player velocities
             self.physical_contact_logic._check_player_collisions()
-            # held tackles (CPU) with the contacts of this frame, before stalled volleyball and _enforce_tackle read them
+            # held tackles (CPU and human) with the contacts of this frame, before stalled volleyball and _enforce_tackle read them
             self.process_action_logic.process_holding_tackles()
             # stalled volleyball reads the tackles of this frame, so before _enforce_tackle clears them
             self.volleyball_logic._check_stalled_volleyball(dt)

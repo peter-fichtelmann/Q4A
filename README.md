@@ -79,7 +79,7 @@ Press `Ctrl+C` in the terminal where the server is running to stop it.
 |---|---|---|
 | Move | `W` `A` `S` `D` or arrow keys, otherwise the player runs towards the mouse cursor | joystick, appears under your finger on the left third of the pitch |
 | Throw (with a ball) | hold `Space` or the left mouse button to charge, release to throw | hold on the rest of the pitch, lift to throw |
-| Tackle (without a ball) | press `Space` or the left mouse button | tap on the rest of the pitch |
+| Tackle (without a ball) | press `Space` or the left mouse button, hold to keep tackling | tap on the rest of the pitch, hold to keep tackling |
 | Claim the third dodgeball | `C` or the CLAIM button | CLAIM button |
 | Switch to a computer-controlled teammate, same position | `Q` or `⇆` | `⇆` |
 | Switch to the next position | `E` or `⇅` | `⇅` |

@@ -82,7 +82,7 @@ class Config:
     NO_DELAY_OF_GAME_OPPONENT_BEATER_SQUARED_DISTANCE_THRESHOLD = 4**2 # m^2, same for loaded opponent beaters; no effect, as beater-volleyball distances are not calculated (UtilityLogic._calculate_distances)
     STALLED_VOLLEYBALL_TIME_LIMIT = 10  # game seconds a tackled volleyball carrier keeps the ball before it goes to the closest opponent chaser/keeper
     STALLED_VOLLEYBALL_COUNTDOWN = 5  # last game seconds of the stalled volleyball limit that are counted down next to the ball
-    STALLED_VOLLEYBALL_TACKLE_GRACE = 2  # game seconds without a new tackle after which the carrier counts as free again (tackles are single actions)
+    STALLED_VOLLEYBALL_TACKLE_GRACE = 2  # game seconds without a new tackle after which the carrier counts as free again (a tackle lasts one tick, held tackles renew it)
     TURNOVER_THROW_BLOCK_TIME_REAL = 1  # real seconds a player receiving a turnover ball cannot throw (the tackle button is also the throw button)
     TURNOVER_THROW_BLOCK_TIME = TURNOVER_THROW_BLOCK_TIME_REAL * GAME_TIME_TO_REAL_TIME_RATIO
     STALLED_TURNOVER_TACKLE_IMMUNITY_TIME_REAL = 0.5  # real seconds the player receiving a stalled volleyball turnover cannot be tackled

@@ -383,11 +383,11 @@ const sections = [
                 },
                 quip: QUIPS.must,
                 text: (ctx) => ctx.isTouch
-                    ? ['Now do not let go: touch the carrier and', 'keep tapping the right side to tackle.']
+                    ? ['Now do not let go: touch the carrier and', 'hold the right side to keep tackling.']
                     : ['Now do not let go: touch the carrier and', 'hold space to keep tackling.'],
                 interaction: 'server',
                 hint: { afterMs: 20000, text: (ctx) => (ctx.isTouch
-                    ? 'Stay in contact and keep tapping, or the count resets.'
+                    ? 'Stay in contact and keep holding, or the count resets.'
                     : 'Stay in contact and hold space, or the count resets.') },
                 progressUpdates: {
                     countdown: {

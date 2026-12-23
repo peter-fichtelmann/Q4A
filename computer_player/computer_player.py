@@ -98,10 +98,11 @@ class ComputerPlayer(ABC):
         Seekers are kept apart from `cpu_players`: they are steered by the
         SeekerDirector, while `cpu_players` feeds the chaser/keeper/beater tactics.
         Unknown ids are skipped instead of raising.
-        The held tackles of the previous and current players are released; the strategies set them again.
+        The held tackles of these players are released; the strategies set them again. Players handed over to a
+        human are left alone (`player_switch.stop` released them), as the human may already hold a tackle.
         """
         players = self.logic.state.players
-        for player_id in self.cpu_player_id_set.union(cpu_player_ids):
+        for player_id in cpu_player_ids:
             player = players.get(player_id)
             if player is not None:
                 player.is_holding_tackle = False

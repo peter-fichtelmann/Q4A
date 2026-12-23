@@ -253,6 +253,20 @@ class ProcessActionLogic:
                                 return True
         return False
 
+    def start_holding_tackle(self, player_id: str) -> None:
+        """A human pressed the tackle action: tackle right away (a tap counts too) and every frame until stop_holding_tackle."""
+        player = self.state.get_player(player_id)
+        if player is None:
+            return
+        player.is_holding_tackle = True
+        self.process_tackle_action(player_id)
+
+    def stop_holding_tackle(self, player_id: str) -> None:
+        """A human let go of the tackle action, or no longer steers the player."""
+        player = self.state.get_player(player_id)
+        if player is not None:
+            player.is_holding_tackle = False
+
     def process_holding_tackles(self) -> None:
         """Attempt a tackle for every player holding the tackle (`is_holding_tackle`), each frame after the collision check."""
         for player in self.state.players.values():

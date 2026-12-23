@@ -643,9 +643,12 @@ class TutorialDirector:
         carrier_id = self._baseline.get('carrier_id')
         if trainee is None or carrier_id is None:
             return []
-        # tackling_player_ids is set by the tackle action and cleared inside the
+        # tackling_player_ids is set by pressing the tackle action and cleared inside the
         # next game_logic.update; this tick runs before the update so it is visible.
-        if carrier_id in trainee.tackling_player_ids:
+        # A held tackle connects within the update, which leaves only the ids of that tick.
+        contact_logic = self.room.game_logic.physical_contact_logic
+        if carrier_id in trainee.tackling_player_ids or (
+                trainee.id in contact_logic.tackling_ids and carrier_id in contact_logic.tackled_ids):
             return self._success()
         return []
 

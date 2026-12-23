@@ -46,8 +46,9 @@ class ScriptedComputerPlayer(ComputerPlayer):
         """Switch the scripted behavior mode; kwargs parameterize the mode."""
         self.mode = mode
         self.mode_kwargs = kwargs
-        # a held tackle would outlive its mode otherwise (only press_keeper sets it)
-        for player in self.logic.state.players.values():
+        # a held tackle would outlive its mode otherwise (only press_keeper sets it);
+        # the trainee's own held tackle goes on
+        for player in self.cpu_players:
             player.is_holding_tackle = False
         if mode != 'free_play':
             self._free_play_delegate = None

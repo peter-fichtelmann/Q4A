@@ -101,7 +101,7 @@ class Player:
     is_receiving_turnover_ball: bool = False  # True if player is currently receiving a dodgeball turnover (not set for the volleyball)
     flag_runner_interaction_time: float = 0.0  # only for seekers: game seconds of unbroken contact with the flag runner since the last catch attempt
     is_claiming: bool = False  # only for beaters: True while claiming the third dodgeball (runs to it, immune, free way)
-    is_holding_tackle: bool = False  # True while the player tries to tackle every frame (CPU tackle intent, set on CPU moves)
+    is_holding_tackle: bool = False  # True while the player tries to tackle every frame (CPU: set on CPU moves, human: while the tackle action is held)
 
     def serialize(self) -> dict:
         """Convert player to JSON-serializable dict for the clients (GameState.serialize_to_broadcast)."""
