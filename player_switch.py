@@ -105,6 +105,7 @@ def _candidates(room, team: int, role: PlayerRole) -> List[Player]:
 # ---- priority ranking ----
 
 def _squared_distance_to_own_center_hoop(state, player: Player) -> float:
+    """Squared metres to the center hoop of the player's own team; 0 without such a hoop."""
     hoop = state.hoops.get(f'hoop_{player.team}_center')
     if hoop is None:
         return 0.0
@@ -112,6 +113,7 @@ def _squared_distance_to_own_center_hoop(state, player: Player) -> float:
 
 
 def _nearest_to_volleyball(state, players: List[Player]) -> Optional[Player]:
+    """The player closest to the volleyball, or None without players or volleyball."""
     volleyball = state.volleyball
     if volleyball is None or not players:
         return None
@@ -119,6 +121,7 @@ def _nearest_to_volleyball(state, players: List[Player]) -> Optional[Player]:
 
 
 def _nearest_to_own_center_hoop(state, players: List[Player]) -> Optional[Player]:
+    """The player closest to the center hoop of their team, or None without players."""
     if not players:
         return None
     return min(players, key=lambda p: _squared_distance_to_own_center_hoop(state, p))
@@ -180,6 +183,7 @@ _RANKERS = {
 
 
 def _best_candidate(state, role: PlayerRole, candidates: List[Player]) -> Optional[Player]:
+    """The candidate the ranking of `role` puts first, or None without candidates."""
     ranker = _RANKERS.get(role)
     if ranker is None or not candidates:
         return None

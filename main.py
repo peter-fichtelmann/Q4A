@@ -1,3 +1,7 @@
+"""
+FastAPI server of the game: serves the client pages, keeps the rooms in memory, handles the lobby
+and game WebSockets, and runs the game loop (rules, computer players, state broadcast) of every room.
+"""
 from typing import Dict, List, Optional
 import asyncio
 import random
@@ -48,6 +52,7 @@ class RevalidatedStaticFiles(StaticFiles):
     """
 
     async def get_response(self, path, scope):
+        """The file response with `Cache-Control: no-cache` added."""
         response = await super().get_response(path, scope)
         response.headers["Cache-Control"] = "no-cache"
         return response
@@ -65,7 +70,8 @@ LANGUAGE_POLICY_ERROR = "That name goes against our language policy: foul langua
 def validate_display_name(raw, max_length: int) -> tuple[Optional[str], Optional[dict]]:
     """(cleaned name, None) for an acceptable player/team name, else (None, update_failed fields for the client).
 
-    Call it in a worker thread: the first check loads the profanity model, which takes seconds.
+    Call it in a worker thread: the first check loads the blacklist and, when it is enabled, the
+    profanity model, which takes seconds.
     """
     name = clean_name(raw, max_length)
     if not name:
@@ -79,6 +85,7 @@ def validate_display_name(raw, max_length: int) -> tuple[Optional[str], Optional
 # ==================== DATA MODELS ====================
 
 class Room(BaseModel):
+    """Lobby data of a room as a pydantic model. The server does not use it, it keeps rooms as GameRoom."""
     room_id: str
     passkey: str
     creator_id: str
@@ -92,8 +99,17 @@ class Room(BaseModel):
         arbitrary_types_allowed = True
 
 class GameRoom:
-    """Manages a single game room"""
+    """
+    A single room: lobby state (players, slots, team names, skill levels), connections, game state,
+    game logic and computer player.
+    """
     def __init__(self, room_id: str, passkey: str, creator_id: str, creator_name: str):
+        """
+        Set up the pitch with hoops, balls, seekers and flag runner; the other players are added when the game starts.
+
+        `creator_id` is the lobby connection id of the creator (not a player id). `passkey` is only
+        stored, no route checks it.
+        """
         self.room_id = room_id
         self.passkey = passkey
         self.creator_id = creator_id
@@ -107,7 +123,8 @@ class GameRoom:
         self.cpu_player_ids: List[str] = []
         self.player_counter: int = 0
         # Which entity each connection currently steers: connection player_id -> player id.
-        # Seeded with the identity mapping on game start; changed by player switches.
+        # Seeded with the identity mapping on game start; changed by player switches and
+        # in-game slot moves.
         # This is the single source of truth for "human-driven", so anything not a
         # value in here is CPU-driven.
         self.controlled_player_by_player: Dict[str, str] = {}
@@ -166,9 +183,9 @@ class GameRoom:
         self.messages_sent_total: int = 0
         # recent sends for rolling-rate calculation: deque of (timestamp, bytes)
         self.recent_sends: deque[tuple] = deque()
-        # how long to keep history (seconds)
+        # how long to keep history (seconds); older entries are dropped when the bandwidth_rate route is called
         self.max_history_seconds: int = 120
-        # internal counter for broadcast logging
+        # broadcasts to this room so far, reported by the bandwidth route
         self._broadcast_count = 0
         # per-room update tick counter (increments each game_logic.update call)
         self.game_tick_count: int = 0
@@ -203,6 +220,7 @@ class GameRoom:
 
     @staticmethod
     def _slot_id(team_label: str, role: str, index: int) -> str:
+        """Id of a lobby slot, e.g. "team_a_chaser_1" (team_a is team 0, team_b team 1, `index` starts at 1)."""
         return f"{team_label}_{role}_{index}"
 
     def get_cpu_controlled_player_ids(self) -> List[str]:
@@ -241,6 +259,7 @@ class GameRoom:
         return ThrowAssist(self.game_state, InterceptionCalculator(self.game_logic)).assisted_direction(player, strength_ratio)
 
     def _build_slot_assignments(self) -> Dict[str, Optional[str]]:
+        """Empty slots for the chasers, keepers and beaters of both teams (seekers have no slot)."""
         slots: Dict[str, Optional[str]] = {}
         counts = {
             "chaser": (Config.N_CHASERS_TEAM_0, Config.N_CHASERS_TEAM_1),
@@ -260,6 +279,7 @@ class GameRoom:
         return [p for pid, p in self.players.items() if pid not in cpu_ids]
 
     def pause_state_message(self) -> dict:
+        """The `game_paused` message; `by` lists the names of the players with the settings menu open."""
         names = [self.players[pid]["name"] for pid in self.settings_open_by if pid in self.players]
         return {"type": "game_paused", "paused": self.paused, "by": names}
 
@@ -272,6 +292,7 @@ class GameRoom:
         return True
 
     def home_entity_id(self, connection_player_id: str) -> str:
+        """Entity the connection's lobby slot stands for: its own player, or another one after an in-game slot move."""
         return self.slot_entity_by_player.get(connection_player_id, connection_player_id)
 
     def move_player_slot_in_game(self, player_id: str, target_slot: Optional[str]) -> tuple[bool, str]:
@@ -280,6 +301,8 @@ class GameRoom:
         Entities are fixed once the game runs, so a move re-points the connection at a
         free (CPU-driven) entity of the target team and role; the entity it leaves goes
         back to the CPU. `None` makes the player a spectator.
+
+        Returns (success, reason); the reason is shown to the player on failure.
         """
         if player_id not in self.players:
             return False, "Player not found"
@@ -344,16 +367,24 @@ class GameRoom:
         return player is not None and player.get("team") == team
 
     def next_default_player_name(self) -> str:
+        """Name for the next human entering the room: "player 1", "player 2", ..."""
         self.player_counter += 1
         return f"player {self.player_counter}"
 
     def find_player_slot(self, player_id: str) -> Optional[str]:
+        """Slot id the player sits in, or None for a spectator."""
         for slot_id, assigned_player_id in self.slot_assignments.items():
             if assigned_player_id == player_id:
                 return slot_id
         return None
 
     def set_player_slot(self, player_id: str, target_slot: Optional[str]) -> tuple[bool, str]:
+        """
+        Slot change before the game starts (see move_player_slot_in_game for a running game).
+
+        Sets the player's team and role from the slot; `None` makes them a spectator.
+        Returns (success, reason); the reason is shown to the player on failure.
+        """
         if target_slot is not None and target_slot not in self.slot_assignments:
             return False, "Invalid slot"
 
@@ -485,6 +516,12 @@ class GameRoom:
         ))
 
     def add_cpu_player(self, team: int, role: str):
+        """
+        Add a computer player to `players` and the game state, at a random spot 10-25 m from the
+        high-x end of the pitch (for both teams).
+
+        Unlike humans, computer players have no dead zone (`min_dir`) and no minimum speed.
+        """
         cpu_id = str(uuid.uuid4())
         self.cpu_player_ids.append(cpu_id)
         self.players[cpu_id] = {
@@ -513,12 +550,14 @@ class GameRoom:
 # ==================== LOBBY STATE ====================
 
 class LobbyManager:
+    """All rooms of the server by room id. They only live in memory."""
+
     def __init__(self):
         self.rooms: Dict[str, GameRoom] = {}
         self.waiting_connections: Dict[str, Dict] = {}  # temp storage for connections
     
     def create_room(self, creator_id: str, creator_name: str) -> tuple[str, str]:
-        """Create a new room, returns (room_id, passkey)"""
+        """Create a new room, returns (room_id, passkey); the passkey is always empty"""
         room_id = str(uuid.uuid4())[:8]
         # We no longer require a passkey; keep the field for compatibility but leave empty
         passkey = ""
@@ -537,7 +576,7 @@ class LobbyManager:
         return room is not None
     
     def list_available_rooms(self) -> list:
-        """List all non-started rooms"""
+        """List the rooms one can join from the lobby: not started, not full and no tutorial room"""
         available = []
         for room_id, room in self.rooms.items():
             if getattr(room, 'is_tutorial', False):
@@ -573,7 +612,7 @@ async def game():
 
 @app.get("/api/rooms")
 async def list_rooms():
-    """List available rooms"""
+    """List available rooms: not started, not full and no tutorial room."""
     return {"rooms": lobby_manager.list_available_rooms()}
 
 
@@ -581,7 +620,8 @@ async def list_rooms():
 async def room_bandwidth(room_id: str):
     """Return bandwidth usage statistics for a room.
 
-    Returns total bytes and messages sent by the server for this room.
+    Returns the total bytes and messages broadcast to the game clients of this room
+    (each client counts), or an error field if the room does not exist.
     """
     room = lobby_manager.get_room(room_id)
     if not room:
@@ -600,7 +640,7 @@ async def room_bandwidth(room_id: str):
 async def room_bandwidth_rate(room_id: str, window: Optional[float] = 5.0):
     """Return bandwidth rate for last `window` seconds (bytes/sec and messages/sec).
 
-    Query param `window` is seconds (float). Defaults to 5.0 seconds.
+    Query param `window` is seconds (float). Defaults to 5.0 seconds; only the last 120 seconds are kept.
     """
     room = lobby_manager.get_room(room_id)
     if not room:
@@ -643,7 +683,17 @@ async def room_bandwidth_rate(room_id: str, window: Optional[float] = 5.0):
 
 @app.websocket("/ws/lobby")
 async def websocket_lobby(websocket: WebSocket):
-    """Handle lobby connections"""
+    """
+    Lobby connection, used by the lobby page and the room page (JSON messages only).
+
+    Client messages (`type`): create_room, create_tutorial_room, list_rooms, join_room,
+    attach_room_lobby (the room page reattaches after navigating), set_room_slot, update_player,
+    update_team_name, set_cpu_skill, start_game.
+
+    Server messages: room_created, rooms_list, join_successful / join_failed,
+    attach_successful / attach_failed, start_successful / start_failed, update_failed, and
+    players_updated to everybody in the room lobby after a change.
+    """
     await websocket.accept()
     client_id = str(uuid.uuid4())
 
@@ -827,7 +877,7 @@ async def websocket_lobby(websocket: WebSocket):
                                 pass
 
             elif message_type == "update_player":
-                # Update a player's team/role inside a room
+                # Update a player's name, team or role inside a room (missing fields stay as they are)
                 room_id = message.get("room_id")
                 player_id = message.get("player_id")
                 name = message.get("name")
@@ -1206,7 +1256,17 @@ async def broadcast_lobby(room: GameRoom, message: dict):
 
 @app.websocket("/ws/game/{room_id}/{player_id}")
 async def websocket_game(websocket: WebSocket, room_id: str, player_id: str):
-    """Handle game connections"""
+    """
+    Game connection of one player or spectator of a room.
+
+    Client messages: binary frames with the steering direction (two little-endian float16, x and y),
+    and JSON with `type` player_input (the same direction), throw_start, throw_end, claim,
+    switch_player, throw_assist, settings_open, settings_close or tutorial_step (tutorial rooms only).
+
+    Server messages: initial_state once, then a binary state update per game tick (layout in
+    broadcast_to_room). JSON in between: game_paused, human_names, team_names, controlled_player,
+    switch_player_failed, the referee calls penalty_turnover, inbounding and reset, and tutorial_event.
+    """
     await websocket.accept()
 
     room = lobby_manager.get_room(room_id)
@@ -1394,7 +1454,7 @@ async def websocket_game(websocket: WebSocket, room_id: str, player_id: str):
 
 
 def _drop_game_client(room: GameRoom, client_id: str) -> None:
-    """Forget a game connection and undo any player switch it made.
+    """Forget a game connection, its open settings menu and throw assist setting, and undo any player switch it made.
 
     A player the connection had taken over goes back to the CPU; the connection's
     own player stays human-owned, so a reconnect lands where the URL points.
@@ -1407,7 +1467,12 @@ def _drop_game_client(room: GameRoom, client_id: str) -> None:
         player_switch.release_to_connection_player(room, connection_player_id)
 
 async def broadcast_to_room(room: GameRoom, message: dict):
-    """Broadcast message to all clients in a room"""
+    """
+    Broadcast message to all game clients in a room; clients that cannot be reached are dropped.
+
+    A `state_update` is sent as a binary frame built from the room's game state (only the type of
+    `message` is read), every other message as JSON.
+    """
     # If there are no connected clients in this room, skip work early.
     # This avoids building binary payloads every tick for empty rooms.
     try:
@@ -1416,7 +1481,7 @@ async def broadcast_to_room(room: GameRoom, message: dict):
     except Exception:
         # If anything odd happens, fall back to normal behavior.
         pass
-    # increment per-room broadcast counter and occasionally log summary for debugging
+    # increment per-room broadcast counter (reported by the bandwidth route)
     room._broadcast_count += 1
 
     # # log a summary every N broadcasts to avoid spamming the logs
@@ -1611,7 +1676,7 @@ async def broadcast_to_room(room: GameRoom, message: dict):
         buf += struct.pack('<B', catched_team_code)
         buf += struct.pack('<e', max(0.0, float(getattr(gs, 'flag_catch_continue_timer', 0.0) or 0.0)))
         set_score = getattr(gs, 'set_score', None)
-        # 255 stands for "no set score yet"; a real set score is a losing score plus 3.
+        # 255 stands for "no set score yet"; a real set score is the other team's score at the flag catch plus 3.
         buf += struct.pack('<B', 255 if set_score is None else min(254, max(0, int(set_score))))
         # third dodgeball team: lets the client offer the claim action to its beaters
         third_dodgeball_team = getattr(gs, 'third_dodgeball_team', None) if getattr(gs, 'third_dodgeball', None) is not None else None
@@ -1697,7 +1762,7 @@ async def broadcast_to_room(room: GameRoom, message: dict):
 
 @app.on_event("startup")
 async def startup_event():
-    """Start game loops for active rooms"""
+    """Start the game loop shared by all rooms and load the name filter in the background"""
     asyncio.create_task(game_loop_manager())
     # Load the blacklist (and the profanity model when enabled, scikit-learn takes seconds) off the event loop,
     # so the first name change does not stall the games.
@@ -1705,6 +1770,7 @@ async def startup_event():
 
 @app.get("/health-check")
 async def health_check():
+    """Liveness check, always returns {"status": "ok"}."""
     return Response(content='{"status": "ok"}', status_code=200)
 
 
@@ -1761,7 +1827,14 @@ def _log_cpu_step_profile_report(room: GameRoom) -> None:
         )
 
 async def game_loop_manager():
-    """Manage game loops for all active rooms"""
+    """
+    The one game loop of the server: advances every started, unpaused room by one tick, at most Config.FPS times per real second.
+
+    Per room and tick: tutorial director, game logic, referee calls, computer players (every
+    COMPUTER_PLAYER_TICK_RATE ticks), logs, state broadcast. The logic and the computer players run in
+    the event loop, so slow ticks delay all rooms. Every 100 ticks the timings are printed: the averages
+    are per loop tick over all rooms, also for the computer players that only move in some of the ticks.
+    """
     clock_tick = 1.0 / Config.FPS
     clock_tick_game = clock_tick * Config.GAME_TIME_TO_REAL_TIME_RATIO
     tick_counter = 0

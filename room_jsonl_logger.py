@@ -1,3 +1,13 @@
+"""
+Per-room logs in game_data/logs: the game state of every tick (*_state.jsonl), the directions of the
+computer players (*_cpu_moves.jsonl) and their decisions as text (*_computer_player.log).
+
+RoomJsonlLogger writes them, RoomJsonlStateReader rebuilds GameState objects from a state log. The
+first line of a jsonl file is the room metadata. State records are [tick, kind, game_state]: one full
+state, then dynamic attributes only, as sparse deltas with a keyframe every 200 ticks. Entities are
+stored as lists of their attributes in order, and floats in half precision (e.g. game_time in steps
+of 1 s from 1024 s on).
+"""
 from __future__ import annotations
 
 import json
@@ -66,12 +76,14 @@ def _quantize_int16(value: int) -> int:
 
 
 def _is_leaf_list_template(value) -> bool:
+    """Whether `value` is a list without nested lists (the reader's twin of RoomJsonlLogger._is_leaf_list)."""
     if not isinstance(value, list):
         return False
     return all(not isinstance(item, list) for item in value)
 
 
 def _decode_vector2_payload(payload) -> Vector2:
+    """Vector2 from [x, y], {'x', 'y'} or a Vector2 (copied); (0, 0) for anything else."""
     if isinstance(payload, Vector2):
         return payload.copy()
     if isinstance(payload, dict):
@@ -82,6 +94,11 @@ def _decode_vector2_payload(payload) -> Vector2:
 
 
 def _decode_player_full_payload(payload) -> Player:
+    """
+    Player from its list in a full record (indices follow the dataclass field order).
+
+    Fields missing in older logs get defaults. `is_holding_tackle` is not restored.
+    """
     if isinstance(payload, Player):
         return payload.copy()
 
@@ -117,14 +134,17 @@ def _decode_player_full_payload(payload) -> Player:
 
 
 def _decode_flag_runner_full_payload(payload) -> FlagRunner:
+    """Flag runner from its list in a full record. Its avoidance and catch attributes can be wrong (see the comment below)."""
     if isinstance(payload, FlagRunner):
         return payload.copy()
 
     if not isinstance(payload, list):
         raise ValueError('Invalid flag runner payload')
 
-    # Indices 0-9 are the inherited Referee dataclass fields, 10-14 the FlagRunner
-    # attributes set in its __init__ (same order the serializer walks them in).
+    # Indices 0-9 are the inherited Referee dataclass fields, then come the FlagRunner
+    # attributes in the order its __init__ sets them. The serializer writes
+    # random_direction_factor at index 10, which is not read here: in such logs the
+    # five attributes below each get the value of the attribute before them.
     return FlagRunner(
         id=str(payload[0]),
         position=_decode_vector2_payload(payload[1]),
@@ -145,6 +165,10 @@ def _decode_flag_runner_full_payload(payload) -> FlagRunner:
 
 
 def _decode_ball_full_payload(payload) -> Ball:
+    """
+    VolleyBall or DodgeBall from its list in a full record: indices 0-11 are the Ball fields, the rest
+    depends on the ball type. The volleyball's `drive` is not restored (it starts empty).
+    """
     if isinstance(payload, Ball):
         return payload.copy()
 
@@ -209,6 +233,7 @@ def _decode_ball_full_payload(payload) -> Ball:
 
 
 def _decode_hoop_full_payload(payload) -> Hoop:
+    """Hoop from its list in a full record."""
     if isinstance(payload, Hoop):
         return payload.copy()
 
@@ -225,6 +250,7 @@ def _decode_hoop_full_payload(payload) -> Hoop:
 
 
 def _serialize_scalar(value):
+    """JSON scalar for a state record: ints clamped to int16, floats rounded to half precision, enums as their value."""
     if value is None or isinstance(value, (str, bool)):
         return value
     if isinstance(value, int):
@@ -338,7 +364,12 @@ def _apply_sparse_snapshot(template, sparse):
     return sparse
 
 def _serialize_for_jsonl(obj, _seen: Optional[set[int]] = None):
-    """Serialize recursively while compacting all numeric values to 16-bit precision."""
+    """
+    Convert to JSON types recursively; floats are rounded to half precision, ints stay exact.
+
+    Objects become dicts of their public attributes. `_seen` holds the ids of the containers being
+    serialized: a reference back to one of them becomes None.
+    """
     if _seen is None:
         _seen = set()
 
@@ -393,6 +424,7 @@ class _RoomTickFilter(logging.Filter):
         self.room = room
 
     def filter(self, record: logging.LogRecord) -> bool:
+        """Set `record.tick` for the formatter; no record is dropped."""
         record.tick = getattr(self.room, 'game_tick_count', None)
         return True
 
@@ -401,6 +433,12 @@ class RoomJsonlLogger:
     """Handles compact JSONL logging for a single room."""
 
     def __init__(self, room):
+        """
+        Open the log files of `room` in game_data/logs (relative to the working directory).
+
+        With Config.JSONL_LOGGING_ENABLED off, the files are opened as well, but only the text log of
+        the computer players is written. If opening fails, logging is turned off for the room.
+        """
         self.room_id = room.room_id
         self.enabled = bool(getattr(Config, 'JSONL_LOGGING_ENABLED', True))
         self.state_file = None
@@ -444,6 +482,7 @@ class RoomJsonlLogger:
 
     @staticmethod
     def _is_default_scalar(value) -> bool:
+        """Whether `value` is None, False or 0."""
         if value is None or value is False:
             return True
         if isinstance(value, (int, float)):
@@ -452,6 +491,7 @@ class RoomJsonlLogger:
 
     @staticmethod
     def _is_leaf_list(value) -> bool:
+        """Whether `value` is a list without nested lists (a vector, an id list, ...); it is logged as a whole."""
         if not isinstance(value, list):
             return False
         for item in value:
@@ -460,11 +500,18 @@ class RoomJsonlLogger:
         return True
 
     def _is_default_leaf_list(self, value: list) -> bool:
+        """Whether a leaf list is empty or only holds None, False and 0."""
         if len(value) == 0:
             return True
         return all(self._is_default_scalar(item) for item in value)
 
     def _sparsify_snapshot(self, value, omit_defaults: bool):
+        """
+        Sparse form of a whole snapshot: nested lists become {'_': [[index, item], ...]}.
+
+        With `omit_defaults` (keyframes), None and all-default leaf lists are left out; _OMIT is
+        returned if nothing remains. The reader fills them in again with _keyframe_template.
+        """
         if isinstance(value, list):
             if self._is_leaf_list(value):
                 if omit_defaults and self._is_default_leaf_list(value):
@@ -488,6 +535,11 @@ class RoomJsonlLogger:
         return value
 
     def _build_sparse_delta(self, previous, current):
+        """
+        Sparse form of what changed from snapshot `previous` to `current`, _OMIT if nothing did.
+
+        A changed leaf list is written as a whole, and so is a nested list whose length changed.
+        """
         if isinstance(current, list):
             if self._is_leaf_list(current):
                 if previous == current:
@@ -613,6 +665,12 @@ class RoomJsonlLogger:
         return _schema
 
     def _ensure_header_written(self, room) -> None:
+        """
+        Write the room metadata as first line of both jsonl files, once.
+
+        Done with the first record, when all players are in the game state: the metadata describes the
+        attribute order of the lists in the records (the reader takes the GameState field order from it).
+        """
         if self._header_written or not self.enabled:
             return
 
@@ -662,6 +720,7 @@ class RoomJsonlLogger:
         self._header_written = True
 
     def _write_line(self, file_obj, payload: dict) -> None:
+        """Write a dict or list as one JSON line (buffered). Errors are logged, not raised."""
         if not self.enabled or file_obj is None:
             return
         compact_payload = _serialize_for_jsonl(payload)
@@ -675,6 +734,12 @@ class RoomJsonlLogger:
             logger.exception('Failed to write JSONL payload for room=%s', self.room_id)
 
     def log_game_state_snapshot(self, room) -> None:
+        """
+        Append the state record of the current tick; the game loop calls it once per tick.
+
+        The first record is the full state, later ones hold the dynamic attributes: a delta to the
+        previous tick, or a keyframe every _DYNAMIC_KEYFRAME_INTERVAL_TICKS ticks.
+        """
         if not self.enabled:
             return
         self._ensure_header_written(room)
@@ -730,6 +795,7 @@ class RoomJsonlLogger:
         self._write_line(self.state_file, payload)
 
     def log_cpu_move_snapshot(self, room) -> None:
+        """Append [cpu move count, game time, [[player id, direction x, direction y], ...]], called after each make_move."""
         if not self.enabled:
             return
         self._ensure_header_written(room)
@@ -755,6 +821,7 @@ class RoomJsonlLogger:
         self._write_line(self.cpu_file, payload)
 
     def close(self) -> None:
+        """Flush and close the log files and detach the computer player log handler; can be called twice."""
         if self.state_file is not None:
             try:
                 self.state_file.close()
@@ -774,6 +841,7 @@ class RoomJsonlLogger:
 
     @classmethod
     def load_game_state_at_tick(cls, state_file_path, tick: int) -> Optional[GameState]:
+        """Shortcut for RoomJsonlStateReader(state_file_path).get_game_state_at_tick(tick)."""
         return RoomJsonlStateReader(state_file_path).get_game_state_at_tick(tick)
 
 
@@ -786,6 +854,7 @@ class RoomJsonlStateReader:
 
     @staticmethod
     def _loads(line: str):
+        """Parse a JSON line, with orjson if it is installed."""
         if _orjson is not None:
             return _orjson.loads(line)
         return json.loads(line)
@@ -813,6 +882,14 @@ class RoomJsonlStateReader:
             return [field.name for field in fields(GameState)]
 
     def _decode_game_state_full_payload(self, payload) -> GameState:
+        """
+        GameState from a full record.
+
+        The keepers, the volleyball and the dodgeballs are linked to the same objects as in `players`
+        and `balls`. The distance caches stay empty. Fields without their own branch are set as logged,
+        so the dicts keyed by player id (throw_blocked_until, throw_charges, tackle_immune_until) come
+        back as lists of their values.
+        """
         state = GameState()
         if not isinstance(payload, list):
             return state

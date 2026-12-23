@@ -1,3 +1,7 @@
+// Main lobby page (lobby.html): creates or joins a room over the /ws/lobby socket and
+// then moves on to the room page. Classic script; lobby.html calls its functions from
+// onclick attributes.
+
 let lobbySocket = null;
 let currentRoom = null;
 let currentPlayerId = null;
@@ -41,6 +45,7 @@ function handleLobbyMessage(message) {
     }
 }
 
+/** Open the room page, which attaches to the room with these ids on a socket of its own. */
 function redirectToRoomLobby(roomId, playerId, creator) {
     if (!roomId || !playerId) {
         updateStatus('Missing room or player id from server.', 'error');
@@ -55,6 +60,7 @@ function redirectToRoomLobby(roomId, playerId, creator) {
     window.location.href = `/room?${params.toString()}`;
 }
 
+/** Ask for a new room. The server ignores player_name and hands out "player N". */
 function createRoom() {
     if (!lobbySocket) connectLobby();
     
@@ -89,6 +95,7 @@ function closeJoinRoom() {
     document.getElementById('joinRoomModal').classList.add('hidden');
 }
 
+/** Ask for the rooms that are not started or full; the answer goes to displayAvailableRooms. */
 function loadAvailableRooms() {
     if (!lobbySocket) connectLobby();
     
@@ -97,6 +104,7 @@ function loadAvailableRooms() {
     }));
 }
 
+/** Fill the room list, which is part of the join modal (the inline join form has none). */
 function displayAvailableRooms(rooms) {
     const container = document.getElementById('availableRooms');
     if (!container) return;
@@ -119,6 +127,7 @@ function displayAvailableRooms(rooms) {
     });
 }
 
+/** Copy a listed room's id into the join inputs; joining still takes the Join button. */
 function selectRoom(roomId) {
     const inlineId = document.getElementById('joinRoomIdInline');
     const modalId = document.getElementById('joinRoomId');
@@ -178,6 +187,7 @@ function hideInlineJoin() {
     if (inline) inline.classList.add('hidden');
 }
 
+/** Show a status line; `type` ('info' | 'success' | 'error') is added to it as a CSS class. */
 function updateStatus(message, type = 'info') {
     const status = document.getElementById('status');
     status.textContent = message;

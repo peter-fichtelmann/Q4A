@@ -1,3 +1,7 @@
+// Sizes the client draws with. CANVAS_* are pixels, set by viewport.js to fit the window.
+// Everything else is a stand-in until the server's initial_state brings the real values
+// from config.py (network.js); lengths are metres. HOOP_RADIUS is the full inner width of
+// a hoop, not half of it: the server sends its radius doubled.
 export const Config = {
   CANVAS_WIDTH: 1280,
   CANVAS_HEIGHT: 720,
@@ -10,8 +14,8 @@ export const Config = {
   VOLLEYBALL_RADIUS: 0.1,
   DODGEBALL_RADIUS: 0.1,
   FLAG_RUNNER_RADIUS: 0.4,
-  // Overwritten from the server's initial_state config payload; this default matches
-  // config.py's GAME_TIME_TO_REAL_TIME_RATIO in case a client ever renders before it arrives.
+  // Game seconds per real second. This default matches config.py's
+  // GAME_TIME_TO_REAL_TIME_RATIO in case a client ever renders before initial_state arrives.
   GAME_TIME_TO_REAL_TIME_RATIO: 3,
   // PLAYER_MAX_SPEED: 3,
   // PLAYER_MIN_DIR: 0.2,

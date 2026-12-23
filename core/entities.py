@@ -1,3 +1,8 @@
+"""
+Entities of a game (players, balls, hoops, flag runner), held by the GameState and modified by the game logic.
+
+Lengths are in m, times in game seconds and velocities in m per game second (see Config).
+"""
 from dataclasses import dataclass, field
 from typing import Any, Optional, Tuple
 from enum import Enum
@@ -17,7 +22,7 @@ class BallType(Enum):
 
 @dataclass
 class Vector2:
-    """Simple 2D vector for positions and velocities."""
+    """Simple 2D vector for positions, velocities and directions (x along the pitch length, y along its width)."""
     x: float
     y: float
     
@@ -45,6 +50,13 @@ class Vector2:
         return copied
 
     def reflect(self, normal: 'Vector2', reflect_loss: float = 0.0) -> 'Vector2':
+        """
+        Return this vector mirrored at the plane with the given normal.
+
+        Args:
+            normal: Unit normal of the plane.
+            reflect_loss: Fraction (0 to 1) of the length that is lost.
+        """
         dot_product = self.x * normal.x + self.y * normal.y
         return Vector2(
             (self.x - 2 * dot_product * normal.x) * (1 - reflect_loss),
@@ -69,30 +81,30 @@ class Player:
     team: int                                   # Team 0 or 1
     role: PlayerRole                          # Keeper, Chaser, Beater, Seeker
     position: Vector2                         # Current position on field
-    previous_position: Vector2 = field(default_factory=lambda: Vector2(0, 0))
-    direction: Vector2 = field(default_factory=lambda: Vector2(0, 0))   # Current movement direction
-    velocity: Vector2 = field(default_factory=lambda: Vector2(0, 0))
+    previous_position: Vector2 = field(default_factory=lambda: Vector2(0, 0))  # Position before the latest position update
+    direction: Vector2 = field(default_factory=lambda: Vector2(0, 0))   # Current movement input, length 0 to 1
+    velocity: Vector2 = field(default_factory=lambda: Vector2(0, 0))  # Meters per game second
     radius: float = 0.3                  # Collision radius in meters
     is_knocked_out: bool = False             # True if knocked out by dodgeball
-    has_ball: bool = False                    # True if holding a
-    max_speed: float = 2               # Meters per second
-    min_speed: float = 0.3               # Meters per second
-    acceleration: float = 1              # Meters per second squared
-    deacceleration_rate: float = 0.5          # Ratio of speed lost per second
-    min_dir: float = 0.2 # of 1
-    throw_velocity: float = 8         # Meters per second when throwing
-    catch_cooldown: float = 0.0        # Seconds until can catch ball again
+    has_ball: bool = False                    # Id of the held ball (str), False or None without a ball; test it for truth only
+    max_speed: float = 2               # Meters per game second
+    min_speed: float = 0.3               # Meters per game second; slower than this without input, the player stops
+    acceleration: float = 1              # Velocity gained per game second at full input
+    deacceleration_rate: float = 0.5          # Ratio of speed lost per game second
+    min_dir: float = 0.2 # of 1, a shorter direction input counts as none
+    throw_velocity: float = 8         # Meters per game second of a throw with full strength
+    catch_cooldown: float = 0.0        # Game seconds until can catch ball again
     dodgeball_immunity: bool = False      # Temporary immunity to being knocked out by dodgeballs
-    inbounding: None|str = None       # if player is inbounding, if true then id of ball
+    inbounding: None|str = None       # id of the ball the player is inbounding, None if not inbounding
     in_contact_player_ids: list[str] = field(default_factory=list)   # player ids where the player is in physical contact
     tackling_player_ids: list[str] = field(default_factory=list) # player ids where the player is tackling or being tackled by
-    is_receiving_turnover_ball: bool = False  # True if player is currently receiving a turnover ball
-    flag_runner_interaction_time: float = 0.0  #only for seekers: Time in seconds that the player has been in contact with the flag runner
+    is_receiving_turnover_ball: bool = False  # True if player is currently receiving a dodgeball turnover (not set for the volleyball)
+    flag_runner_interaction_time: float = 0.0  # only for seekers: game seconds of unbroken contact with the flag runner since the last catch attempt
     is_claiming: bool = False  # only for beaters: True while claiming the third dodgeball (runs to it, immune, free way)
     is_holding_tackle: bool = False  # True while the player tries to tackle every frame (CPU tackle intent, set on CPU moves)
 
     def serialize(self) -> dict:
-        """Convert player to JSON-serializable dict."""
+        """Convert player to JSON-serializable dict for the clients (GameState.serialize_to_broadcast)."""
         return {
             "id": self.id,
             "team": self.team,
@@ -108,6 +120,11 @@ class Player:
         }
     
     def serialize_dynamic_attributes(self) -> dict:
+        """
+        Convert the attributes changed by the game logic to a dict for the room log.
+
+        The log is encoded positionally: append new keys at the end only.
+        """
         return {
             "position": self.position.to_dict(),
             "previous_position": self.previous_position.to_dict(),
@@ -126,6 +143,7 @@ class Player:
         }
 
     def copy(self) -> 'Player':
+        """Return an independent copy with its own vectors and lists."""
         return Player(
             id=self.id,
             team=self.team,
@@ -165,22 +183,22 @@ class Player:
 
 @dataclass
 class Ball:
-    """Represents a ball in the game (quaffle, bludger, or snitch)."""
+    """Common attributes of the volleyball and the dodgeballs (see VolleyBall and DodgeBall)."""
     id: str                           # Unique ball identifier
     ball_type: BallType              # Type of ball
     radius: float                    # Collision radius in meters
     position: Vector2                # Current position
-    previous_position: Vector2 = field(default_factory=lambda: Vector2(0, 0))  # Previous position
-    velocity: Vector2 = field(default_factory=lambda: Vector2(0, 0))
-    deacceleration_rate: float = 0.0          # Deacceleration rate
-    possession_team: str|int|None = None                   # None, or team who possesses the ball last
-    holder_id: Optional[str] = None  # Player ID if held, None if in flight
+    previous_position: Vector2 = field(default_factory=lambda: Vector2(0, 0))  # Position before the latest position update
+    velocity: Vector2 = field(default_factory=lambda: Vector2(0, 0))  # Meters per game second
+    deacceleration_rate: float = 0.0          # Ratio of speed lost per game second while not held
+    possession_team: str|int|None = None                   # Team who possessed the ball last; None for a dodgeball means it is dead (cannot beat)
+    holder_id: Optional[str] = None  # Player ID if held, None if free
     previous_thrower_id: Optional[str] = None  # Player ID who last threw the ball
-    reflect_velocity_loss: float = 0.3  # Percentage of velocity lost on reflection with player
+    reflect_velocity_loss: float = 0.3  # Ratio (0 to 1) of velocity lost when a dodgeball is reflected by a player
     turnover_to_player: Optional[str] = None  # Player ID who ball is turned over to, if any
-    
+
     def serialize(self) -> dict:
-        """Convert ball to JSON-serializable dict."""
+        """Convert ball to JSON-serializable dict for the clients (GameState.serialize_to_broadcast)."""
         return {
             "id": self.id,
             "ball_type": self.ball_type.value,
@@ -190,6 +208,7 @@ class Ball:
         }
     
     def serialize_dynamic_attributes(self) -> dict:
+        """Convert the attributes changed by the game logic to a dict for the room log (append new keys at the end only)."""
         return {
             "position": self.position.to_dict(),
             "previous_position": self.previous_position.to_dict(),
@@ -201,6 +220,7 @@ class Ball:
         }
 
     def copy(self) -> 'Ball':
+        """Return an independent copy with its own vectors."""
         return Ball(
             id=self.id,
             ball_type=self.ball_type,
@@ -243,6 +263,7 @@ class VolleyballDrive:
     is_loose_exempt: bool = False                  # loose volleyball made loose by a defender: its crossings are no resets
 
     def copy(self) -> 'VolleyballDrive':
+        """Return an independent copy with its own line_sides dict."""
         return VolleyballDrive(
             team=self.team,
             start_time=self.start_time,
@@ -262,7 +283,7 @@ class VolleyBall(Ball):
                 radius: float,
                 position: Vector2,
                 crossed_hoop: Optional[Tuple[str, float]] = None,  # (hoop_id, y_position) if crossed a hoop
-                inbounder: None|str = None,       # if ball is inbounded, if true then id of player
+                inbounder: None|str = None,       # id of the player inbounding the ball, None if it is not being inbounded
                 is_dead: Optional[bool] = False,
                 delay_of_game_timer: float = 0.0,
                 stalled_timer: float = 0.0,
@@ -279,13 +300,14 @@ class VolleyBall(Ball):
         )
         self.crossed_hoop = crossed_hoop
         self.inbounder = inbounder
-        self.is_dead = is_dead
-        self.delay_of_game_timer = delay_of_game_timer
+        self.is_dead = is_dead  # True after a goal until the keeper of the scored on team makes it alive
+        self.delay_of_game_timer = delay_of_game_timer  # m the volleyball stays behind the required advance, not seconds (see Config.DELAY_OF_GAME_TIME_LIMIT)
         self.stalled_timer = stalled_timer  # game seconds the current carrier has been held in tackles
         self.time_since_carrier_tackled = time_since_carrier_tackled  # game seconds since the carrier was last tackled
         self.drive = drive if drive is not None else VolleyballDrive()  # possession of one team, for protected keeper and resets
 
     def copy(self) -> 'VolleyBall':
+        """Return an independent copy with its own vectors and drive."""
         return VolleyBall(
             id=self.id,
             radius=self.radius,
@@ -306,8 +328,13 @@ class VolleyBall(Ball):
             reflect_velocity_loss=self.reflect_velocity_loss,
             turnover_to_player=self.turnover_to_player,
         )
-    
+
     def serialize_dynamic_attributes(self):
+        """
+        Convert the attributes changed by the game logic to a dict for the room log (append new keys at the end only).
+
+        The stalled timers and the drive are not part of the log.
+        """
         return {
             "position": self.position.to_dict(),
             "previous_position": self.previous_position.to_dict(),
@@ -340,10 +367,11 @@ class DodgeBall(Ball):
             ball_type=BallType.DODGEBALL,
             **ball_kwargs
         )
-        self.beat_attempt_time = beat_attempt_time
-        self.dead_velocity_threshold = dead_velocity_threshold
+        self.beat_attempt_time = beat_attempt_time  # game seconds since the beat attempt of a throw started, 0 without one (see DodgeballLogic)
+        self.dead_velocity_threshold = dead_velocity_threshold  # m per game second, a slower free dodgeball becomes dead (loses its possession_team)
 
     def copy(self) -> 'DodgeBall':
+        """Return an independent copy with its own vectors."""
         return DodgeBall(
             id=self.id,
             radius=self.radius,
@@ -361,6 +389,7 @@ class DodgeBall(Ball):
         )
     
     def serialize_dynamic_attributes(self):
+        """Convert the attributes changed by the game logic to a dict for the room log (append new keys at the end only)."""
         return {
             "position": self.position.to_dict(),
             "previous_position": self.previous_position.to_dict(),
@@ -377,10 +406,10 @@ class DodgeBall(Ball):
 class Hoop:
     """Represents a goal hoop."""
     id: str              # Unique hoop identifier
-    team: int           # Team this hoop belongs to
+    team: int           # Team this hoop belongs to (the defending team)
     position: Vector2    # Center position of hoop
-    radius: float        # Collision radius in meters
-    thickness: float = 0.1  # Thickness of hoop ring
+    radius: float        # Radius of the hoop opening in meters (in y direction)
+    thickness: float = 0.1  # Thickness of hoop ring in meters
     
     def serialize(self) -> dict:
         """Convert hoop to JSON-serializable dict."""
@@ -393,6 +422,7 @@ class Hoop:
         }
 
     def copy(self) -> 'Hoop':
+        """Return an independent copy with its own position."""
         return Hoop(
             id=self.id,
             team=self.team,
@@ -411,17 +441,17 @@ class Hoop:
 
 @dataclass
 class Referee:
-    """Represents a referee in the game."""
+    """Represents a referee in the game. Only used as the base class of FlagRunner, there are no referees on the pitch."""
     id: str              # Unique referee identifier
     position: Vector2    # Current position on field
     direction: Vector2 = field(default_factory=lambda: Vector2(0, 0))  # Current movement direction
     velocity: Vector2 = field(default_factory=lambda: Vector2(0, 0))  # Current movement velocity
-    max_speed: float = 2.0  # Maximum speed in meters per second
-    min_speed: float = 0.3  # Minimum speed in meters per second
+    max_speed: float = 2.0  # Maximum speed in meters per game second
+    min_speed: float = 0.3  # Minimum speed in meters per game second
     radius: float = 0.5  # Collision radius in meters
-    acceleration: float = 1              # Meters per second squared
-    deacceleration_rate: float = 0.5          # Ratio of speed lost per second
-    min_dir: float = 0.2 # of 1
+    acceleration: float = 1              # Velocity gained per game second at full direction length
+    deacceleration_rate: float = 0.5          # Ratio of speed lost per game second
+    min_dir: float = 0.2 # of 1, a shorter direction counts as none
     
     def serialize(self) -> dict:
         """Convert referee to JSON-serializable dict."""
@@ -439,6 +469,7 @@ class Referee:
         }
 
     def serialize_dynamic_attributes(self) -> dict:
+        """Convert the attributes changed by the game logic to a dict for the room log (append new keys at the end only)."""
         return {
             "position": self.position.to_dict(),
             "direction": self.direction.to_dict(),
@@ -446,6 +477,7 @@ class Referee:
         }
 
     def copy(self) -> 'Referee':
+        """Return an independent copy with its own vectors."""
         return Referee(
             id=self.id,
             position=self.position.copy(),
@@ -469,7 +501,7 @@ class Referee:
 
 
 class FlagRunner(Referee):
-    """Represents a flag runner in the game."""
+    """Represents the flag runner. It moves on its own and is caught by the seekers (see FlagRunnerLogic)."""
     def __init__(self,
                 id: str,
                 position: Vector2,
@@ -505,10 +537,11 @@ class FlagRunner(Referee):
         self.seeker_avoidance_factor = seeker_avoidance_factor  # how strongly the flag runner avoids seekers
         self.boundary_avoidance_factor = boundary_avoidance_factor  # how strongly the flag runner avoids pitch boundaries
         self.boundary_epsilon = boundary_epsilon  # prevents division by zero in boundary avoidance
-        self.interaction_time_threshold = interaction_time_threshold  # time in seconds that a seeker must be in contact with the flag runner to "catch" it
-        self.catch_probability = catch_probability  # probability that a seeker will catch the flag runner if they are in contact for the interaction time threshold (catch_attempt)
+        self.interaction_time_threshold = interaction_time_threshold  # game seconds of unbroken contact with the flag runner a seeker needs for one catch attempt
+        self.catch_probability = catch_probability  # probability that a catch attempt succeeds
 
     def copy(self) -> 'FlagRunner':
+        """Return an independent copy with its own vectors."""
         return FlagRunner(
             id=self.id,
             position=self.position.copy(),

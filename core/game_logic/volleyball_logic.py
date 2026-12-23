@@ -1,3 +1,4 @@
+"""Volleyball rules of GameLogic: pickups, drives, goals, the dead volleyball and the stalled volleyball."""
 import logging
 import math
 from core.game_state import GameState
@@ -21,6 +22,7 @@ class VolleyballLogic:
         Args:
             game_state: The active GameState instance.
             penalty_logic: Optional PenaltyLogic dependency for stalled volleyball turnovers.
+            logger: Logger to use. If None, uses BASE_LOGGER.
         """
         self.state = game_state
         self.penalty_logic = penalty_logic
@@ -72,6 +74,7 @@ class VolleyballLogic:
 
     @staticmethod
     def _reset_stalled_volleyball(volleyball: VolleyBall) -> None:
+        """Clear the stall timer and forget the last tackle of the carrier."""
         volleyball.stalled_timer = 0.0
         volleyball.time_since_carrier_tackled = float('inf')
 
@@ -99,13 +102,16 @@ class VolleyballLogic:
         - Volleyball is within collision distance (proximity check)
         - Special conditions are met:
           * Dead volleyball: Only the possessing team's keeper can pick it up
-          * Live volleyball: Any chaser/keeper can pick it up (no inbounder restriction)
-        
-        Once picked up, volleyball follows the player's movement.
+          * Volleyball in turnover: Only the designated player can pick it up
+          * Volleyball being inbounded: Only the inbounder can pick it up
+          * Otherwise: Any chaser/keeper can pick it up
+
+        Once picked up, volleyball follows the player's movement. After a turnover the player
+        cannot throw it for a while, and cannot be tackled for a while if it was stalled.
         """
         volleyball = self.state.volleyball
         if not volleyball:
-            return  # Volleyball either doesn't exist or is held
+            return  # Volleyball doesn't exist
         if volleyball.holder_id is not None:
             return # volleyball already in possession
         max_pickup_dist_sq = (volleyball.radius + self.state.max_player_radius) ** 2
@@ -122,7 +128,7 @@ class VolleyballLogic:
                 if player.catch_cooldown <= 0.0:
                     if volleyball.is_dead and not (player.role == PlayerRole.KEEPER and volleyball.possession_team == player.team):
                         continue # only keeper possess dead volleyball
-                    # only calculated distances for chaser-keeper pairs
+                    # no role check needed: volleyball distances are only calculated for chasers and keepers
                     # if player.role == PlayerRole.CHASER or player.role == PlayerRole.KEEPER:
                     if distance < (player.radius + volleyball.radius) ** 2:
                         if volleyball.inbounder is None or player.id == volleyball.inbounder: # no inbounding or inbounding player
@@ -171,18 +177,21 @@ class VolleyballLogic:
         Check if the volleyball passes through a hoop and award points.
         
         Goal scoring process:
-        1. Detect when volleyball crosses the hoop's x-coordinate from outside to inside
-        2. Record crossing point if ball is at hoop height (within hoop radius)
+        1. Detect when volleyball crosses the hoop's x-coordinate (from either side) within this tick
+        2. Record crossing point if the ball's y at the end of the tick is within the hoop radius
         3. Track the crossing using 'crossed_hoop' attribute
         4. If ball is crossed back before passing through completely, reset tracking
-        5. Award 10 points when entire ball has passed through the hoop
-        
+        5. Award 1 point to the opponents of the hoop's team when entire ball has passed through the
+           hoop (farther than the ball radius from the crossing point), also if it is carried
+
         After scoring:
-        - Ball becomes dead and assigned to the opposing team's keeper (possession team)
+        - A holder loses the ball
+        - Ball becomes dead and assigned to the team scored against (possession team)
         - Prevents immediate re-scoring through defensive play
-        - Keeper must bring ball back into play to continue the game
-        
-        Dead volleyball cannot score.
+        - Its keeper must bring ball back into play to continue the game
+        - If that team has no keeper, the ball stays alive without a possession team
+
+        Dead volleyball and volleyball in turnover cannot score.
         """
         volleyball = self.state.volleyball
         if not volleyball:
@@ -198,7 +207,7 @@ class VolleyballLogic:
                 for hoop_id, hoop in self.state.hoops.items():
                     if hoop.team == team:
                         y_hoop = hoop.position.y
-                        # Check if ball is at hoop height
+                        # Check if ball is within the hoop in y direction
                         if volleyball.position.y >= y_hoop - hoop.radius and volleyball.position.y <= y_hoop + hoop.radius:
                             # print(f'volleyball crossed hoop {hoop_id} at y={volleyball.position.y}, hoop y={y_hoop}')
                             if volleyball.crossed_hoop is None:
@@ -262,8 +271,6 @@ class VolleyballLogic:
         
         The volleyball becomes alive when:
         - It is held by the keeper of the team that possesses it (was scored against) in their own half
-
-        A volleyball make alive counter prevents immediate alive status to prevent issues when the dead ball went out of bounds.
         """
         volleyball = self.state.volleyball
         if volleyball is None:
@@ -276,7 +283,7 @@ class VolleyballLogic:
         player = self.state.players[volleyball.holder_id]
         if player.role == PlayerRole.KEEPER and player.team == volleyball.possession_team:
             midline_x = self.state.boundaries_x[1] / 2
-            # Check if keeper has crossed into opponent's half
+            # Check if keeper is still in opponent's half
             if player.team == self.state.team_0:
                 if player.position.x > midline_x:
                     return  # Team 0 keeper must be on left side (x < midline)

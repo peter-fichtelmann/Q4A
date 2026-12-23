@@ -1,3 +1,4 @@
+"""Player actions of GameLogic: throws and their charging, tackles and third dodgeball claims."""
 import logging
 import math
 from typing import Callable, Optional
@@ -9,10 +10,11 @@ BASE_LOGGER = logging.getLogger('quadball.game_logic')
 
 class ProcessActionLogic:
     """
-    Processes player action inputs such as throwing and tackling.
+    Processes player action inputs: throwing, tackling and claiming the third dodgeball.
 
     Attributes:
         state: Shared GameState instance for player and ball updates.
+        throw_direction_provider: Optional callback for the direction of charged throws started without one.
     """
 
     def __init__(self, game_state: GameState, logger: logging.Logger | None = None):
@@ -21,6 +23,7 @@ class ProcessActionLogic:
 
         Args:
             game_state: The active GameState instance.
+            logger: Logger to use. If None, uses BASE_LOGGER.
         """
         self.state = game_state
         self.logger = logger or BASE_LOGGER
@@ -49,16 +52,19 @@ class ProcessActionLogic:
 
         When a player throws:
         - Ball is released from their possession
-        - Ball velocity is set based on player's throw velocity, the strength ratio and current direction
+        - Ball velocity is set based on player's throw velocity (halved while tackled), the strength ratio and the direction
         - Catch cooldown is imposed (prevents immediately re-catching the ball)
         - Ball's previous_thrower_id is recorded (prevents bouncing off thrower immediately (dodgeballs only))
 
+        A charge of the player ends in any case, also if the throw is not possible.
+
         Args:
             player_id: The ID of the player throwing the ball
-            throw_direction: The direction in which the ball is thrown
+            throw_direction: The direction in which the ball is thrown. None: the player's direction. A vector
+                longer than 1 is normalized in place, a shorter one slows the throw down
             strength_ratio: Fraction of the full throw velocity (1: full velocity), from charging the throw
         Returns:
-            True if throw was successful, False if player has no ball or doesn't exist
+            True if throw was successful, False if the player doesn't exist or cannot throw (can_throw)
         """
         player = self.state.get_player(player_id)
         self.state.throw_charges.pop(player_id, None)
@@ -66,7 +72,7 @@ class ProcessActionLogic:
             return False
         ball = self.state.get_ball(player.has_ball)
 
-        # Release the ball; copy player's position so the ball doesn't share the same Vector2
+        # Release the ball; it starts from its current position
         ball.previous_thrower_id = player.id # so dodgeball not bouncing off from thrower immediately
         ball.holder_id = None
         if throw_direction is None:
@@ -199,7 +205,7 @@ class ProcessActionLogic:
         Attempt a tackle against an opposing in-contact ball carrier.
 
         A tackle is registered when:
-        - The acting player exists and is not currently carrying a ball
+        - The acting player is not currently carrying a ball
         - At least one contacted player is on the opposing team
         - The opposing contacted player is currently carrying a ball
         - The opposing contacted player is not tackle immune (stalled volleyball turnover receiver)
@@ -209,7 +215,7 @@ class ProcessActionLogic:
         `_enforce_tackle` can freeze movement for the frame.
 
         Args:
-            player_id: The ID of the tackling player.
+            player_id: The ID of the tackling player, who must exist.
 
         Returns:
             True if a valid tackle target was found, otherwise False.

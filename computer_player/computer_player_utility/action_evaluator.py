@@ -1,3 +1,7 @@
+"""
+Value model of the volleyball carrier's decision (shoot, pass or hold as goal probabilities). It decides only
+with action_evaluator_kwargs 'decision_model' = 'value'; with 'rules' ScoreAttempter and PassEvaluator do.
+"""
 import logging
 import math
 import random
@@ -44,19 +48,19 @@ class ActionEvaluator:
 
     Shot at hoop h:  S = (1 - risk(shot time margin, tau_shot)) * sin(angle to the hoop line), or with
         `shot_success_model` a logistic model fitted to logged shot outcomes (goal or not)
-        (`min_shot_angle` and the shooting range of the ScoreAttempter apply).
-    Pass completion: 1 - risk(pass time margin, tau_pass), or with `pass_completion_model` a logistic model
-        fitted to logged pass outcomes (caught by the own team or not).
+        (`min_shot_angle` and the shooting range of the ScoreAttempter apply, tau_shot is its `shot_risk_time_scale`).
+    Pass completion C: 1 - risk(pass time margin, tau_pass), or with `pass_completion_model` a logistic model
+        fitted to logged pass outcomes (caught by the own team or not). tau_pass is `pass_risk_time_scale`.
 
     Value of having the volleyball at a position, V, in two tiers by the distance to the closest
-    opponent hoop:
+    opponent hoop (blended over `tier_blend_width` around `near_hoop_distance`):
         near (<= `near_hoop_distance`): max over hoops of
-            P_reach * (1 - risk(shot time margin from the shooting spot)) * sin(angle) * travel * pressure * (1 - B)
+            P_reach * S(from the shooting spot) * travel * pressure * (1 - B)
         far: max over hoops of `far_shot_success` * sin(angle) * travel * pressure * (1 - B), no interception
             solves and no race to the spot (the defence is set long before a far player gets there).
       The shooting spot is the position itself within shooting range, otherwise the closest point at
-      shooting range towards the hoop. P_reach = 1 - risk(fastest defender's time to the spot - own run
-      time, tau_reach), 1 within range. travel = exp(-distance to the spot / `approach_decay`).
+      shooting range towards the hoop. P_reach = 1 - risk(fastest defender's time to the spot - own arrival
+      time there, `reach_risk_time_scale`), 1 within range. travel = exp(-distance to the spot / `approach_decay`).
       pressure = min(1, closest opponent chaser/keeper distance / `pressure_distance`).
 
     Dodgeball risk B at a position and time: opponent dodgeballs held by on-stick opponent beaters
@@ -69,10 +73,13 @@ class ActionEvaluator:
 
     Options:
         shoot:  S of the carrier's position
-        pass:   (1 - risk(pass time margin, tau_pass)) * (1 - B(receiver at catch)) * K(V(receiver at its catch position and time))
+        pass:   C * (1 - B(receiver at catch)) * K(V(receiver at its catch position and time)), never below `min_pass_completion`
         hold:   (1 - P_lose) * K(`hold_discount` * V(carrier one CPU step ahead)), with
                 P_lose from the carrier's dodgeball risk, the stalled volleyball timer and the delay of game timer.
+        (B is left out of V in both, as it is counted separately)
     A shot or pass is only taken if its value exceeds hold * (1 + `decision_margin_relative`) + `decision_margin`.
+
+    Of the skill levels only the aim error applies here, not the decision noise and the reaction time.
     """
     def __init__(self,
                  logic: GameLogic,
@@ -257,7 +264,7 @@ class ActionEvaluator:
 
     def pass_value(self, volleyball: VolleyBall, carrier: Player, pass_option: PassOption, roster: TeamRoster,
                    defenders: List[Player]) -> Optional[CarrierOption]:
-        """The pass as an option with its value: completion * (1 - receiver's dodgeball risk) * possession value at the catch."""
+        """The pass as an option with its value: completion * (1 - receiver's dodgeball risk) * possession value at the catch. None below `min_pass_completion`."""
         completion = self._pass_completion(pass_option, volleyball, carrier)
         if completion <= 0 or completion < self.min_pass_completion:
             return None
@@ -439,7 +446,8 @@ class ActionEvaluator:
     def dodgeball_risk(self, player: Player, position: Vector2, velocity: Vector2, time: float, roster: TeamRoster) -> float:
         """
         Probability that `player` at `position` around `time` game seconds from now is beaten: opponent dodgeballs
-        held by on-stick opponent beaters (by distance) and flying at the position.
+        held by on-stick opponent beaters (by distance) and flying at the position. `velocity` is the drift of
+        the player until a flying dodgeball arrives.
         """
         if player.dodgeball_immunity:
             return 0.0

@@ -1,3 +1,7 @@
+"""
+Base attack: formation, passing and shooting of the chasers/keeper (DiamondAttackChaserKeeper) and the
+pressure of the beaters (DiamondAttackBeater). The attack moves reuse their positioning.
+"""
 import itertools
 import math
 import logging
@@ -29,9 +33,9 @@ class DiamondAttackChaserKeeper(BaseStrategy):
     but outweighing the teammate evasion beyond the max passing distance. With
     `chaser_pull_closest_teammates`, only the closest that many teammates not knocked out pull.
 
-    If they are under pressure, they pass.
-
-    If there is a scoring opportunity, they score.
+    The volleyball holder shoots if there is a scoring opportunity (ScoreAttempter). Otherwise it passes to a
+    teammate that is closer to the hoops or under less pressure, if the pass is safe (`player_passing`).
+    With the ActionEvaluator's decision_model 'value', the ActionEvaluator decides between shot, pass and holding instead.
 
     Getting open (`get_open_weight`): while a teammate holds the volleyball, each off-ball player
     rates its position and eight points `get_open_radius` around it by the clearance of the passing
@@ -47,6 +51,7 @@ class DiamondAttackChaserKeeper(BaseStrategy):
     `tackle_support_margin_cap`, constant speeds) minus `tackle_support_travel_weight` times the
     teammate's running time to it. Spots outside the pitch, in the own hoop blockage zones, with a pass
     through the own hoops, or closer than `tackle_support_spacing` to another supporter's spot are skipped.
+    Teams without anticipation (skill level) do not support.
 
     Hoop assignment and evade vectors are computed for all attacking chasers/keepers
     and cached for the step, so moves can position their players the same way
@@ -63,10 +68,10 @@ class DiamondAttackChaserKeeper(BaseStrategy):
                 chaser_evade_opponent_max_magnitude: Optional[float] = 2, # cap of each opponent's evade vector after the weight, None: no cap
                 chaser_evade_teamate_chaser_keeper_weight: float = 1,
                 chaser_pull_teammate_chaser_keeper_distance: Optional[float] = None, # distance at which the quadratic pull to a teammate cancels the teammate evasion, default max passing distance
-                volleyball_holder_evade_own_hoop_weight: float|Tuple[float, float] = (1, 2),
+                volleyball_holder_evade_own_hoop_weight: float|Tuple[float, float] = (1, 2), # one weight, or one each for x and y
                 positioning_boundary_buffer_distance: float = 2, # distance from boundary at which to start evading boundary
-                passing_threshold: float = 0.8, # minimum interception score (chance of not being intercepted) to attempt a pass
-                passing_squared_max_distance: float = 400,
+                passing_threshold: float = 0.8, # minimum interception score (chance of not being intercepted) to attempt a pass ('beam' model of the PassEvaluator only)
+                passing_squared_max_distance: float = 400, # m^2, volleyball to receiver
                 get_open_weight: Optional[float] = None, # None: no getting open
                 get_open_radius: float = 2.0, # m
                 get_open_clearance_cap: float = 3.0, # m, more lane clearance does not count
@@ -145,13 +150,15 @@ class DiamondAttackChaserKeeper(BaseStrategy):
 
     def chaser_keeper_positioning(self, player: Player, total_evade_vector: Vector2, move_vector: Optional[Vector2] = None):
         """
-        Blend formation movement with evade vectors and boundary protection.
+        Blend formation movement with evade vectors and boundary protection and set the player's direction.
 
-        The following evade vectors are considered:
-            - opponent loaded beaters
-            - opponent chasers/keeper
-            - own chasers/keeper (to keep distance and form square)
+        `move_vector` is the pull to the player's hoop (None: straight towards the opponent's end); it is changed in place.
+        Added to it are:
+            - `total_evade_vector` (evade_vectors_chaser_keeper_calculation): opponent loaded beaters, opponent
+              chasers/keeper, own chasers/keeper (to keep distance and form square, pulled back when far away)
+            - the get-open pull without the volleyball (`get_open_weight`)
             - own hoops when carrying the volleyball (to avoid running through own hoops)
+        Chasers go around the own hoop blockage zones.
         """
         team = self.roster.team
         if move_vector is None:
@@ -231,8 +238,9 @@ class DiamondAttackChaserKeeper(BaseStrategy):
 
     def move_chaser_keeper_hoops(self, players: List[Player]) -> Dict[str, Vector2]:
         """
-        Assign attacking chasers/keepers to attack hoops based on total proximity.
+        Assign attacking chasers/keepers to attack hoops (the centre hoop twice) with the smallest sum of squared distances.
         Solving an Assignment Problem but since there are so few players and hoops we can just do it with a brute force approach.
+        Returns the unit vector towards the assigned hoop per player id, for chasers around the own hoops if they are in the way.
         """
         move_vectors_dict = {}
         player_positions = [player.position for player in players]
@@ -266,7 +274,10 @@ class DiamondAttackChaserKeeper(BaseStrategy):
         return move_vectors_dict
 
     def evade_vectors_chaser_keeper_calculation(self, roster: Optional[TeamRoster] = None) -> Dict[str, Vector2]:
-        """Aggregate evade vectors for attacking chasers/keeper versus nearby players (of `roster`, default the current step's)."""
+        """
+        Sum of evade vectors per attacking chaser/keeper (of `roster`, default the current step's): away from loaded
+        opponent beaters, opponent chasers/keepers and own chasers/keepers, plus the quadratic pull to the teammates.
+        """
         roster = roster or self.roster
         evade_vectors_dict = {}
         team = roster.team
@@ -370,15 +381,17 @@ class DiamondAttackChaserKeeper(BaseStrategy):
 
     def player_passing(self, volleyball: VolleyBall, volleyball_holder: Player):
         """
-         For each teammate chaser/keeper, which is:
+         For each chaser/keeper of the team (the holder included), which is:
             - not knocked out
             - within passing distance of the volleyball
 
-         calculate position penalty  based on:
+         calculate position penalty (PassEvaluator.position_penalty, with the decision noise of the team's skill level) based on:
             - their squared distance to the closest attack hoop (the closer the better, since they can receive the ball and have a better chance to score or draw opponents when closer to the hoops)
             - their total_evade_vector magnitude (the higher the more pressure on that player, so the less likely we want to pass to them)
 
-        Sort teammates by lowest position penalty. If the lowest score is the volleyball_holder keep the ball. Otherwise, check that the own hoops are not in between and check with beam interception if passing to that teammate is an option.
+        Go through them by lowest position penalty and pass to the first one that the ball reaches, not through the own hoops, and whose pass
+        is safe (PassEvaluator.is_safe: time margin or beam interception model), once it has been the choice for the team's reaction time.
+        Teammates with a higher penalty than the volleyball_holder are not considered, the holder keeps the ball instead.
         """
         if volleyball.is_dead:
             return # don't pass if ball is dead, just try to get it back to life
@@ -414,7 +427,12 @@ class DiamondAttackChaserKeeper(BaseStrategy):
                 return
 
     def solve_assignment_problem(self, player_positions: List[Vector2], target_positions: List[Vector2]):
-        """Return minimum-cost assignment permutation using squared-distance cost."""
+        """
+        Minimum-cost assignment using squared-distance cost, by trying all permutations.
+
+        Returns (player index per target position, cost in m^2). An index beyond the last player means that
+        the target stays free. Expects at most as many players as targets. ([], inf) without players or targets.
+        """
         if len(player_positions) == 0 or len(target_positions) == 0:
             return [], float('inf')
         best_cost = float('inf')
@@ -436,7 +454,10 @@ class DiamondAttackChaserKeeper(BaseStrategy):
                  team: int,
                  controlled_ids: List[str],
                  assigned_beater_ids: List[str]):
-        """Execute one diamond-attack tick for the attacking chasers/keepers in `controlled_ids`."""
+        """
+        Execute one diamond-attack step for the attacking chasers/keepers in `controlled_ids`: the holder is positioned
+        and shoots or passes, the expected next holder of a loose volleyball runs to it, the others support or position.
+        """
         self.roster = ctx.rosters[team]
         self.dt = ctx.dt
         volleyball = self.logic.state.volleyball
@@ -486,19 +507,22 @@ class DiamondAttackBeater(BaseStrategy):
     """
     Beater part of the attack: making pressure similar to getting bludger control / ready go.
 
-    Beaters move to the volleyball (with `anticipate_volleyball` during a pass to where it will be caught),
-    evade loaded opponent beaters when loaded, and throw at loaded opponent beaters in range.
+    Beaters move to the volleyball (with `anticipate_volleyball` during a pass to where it will be caught).
+    They are drawn to loaded opponent beaters (negative evade weights), and loaded ones evade unloaded
+    opponent beaters. Loaded beaters throw at loaded opponent beaters in range, otherwise they look for a
+    cherry pick (CherryPicker).
 
     Protecting the carrier (`protect_carrier_distance`): a loaded beater beats the opponent
     chaser/keeper closest to the own volleyball holder if it is within that distance of the holder
-    (tackling or about to) and within `protect_carrier_throw_distance` of the beater.
+    (tackling or about to) and within `protect_carrier_throw_distance` of the beater. The CherryPicker
+    has its own option of the same name, which follows such an opponent as well.
     """
     def __init__(self,
                  logic: GameLogic,
                  beater_throw_decider: BeaterThrowDecider,
-                 unloaded_beater_evade_loaded_opponent_beater_weight: float = -3, # if opponent beater is loaded, we want to be closer to them to try to get the ball from them, so negative weight for evade vector, but if they are unloaded then we want to be farther away from them to avoid getting hit, so positive weight for evade vector
-                 loaded_beater_evade_loaded_opponent_beater_weight: float = -2,
-                 loaded_beater_evade_unloaded_opponent_beater_weight: float = 2,
+                 unloaded_beater_evade_loaded_opponent_beater_weight: float = -3, # negative: an unloaded beater is drawn to loaded opponent beaters to try to get the ball from them
+                 loaded_beater_evade_loaded_opponent_beater_weight: float = -2, # negative: a loaded beater is drawn to loaded opponent beaters as well
+                 loaded_beater_evade_unloaded_opponent_beater_weight: float = 2, # positive: a loaded beater keeps away from unloaded opponent beaters
                  protect_carrier_distance: Optional[float] = None, # m; None: no protection beats
                  protect_carrier_throw_distance: float = 5.0, # m
                  anticipate_volleyball: bool = False,
@@ -551,7 +575,7 @@ class DiamondAttackBeater(BaseStrategy):
         beater.direction = move_vector
 
     def beater_throw_action(self, beater: Player, roster: TeamRoster):
-        """Throw at a loaded opposing beater when the throw policy allows it, otherwise look for a cherry pick."""
+        """Throw at a loaded opposing beater when the throw policy allows it, otherwise protect the carrier, otherwise look for a cherry pick."""
         if not beater.has_ball:
             return
         for opponent_beater_id in roster.opponent_beater_ids:

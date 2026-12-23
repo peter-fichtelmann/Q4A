@@ -1,5 +1,7 @@
 // In-game settings menu. Opening it pauses the game for everybody; it offers this
-// player's audio volume, the throw assist toggle, the broadcast camera toggle and a way into the room lobby (positions and teams, spectating).
+// player's audio volume, toggles for the throw assist, the human players' names and the
+// broadcast camera, a way into the room lobby (positions and teams, spectating, computer
+// skill) and leaving the game. The tutorial has no settings menu.
 //
 // Imports no network.js (network.js imports this module); the socket is reached
 // through State, like player_switch.js does.
@@ -53,6 +55,7 @@ function setThrowAssist(enabled) {
   sendThrowAssist();
 }
 
+/** A new element with inline styles and, optionally, text. */
 function el(tag, css, text) {
   const node = document.createElement(tag);
   if (css) node.style.cssText = css;
@@ -67,6 +70,7 @@ const CARD_CSS = 'background: #1c2233; border: 2px solid rgba(255,255,255,0.25);
 const BTN_CSS = 'display: block; width: 100%; margin-top: 12px; padding: 10px 14px; font-size: 16px; '
   + 'color: white; background: #2f3b5c; border: 1px solid rgba(255,255,255,0.3); border-radius: 8px; cursor: pointer;';
 
+/** Build the menu; it is built anew each time it opens and shows the current settings. */
 function buildPanel() {
   panel = el('div', OVERLAY_CSS);
   panel.id = 'settingsPanel';
@@ -130,6 +134,7 @@ function buildPanel() {
   document.body.appendChild(panel);
 }
 
+/** Swap the menu for the room page in an iframe (?ingame=1, see room_client.js). */
 function showLobby() {
   if (!panel || lobbyFrame) return;
   const card = panel.firstChild;
@@ -166,7 +171,10 @@ function closeMenu() {
 
 function toggleMenu() { if (menuOpen) closeMenu(); else openMenu(); }
 
-/** Server says who has a settings menu open; show a banner to everybody else. */
+/**
+ * Server says who has a settings menu open; show a banner to everybody else.
+ * Sets State.paused (blocks input) and State.pausedAtMs (the renderer stops predicting there).
+ */
 export function applyPauseState(message) {
   const paused = !!message.paused;
   if (paused && !State.paused) State.pausedAtMs = performance.now();
@@ -187,6 +195,7 @@ export function applyPauseState(message) {
 
 let toggleListenerAdded = false;
 
+/** Create the settings button (not in the tutorial) and listen for 'settings-toggle' (Esc, input.js). */
 export function ensureSettingsButton() {
   if (!toggleListenerAdded) {
     document.addEventListener('settings-toggle', toggleMenu);

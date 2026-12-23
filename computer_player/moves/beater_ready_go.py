@@ -1,3 +1,4 @@
+"""Attack beater tactic with two dodgeballs: both beaters go for one opponent beater from two sides."""
 from typing import TYPE_CHECKING, Dict, List, Optional, Set
 
 from core.entities import Player, Vector2
@@ -16,13 +17,13 @@ class BeaterReadyGo(BeaterTactic):
     chasers can score. They come from two sides, so the opponent unloaded beater can only get in the way
     of one of them.
 
-    Start: both beaters of the team are free CPU beaters and loaded, and a target exists: the loaded
-    opponent beater (not immune or claiming) within `max_target_distance` of the two, else the closest
-    unloaded one.
+    Start: both beaters of the team are free CPU beaters and loaded, and a target exists: the closest loaded
+    opponent beater (not immune or claiming) within `max_target_distance` of the two beaters' midpoint, else
+    the closest unloaded one within it.
 
     Approach: with a the direction from the beaters' midpoint to the target and p perpendicular to it,
     the spots are target - a * `approach_distance` +- p * `side_offset`, assigned to the beaters by the
-    smaller total distance each step. Both evade the opponent unloaded beater (`evade_unloaded_beater_weight`).
+    smaller sum of squared distances each step. Both evade the opponent unloaded beater (`evade_unloaded_beater_weight`).
     The first beater within `throw_distance` of the target throws; the other keeps its dodgeball while
     that throw is in flight and throws only after a miss. A beater that has thrown chases its dodgeball.
     After a beat, with `retarget`, the tactic goes on once against the other opponent beater on pitch
@@ -61,7 +62,7 @@ class BeaterReadyGo(BeaterTactic):
 
     @staticmethod
     def pick_target(state, opponent_beater_ids: List[str], midpoint: Vector2, max_target_distance: float) -> Optional[Player]:
-        """The loaded opponent beater within reach, else the closest unloaded one; never immune or claiming ones."""
+        """The closest loaded opponent beater within `max_target_distance` of `midpoint`, else the closest unloaded one within it; never knocked out, immune or claiming ones."""
         loaded, unloaded = [], []
         for opponent_id in opponent_beater_ids:
             opponent = state.players[opponent_id]
@@ -106,7 +107,7 @@ class BeaterReadyGo(BeaterTactic):
                    max_target_distance=max_target_distance, **params)
 
     def approach_spots(self, beaters: List[Player], target: Player) -> Dict[str, Vector2]:
-        """The two spots on both sides in front of the target, per beater by the smaller total distance."""
+        """The two spots on both sides in front of the target, per beater id by the smaller sum of squared distances."""
         midpoint = self.midpoint(beaters)
         ax, ay = target.position.x - midpoint.x, target.position.y - midpoint.y
         length = (ax ** 2 + ay ** 2) ** 0.5

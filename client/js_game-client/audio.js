@@ -1,4 +1,5 @@
-// Crowd bed for the game page plus the cheer for a goal or a flag-runner catch.
+// Crowd bed for the game page plus the cheer for a goal or a flag-runner catch, the
+// referee's voice (speak) and the mute button.
 // A beat makes the crowd swell: the bed jumps to 1.75x and fades back over 1s.
 //
 // One atmosphere track plays at half volume; 1.5s before it ends a different one
@@ -75,11 +76,12 @@ function pickOtherTrackIndex(excludeIndex) {
   return index;
 }
 
-/** Bed volume right now: the base level, raised while a beat swell fades out. */
+/** Bed volume without a beat swell. */
 function baseAtmosphereVolume() {
   return ATMOSPHERE_VOLUME * masterVolume;
 }
 
+/** Bed volume right now: the base level, raised while a beat swell fades out. */
 function atmosphereVolume() {
   if (swellStartMs === null) return baseAtmosphereVolume();
   const progress = (performance.now() - swellStartMs) / BEAT_SWELL_FADE_MS;
@@ -88,6 +90,7 @@ function atmosphereVolume() {
   return Math.min(1, baseAtmosphereVolume() * factor);
 }
 
+/** Set the bed's volume once per animation frame until the swell has faded out. */
 function applySwellFrame() {
   const volume = atmosphereVolume();
   for (const element of liveTracks) element.volume = volume;
@@ -106,6 +109,7 @@ export function swellAtmosphere() {
   else for (const element of liveTracks) element.volume = atmosphereVolume();
 }
 
+/** Play one atmosphere track and chain the next one to its end. Resolves once it plays. */
 function playTrack(index) {
   const element = new Audio(ATMOSPHERE_TRACKS[index]);
   element.volume = atmosphereVolume();
@@ -172,7 +176,7 @@ export function unlockOnFirstGesture() {
   for (const name of UNLOCK_EVENTS) window.addEventListener(name, onGesture);
 }
 
-/** One of the two goal clips, at full volume, over the atmosphere. */
+/** One of the two goal clips, at the player's master volume, over the atmosphere. */
 export function playScoreSound() {
   if (muted) return;
   const url = EVENT_SOUNDS[Math.floor(Math.random() * EVENT_SOUNDS.length)];
@@ -187,7 +191,7 @@ export function playScoreSound() {
  *
  * Both events the sound is for reach the client the same way: a quaffle goal adds
  * 1 (volleyball_logic._check_goals) and a caught flag runner adds 3
- * (flag_runner_logic.resolve_catch). The score never decreases, so an increase is
+ * (flag_runner_logic.resolve_flag_catch). The score never decreases, so an increase is
  * exactly "something was scored". The first call only records the baseline, so a
  * client joining a running game does not cheer for goals it never saw.
  */
@@ -233,6 +237,7 @@ function nameMatches(name, hints) {
   return hints.some((hint) => words.includes(hint));
 }
 
+/** An installed English voice and the pitch to use for `gender`; `voice` is null without any. */
 function pickVoice(gender) {
   const synth = window.speechSynthesis;
   const voices = synth.getVoices().filter((voice) => /^en/i.test(voice.lang));
@@ -265,12 +270,14 @@ export function isMuted() { return muted; }
 
 export function getMasterVolume() { return masterVolume; }
 
+/** Set the player's volume (0..1, the settings menu's slider) and remember it for later games. */
 export function setMasterVolume(volume) {
   masterVolume = Math.min(1, Math.max(0, Number(volume) || 0));
   try { localStorage.setItem(VOLUME_STORAGE_KEY, String(masterVolume)); } catch (e) {}
   for (const element of liveTracks) element.volume = atmosphereVolume();
 }
 
+/** Mute or unmute every sound of this page; unlike the volume this is not remembered. */
 export function setMuted(nextMuted) {
   muted = !!nextMuted;
   for (const element of liveTracks) element.muted = muted;
@@ -283,6 +290,7 @@ function updateMuteButton() {
   muteButton.title = muted ? 'Unmute' : 'Mute';
 }
 
+/** Create the mute button on the first call. */
 export function ensureMuteButton() {
   if (muteButton) return;
   const btn = document.createElement('button');

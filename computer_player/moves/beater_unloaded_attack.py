@@ -1,3 +1,4 @@
+"""Attack beater tactic with two dodgeballs: one is put down and guarded at the midline, its beater tackles unloaded."""
 from typing import TYPE_CHECKING, List, Optional, Set
 
 from core.entities import Player, Vector2
@@ -17,8 +18,9 @@ class BeaterUnloadedAttack(BeaterTactic):
     while the other guards the dodgeball at the midline.
 
     Start: both beaters of the team are free CPU beaters and loaded, a loaded opponent beater T exists,
-    every opponent beater on pitch is closer in x to the opponent hoops than both own beaters, and the
-    leading own beater is at most `keeper_line_trigger_distance` before the opponent keeper line (not past it).
+    every opponent beater on pitch is deeper in the opponent half (x) than both own beaters, both own beaters
+    are past the midline, and the leading one is at most `keeper_line_trigger_distance` before the opponent
+    keeper line (not past it).
     The tackler U is the own beater closer to T, the guard M the other one.
 
     Throw back: U throws its dodgeball so that it comes to rest `drop_offset` before the midline (own side),
@@ -31,7 +33,7 @@ class BeaterUnloadedAttack(BeaterTactic):
     and then picks up the midline dodgeball.
 
     Success: T loses its dodgeball while U is on pitch, U recovers, or M holds the midline dodgeball after the hand back.
-    Failure: U knocked out before the throw back, the throw back not starting, M knocked out,
+    Failure: U knocked out before the throw back, the throw back not starting or cancelled, M knocked out,
     an opponent picking up the midline dodgeball, or timeout.
     """
     name = "beater_unloaded_attack"
@@ -70,7 +72,7 @@ class BeaterUnloadedAttack(BeaterTactic):
                   available_cpu_ids: Set[str],
                   keeper_line_trigger_distance: float = 6.0,
                   **params) -> Optional['BeaterUnloadedAttack']:
-        """Start if both free CPU beaters are loaded, just before the keeper zone, with the opponent beaters behind them."""
+        """Start if both free CPU beaters are loaded, just before the opponent keeper zone, with all opponent beaters deeper than them."""
         if not cls.team_can_start(orchestrator, ctx, team):
             return None
         state = orchestrator.logic.state

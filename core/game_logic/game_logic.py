@@ -1,3 +1,4 @@
+"""GameLogic, which updates a GameState by one tick in a fixed order of steps, and its optional step profiler."""
 import logging
 from dataclasses import dataclass
 from functools import wraps
@@ -25,15 +26,15 @@ class GameLogic:
 
     Attributes:
         state: Shared GameState instance used by all logic subsystems.
-        penalty_logic: Rule enforcement for turnovers and infractions.
+        penalty_logic: Rule enforcement for turnovers, delay of game and resets, and the referee announcements.
         basic_logic: Movement and ball physics updates.
         dodgeball_logic: Dodgeball interactions and third-dodgeball rules.
-        volleyball_logic: Volleyball pickups, goals, and live/dead state.
+        volleyball_logic: Volleyball pickups, goals, stalled volleyball, and live/dead state.
         physical_contact_logic: Player collision resolution.
         boundary_logic: Boundary, hoop blockage, and inbounding rules.
         process_action_logic: Handles player action inputs (throw, tackle).
         utility_logic: Distance precomputation for efficient collision checks.
-        flag_runner_logic: Flag runner direction/avoidance behavior (Flag Seeker phase).
+        flag_runner_logic: Flag runner movement, flag catch and the pause after it (Flag Seeker phase).
     """
     
     def __init__(
@@ -58,12 +59,10 @@ class GameLogic:
             boundary_logic: BoundaryLogic instance for boundary enforcement.
             process_action_logic: ProcessActionLogic instance for player actions.
             utility_logic: UtilityLogic instance for distance precomputation.
-            flag_runner_logic: FlagRunnerLogic instance for flag runner movement.
+            flag_runner_logic: FlagRunnerLogic instance for flag runner movement and flag catches.
 
         Args:
-            game_state: The GameState instance that this system will manage. Its
-                flag_runner_seeker_avoidance_factor/flag_runner_boundary_avoidance_factor/
-                flag_runner_boundary_epsilon fields configure FlagRunnerLogic.
+            game_state: The GameState instance that this system will manage.
             log_level: Logging level (e.g., logging.DEBUG, logging.INFO, logging.WARNING, logging.ERROR)
             logger_name: Optional logger name. If omitted, an instance-specific
                 logger name is generated.
@@ -111,9 +110,10 @@ class GameLogic:
         Update game logic each frame (SERVER-AUTHORITATIVE).
         
         This method executes the complete game state update in a carefully ordered sequence.
-        
+        While the game is not live, only the pause after a flag catch is advanced.
+
         Args:
-            dt: Delta game time in seconds since last frame
+            dt: Delta game time in seconds since last frame (game seconds, not real seconds)
         """
         if self.state.is_game_live:
             # Update game time
@@ -138,12 +138,12 @@ class GameLogic:
             # Update player, ball and flag runner positions
             self.flag_runner_logic.update_flag_runner_position(dt)
             self.basic_logic.update_positions(dt)
-            self.basic_logic.check_keeper_special_powers() # e.g. dodgeball immunity, protected keeper
+            self.basic_logic.check_keeper_special_powers() # dodgeball immunity
             # free way for volleyball inbounder
             self.boundary_logic._inbounding_free_way(dt)
             self.boundary_logic._making_alive_keeper_free_way(dt)
             self.boundary_logic._claiming_beater_free_way(dt)
-            self.boundary_logic._enforce_hoop_blockage() # after update positions because possibly resetting to previous position
+            self.boundary_logic._enforce_hoop_blockage() # after update positions because it moves chasers out of the hoop area
             self.volleyball_logic.make_volleyball_alive()
             
             self.utility_logic._calculate_distances()
@@ -170,10 +170,10 @@ class GameLogic:
         """Return a new GameLogic instance with a copied GameState.
 
         Args:
-            log_level: Optional log level override for the copied instance.
+            log_level: Log level of the copied instance. If None, the level of this instance.
 
         Returns:
-            A new GameLogic object operating on a deep-copied state.
+            A new GameLogic object operating on a copied state (see GameState.copy for what is shared).
         """
         if log_level is None:
             log_level = self.logger.level
@@ -203,7 +203,11 @@ class GameLogic:
         self.set_log_level(log_level)
 
     def _build_step_profile_targets(self) -> list[tuple[str, object, str]]:
-        """Return ordered step targets executed by update()."""
+        """
+        Return the update() steps to profile as (label, object, method name).
+
+        ProcessActionLogic.process_throw_charges is not included, so its time is missing in the report.
+        """
         return [
             ('state.update_game_time', self.state, 'update_game_time'),
             ('flag_runner.update_flag_runner_direction', self.flag_runner_logic, 'update_flag_runner_direction'),
@@ -261,11 +265,13 @@ class GameLogic:
 
 @dataclass
 class _StepProfileStats:
+    """Call count, total and maximum runtime (ns) of one profiled step."""
     calls: int = 0
     total_ns: int = 0
     max_ns: int = 0
 
     def add(self, elapsed_ns: int) -> None:
+        """Record one call that took elapsed_ns."""
         self.calls += 1
         self.total_ns += elapsed_ns
         if elapsed_ns > self.max_ns:
@@ -326,7 +332,7 @@ class _GameLogicStepProfiler:
         self.enabled = False
 
     def report(self) -> list[dict[str, float | int | str]]:
-        """Build aggregate profiling rows for each instrumented step."""
+        """Build aggregate profiling rows (times in ms) for each instrumented step, largest total time first."""
         rows = []
         for step_name, stats in self.stats.items():
             avg_ms = (stats.total_ns / stats.calls / 1e6) if stats.calls else 0.0

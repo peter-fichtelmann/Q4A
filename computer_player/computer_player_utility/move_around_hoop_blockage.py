@@ -1,3 +1,4 @@
+"""Steering around the zones at a team's own hoops that its chasers may not enter (no goaltending)."""
 import logging
 import math
 from typing import Optional, List
@@ -6,7 +7,12 @@ from core.entities import Player, Vector2, Hoop
 
 
 class MoveAroundHoopBlockage:
-    """Compute movement vectors that avoid hoop-blockage collision regions."""
+    """
+    Compute movement vectors that avoid the hoop blockage zones of one team's own hoops (BoundaryLogic._enforce_hoop_blockage).
+
+    ``move_buffer_factor_x`` and ``move_buffer_factor_y`` scale the half-widths of a zone to the corners a
+    player detours around; ``tol`` (m) shrinks the zones, as touching an edge is allowed.
+    """
 
     def __init__(self,
                  defence_hoops: List[Hoop],
@@ -32,7 +38,7 @@ class MoveAroundHoopBlockage:
                  lookahead_to_target: Optional[Vector2] = None,
                  add_target_x_buffer: bool = False
                  ) -> Vector2:
-        """Compute a movement vector that steers a defender around hoop blockage.
+        """Compute a movement vector that steers a player around hoop blockage.
 
         The method traces the straight segment from ``player.position`` to ``target_position``
         and checks whether it intersects hoop blockage boundaries. If a blocking
@@ -43,21 +49,22 @@ class MoveAroundHoopBlockage:
         It is assumed the hoops have all the same orientation and x-value: radius along the y-axis (perpendicular x-axis). Hoop rotation is not implemented.
 
         Args:
-            player: Defender whose movement is being computed.
+            player: Player whose movement is being computed.
             target_position: Desired point to move toward for this frame.
-            target_hoop: Primary hoop used for x-side intersection checks and side
-                determination.
-            add_hoop_blockage_x: Horizontal half-width of hoop blockage for collision
-                avoidance (for example, player radius plus ball radius).
+            target_hoop: Hoop whose radius gives the zones' half-width in y and whose x
+                decides the side of the target x-buffer. Default the first defence hoop.
+            add_hoop_blockage_x: Half-width of the hoop blockage zones in x. Default
+                volleyball radius plus player radius.
             lookahead_to_target: Optional precomputed direction vector to use when no
                 blockage is found (typically a velocity-aware lookahead).
             add_target_x_buffer: When ``True`` and no blockage is found, applies an
-                additional x-buffer offset to the returned direct direction.
+                additional x-buffer offset away from the hoop line to the returned direct
+                direction (``lookahead_to_target`` is changed in place).
 
         Returns:
             Vector2: The direction vector the caller should use for movement this
-            frame. A zero vector is returned when ``target_position`` equals
-            ``player.position``.
+            frame, a unit vector for a detour. A zero vector is returned when
+            ``target_position`` equals ``player.position``.
         """
         direction_to_target = Vector2(
             target_position.x - player.position.x,

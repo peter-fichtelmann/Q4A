@@ -41,14 +41,17 @@ HEADER = """\
 
 
 def _key(entry: str) -> str:
+    """Normalised entry with single spaces, to find duplicates and exclusions."""
     return " ".join(_normalise(entry).split())
 
 
 def _read(path: Path) -> list:
+    """Non-empty lines of a source list ("#" is not a comment there)."""
     return [line.strip() for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
 def main(better_profanity_list: str, ldnoobw_dir: str) -> None:
+    """Overwrite blacklist_external.txt with the filtered entries of both sources (paths, see the module docstring)."""
     sources = {"better_profanity": _read(Path(better_profanity_list))}
     for path in sorted(Path(ldnoobw_dir).iterdir()):
         if path.is_file() and path.suffix == "" and path.name not in ("LICENSE", "README", "USERS"):

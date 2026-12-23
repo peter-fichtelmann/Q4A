@@ -1,3 +1,4 @@
+"""Throw assist for human players: rotates their throws by a few degrees. The computer players do not use it."""
 import math
 from dataclasses import dataclass
 from typing import List, Optional
@@ -42,8 +43,11 @@ class ThrowAssist:
     beats THROW_ASSIST_BEAT_DODGE_TIME - flight time, as a live dodgeball cannot be intercepted, only dodged.
     Options with a negative margin are dropped. The chosen option has the lowest (safety band, tier, rotation):
     a safe pass wins over a risky beat, shots and beats win over passes in the same band.
+
+    The estimates assume the ball leaves at once from where it is, without the time of the throw charge.
     """
     def __init__(self, state, interception_calculator: InterceptionCalculator):
+        """Read the rotation limits and margins from the Config.THROW_ASSIST_* values."""
         self.state = state
         self.interception_calculator = interception_calculator
         self.beater_throw_decider = BeaterThrowDecider(0.0, 0.0, state=state, teammate_block_margin=Config.THROW_ASSIST_TEAMMATE_BLOCK_MARGIN)
@@ -207,6 +211,7 @@ class ThrowAssist:
                 if other.team != player.team and self._is_in_play(other)]
 
     def _is_in_play(self, player: Player) -> bool:
+        """Whether `player` is not knocked out and on the pitch (seekers only once `seeker_on_pitch`)."""
         if player.is_knocked_out:
             return False
         return player.role != PlayerRole.SEEKER or self.state.seeker_on_pitch
@@ -218,6 +223,7 @@ class ThrowAssist:
 
     @staticmethod
     def _rotated(v: Vector2, degrees: float) -> Vector2:
+        """`v` rotated by `degrees` (same sign as `_angle`)."""
         radians = math.radians(degrees)
         cos, sin = math.cos(radians), math.sin(radians)
         return Vector2(v.x * cos - v.y * sin, v.x * sin + v.y * cos)

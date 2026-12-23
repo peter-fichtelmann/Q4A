@@ -1,3 +1,4 @@
+"""Sidestepping of opponent dodgeballs, the last part of a computer player step, and the closest approach it is based on."""
 import logging
 import math
 from typing import Dict, List, Optional, Tuple
@@ -18,7 +19,8 @@ class DodgeballDodger:
     exact speed decay; the player's own drift until the ball arrives is taken into account.
 
     A dodgeball is a threat while nobody holds it and it still belongs to the throwing team
-    (it loses its possession team when it slows down to dead or is reflected).
+    (it loses its possession team when it slows down to dead or is reflected off a teammate of the thrower
+    or an immune player; after a beat it stays a threat). Knocked out and immune players do not dodge.
 
     Skill levels (`skills`, per team): a team sidesteps only its `dodge_probability` share of the throws
     that would hit, decided once per player and throw (TeamSkill.dodges) when the throw first threatens the player.

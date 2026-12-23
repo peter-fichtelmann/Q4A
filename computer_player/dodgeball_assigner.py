@@ -1,3 +1,4 @@
+"""Decides which beater fetches which free dodgeball and steers it there, before the beater strategies run."""
 import logging
 import math
 from typing import List, Optional, Set
@@ -37,19 +38,20 @@ class DodgeballAssigner:
     def __call__(self, steerable_id_set: Set[str]) -> List[str]:
         """
         Determine if any beater should attempt to get a dodgeball. Return list of beater ids assigned to get a dodgeball, and set their direction towards the assigned dodgeball.
-        Only beaters in `steerable_id_set` are steered. For the third dodgeball all beaters of its team are considered;
-        a free dodgeball goes to the fastest CPU steered beater without a dodgeball, while all beaters compete in the timing.
+        Only beaters in `steerable_id_set` are steered. For the third dodgeball all beaters of its team are considered (the returned list
+        can thus hold a beater that is not steered here); a free dodgeball goes to the fastest CPU steered beater without a dodgeball,
+        while all beaters compete in the timing.
 
         We deal with different scenarios in the following order:
-        1. If there is a third dodgeball team, assign beater players to get the dodgeball for that team. The other team is very likely in possesion of two dodgeballs.
-        2. If there is no third dodgeball team, assign beater players to get any dead dodgeballs:
+        1. If there is a third dodgeball team, assign the closest beater of that team not knocked out to get the dodgeball; a CPU steered one claims it. The other team is very likely in possesion of two dodgeballs.
+        2. If there is no third dodgeball team, assign beater players to get any dead dodgeballs and missed throws of their own team:
             a. Assignment based on interception:
                Only assign one beater per dodgeball in this step to avoid issues with one beater being assigned to multiple dodgeballs due to the same interception time.
                Dodgeballs are processed by lowest interception time; each takes the fastest not yet assigned eligible beater
                (knocked out beaters start from their centre hoop).
             b. Assignment based on proximity:
-                For any remaining unassigned dodgeballs, assign the closest eligible beater to get the dodgeball based on proximity.
-        A beater never throws its own dodgeball away to fetch another one.
+                For any remaining unassigned dead dodgeballs, assign the closest eligible beater not knocked out to get the dodgeball based on proximity.
+        A loaded beater is never assigned here; passing its dodgeball on to fetch another one is up to the DodgeballPassFetch.
         """
         assigned_beater_ids = []
         third_dodgeball_team = self.logic.state.third_dodgeball_team
@@ -133,7 +135,10 @@ class DodgeballAssigner:
         return assigned_beater_ids
 
     def _missed_throw(self, dodgeball) -> bool:
-        """Whether no opponent of the throwing team is in the way of the live thrown `dodgeball` until it is dead."""
+        """
+        Whether no opponent of the throwing team is in the way of the live thrown `dodgeball` until it is dead.
+        Always False without `missed_throw_lane_margin`. Also used by the DodgeballPassFetch.
+        """
         if self.missed_throw_lane_margin is None:
             return False
         state = self.logic.state
@@ -173,7 +178,7 @@ class DodgeballAssigner:
         return beater_id in steerable_id_set and not self.logic.state.players[beater_id].has_ball
 
     def _distance_based_beater_assignment(self, unassigned_dodgeball_ids: List[str], assigned_beater_ids: List[str], steerable_id_set: Set[str]):
-        """Assign remaining free dodgeballs to the nearest available beaters."""
+        """Assign and steer the nearest eligible beaters to the remaining free dodgeballs. Extends and returns `assigned_beater_ids`."""
         # calculate distances to unassigned beaters for unassigned dodgeballs and assign closest beater to each unassigned dodgeball
         squared_distances_dict = {}
         for dodgeball_id in unassigned_dodgeball_ids:

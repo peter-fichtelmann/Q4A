@@ -9,13 +9,16 @@
 //   full .. half   "was it a good catch?"
 //   half .. zero   the verdict, then either a real-seconds "get ready" countdown to
 //                  the overtime resume, or the final score
-//   zero           `is_game_over` puts the game over box up instead
+//   zero           `is_game_over` puts the game over box up instead, or overtime resumes
+//
+// Overtime ends with a goal that reaches the set score; the game over box then comes up
+// without a review box before it.
 //
 // Built in JS with inline styles like the rest of the game-page chrome (fullscreen,
-// player switch, mute buttons). The match state arrives as an argument; the only
-// imports are Config (to convert the overtime countdown to real seconds), network.js's
-// returnToLobby for the game over box's button and audio.js's speak for the spoken
-// verdict — none of them reaches back here, so no cycle.
+// player switch, mute buttons). The match state arrives as an argument; State is only
+// read for the team names. None of the imports (Config to convert the overtime countdown
+// to real seconds, network.js's returnToLobby for the game over box's button, audio.js's
+// speak for the spoken verdict, ...) reaches back here, so no cycle.
 
 import { Config } from './config.js';
 import { State } from './state.js';
@@ -54,6 +57,7 @@ const COUNTDOWN_LABEL_STYLE = 'margin-top: 14px; font-size: 14px; letter-spacing
   + 'text-transform: uppercase; opacity: 0.75;';
 const COUNTDOWN_NUMBER_STYLE = 'font-size: 64px; font-weight: 800; line-height: 1.1;';
 
+/** The game over box's button: closes the game socket and opens the main lobby. */
 function lobbyButton() {
   const button = document.createElement('button');
   button.id = 'returnToLobbyButton';

@@ -1,3 +1,7 @@
+"""
+Base class of the computer players, with their optional step profiler, and a random baseline player.
+The computer player used in games is the ComputerPlayerOrchestrator.
+"""
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 import logging
@@ -65,10 +69,11 @@ class _ComputerPlayerStepProfiler:
 
 class ComputerPlayer(ABC):
     """
-    Base class for CPU-controlled team behavior.
+    Base class for CPU-controlled team behavior. In a room, one instance steers the CPU players of both teams.
 
-    Subclasses implement `make_move` and set per-player directions/actions for one
-    simulation step.
+    Subclasses implement `make_move` and set per-player directions/actions for one computer player
+    step. The server calls it every `Config.COMPUTER_PLAYER_TICK_RATE` game ticks; the players keep
+    their direction and held tackle in between.
     """
     def __init__(self, game_logic: GameLogic, computer_player_log_level: int = logging.INFO, logger_name: str = "computer_player"):
         """
@@ -141,12 +146,15 @@ class ComputerPlayer(ABC):
 
     @abstractmethod
     def make_move(self, dt: float, cpu_player_ids: List[str]):
-        """Compute CPU actions for one game tick of length `dt` for `cpu_player_ids`."""
+        """
+        Set directions and start actions of the players in `cpu_player_ids` for one computer player step.
+        `dt` is the game time in seconds until the next step (several game ticks).
+        """
         pass
 
 
 class RandomComputerPlayer(ComputerPlayer):
-    """Simple CPU that jitters movement and throws with fixed probability."""
+    """Simple CPU that jitters movement and throws with a fixed probability per player and step. Seekers are not steered."""
 
     def __init__(self,
                  game_logic: GameLogic,
@@ -168,6 +176,6 @@ class RandomComputerPlayer(ComputerPlayer):
             throwing_decision = random.random() < self.throwing_probability
             if throwing_decision:
                 self._profile_call('random.process_throw_action', self.logic.process_action_logic.process_throw_action, player.id)
-            # always try to tackle if not throwing
+            # always try to tackle, every frame until the next CPU move (no-op while holding a ball)
             player.is_holding_tackle = True
 

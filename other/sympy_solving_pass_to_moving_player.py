@@ -1,3 +1,10 @@
+"""
+Stand-alone experiment, not used by the game: tries to solve a pass to a moving player with sympy.
+
+Unknowns: ball velocity (v_b_x, v_b_y) and flight time z, for a ball thrown from s_b with speed
+v_b_value and constant deceleration a_value to a player at s_p running with constant velocity v_p.
+Both axes use the x component of the deceleration (`a`).
+"""
 import sympy as sp
 
 v_b_x, v_b_y = sp.symbols('v_b_x v_b_y')

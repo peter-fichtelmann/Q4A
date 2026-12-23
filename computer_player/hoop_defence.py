@@ -1,3 +1,7 @@
+"""
+Hoop defence: chasers guard the hoops and the keeper the keeper zone (HoopDefenceChaserKeeper, also the base
+of the box defence), and the defending beaters around the hoops (HoopDefenceBeater, used with both defences).
+"""
 import itertools
 import logging
 import math
@@ -13,11 +17,12 @@ from core.game_logic.utility_logic import UtilityLogic
 
 class HoopDefenceChaserKeeper(BaseStrategy):
     """
-    Chaser/keeper part of the hoop defence where all chasers stand in front the hoops.
+    Chaser/keeper part of the hoop defence where all chasers stand in front of the hoops.
     The position (in front or behind hoops) changes when the volleyball moves over the hoop baseline.
     Hoop chasers tackle a carrier they get in contact with.
 
-    The keeper is moving towards the volleyball, but stays within the keeper zone.
+    The keeper runs at the volleyball while it is on the own side of the keeper zone line. Otherwise it stands on
+    that line, where the way from the volleyball to the closest hoop crosses it. It always tries to tackle.
 
     Hoop chaser positions, relative to the volleyball (with `anticipate_volleyball` during a pass where it
     will be caught, so the hoop assignment and the side change start with the pass):
@@ -96,7 +101,16 @@ class HoopDefenceChaserKeeper(BaseStrategy):
 
     def chasers_action(self, sorted_hoop_distances, chaser_hoop_squared_distances, volleyball: VolleyBall, dt: float, team: int, controlled_id_set: set,
                        reference_position: Optional[Vector2] = None):
-        """Assign and steer chasers to defend hoop lanes based on proximity order."""
+        """
+        Assign the chasers in `chaser_hoop_squared_distances` to the hoops and steer those in `controlled_id_set` there.
+
+        Args:
+            sorted_hoop_distances: (hoop id, squared distance to the volleyball), closest hoop first.
+            chaser_hoop_squared_distances: hoop id -> player id -> squared distance. The box defence passes its hoop
+                defenders, which can include the keeper.
+            dt: game seconds per computer player step.
+            reference_position: anticipated volleyball position (None: where the volleyball is one step ahead).
+        """
         move_around_hoop_blockage = self.move_around_hoop_blockages[team]
         taken_between_pairs = set() # hoop pairs a chaser already stands between, so the next chaser of a pair stays at its hoop
         for hoop_id, chaser_id in self._assign_hoops(sorted_hoop_distances, chaser_hoop_squared_distances):
@@ -194,7 +208,7 @@ class HoopDefenceChaserKeeper(BaseStrategy):
         return Vector2(hoop.position.x + side * add_hoop_blockage_x, hoop.position.y), True
 
     def _is_volleyball_in_keeper_zone(self, volleyball: VolleyBall, team: int) -> bool:
-        """Return whether the ball is currently inside this team's keeper zone."""
+        """Return whether the ball is currently on the own side of this team's keeper zone line (behind the hoops included)."""
         if volleyball is not None:
             if team == self.logic.state.team_0:
                 return volleyball.position.x < self.logic.state.keeper_zone_x_0
@@ -202,7 +216,7 @@ class HoopDefenceChaserKeeper(BaseStrategy):
                 return volleyball.position.x > self.logic.state.keeper_zone_x_1
 
     def keeper_action(self, player: Player, volleyball: VolleyBall, closest_hoop: Hoop, team: int):
-        """Move keeper to ball in-zone, otherwise to projected hoop-line crossing."""
+        """Move keeper to the ball in-zone, otherwise to where the line from the ball to `closest_hoop` crosses the keeper zone line."""
         # TODO: keeper anticipates next volleyball position by velocitiy
         # if volleyball is in keeper zone, move towards the volleyball, else move towards the crossing point of volleyball-closest hoop and keeper zone line
         if self._is_volleyball_in_keeper_zone(volleyball, team):
@@ -230,7 +244,8 @@ class HoopDefenceBeater(BaseStrategy):
     """
     Beater part of the hoop defence.
 
-    Beaters are sticking to the hoops and throw at the volleyball holder if the volleyball holder is close enough.
+    Beaters are sticking to the hoops and throw at the volleyball holder if the volleyball holder is close enough,
+    otherwise they look for a cherry pick (CherryPicker).
 
     With `anticipate_volleyball`, during a pass the pull to the volleyball goes to where it will be caught.
     With `throw_at_receiver`, the expected receiver of an opponent pass in flight is thrown at like a holder.
@@ -243,13 +258,13 @@ class HoopDefenceBeater(BaseStrategy):
                  beater_evade_chaser_keeper_weight: float,
                  loaded_beater_evade_beater_weight: float,
                  unloaded_beater_evade_beater_weight: float,
-                 unloaded_beater_max_x_to_midline: float,
+                 unloaded_beater_max_x_to_midline: float, # m, unloaded beaters go for opponent beaters only while farther than this from the midline
                  positioning_boundary_buffer_distance: float = 2, # distance from boundary at which to start evading boundary
                  anticipate_volleyball: bool = False,
                  throw_at_receiver: bool = False,
                  logger: Optional[logging.Logger] = None
                  ):
-        """Initialize beater steering configuration."""
+        """Initialize beater steering configuration. The weights are those of MoveUtility.evade, negative ones pull; see `beater_move_action`."""
         super().__init__(logic, logger)
         self.beater_throw_decider = beater_throw_decider
         self.cherry_picker = None # optional CherryPicker, set by the orchestrator
@@ -292,10 +307,11 @@ class HoopDefenceBeater(BaseStrategy):
 
     def beater_move_action(self, beater: Player, volleyball_position: Vector2, center_hoop: Hoop, defence_beaters: List[Player], attack_players: List[Player]):
         """
-        if loaded beater:
-            Move beaters to center hoop and directing them with evade and -evade vectors (the closer the more impactful).
-
-            Then check if beater should throw
+        Move the beater to the center hoop, directed by evade and -evade (pull) vectors (the closer the more impactful):
+            - all beaters: a loaded beater buddy
+            - loaded beaters: opponent chasers/keeper, opponent beaters and the volleyball
+            - unloaded beaters farther than `unloaded_beater_max_x_to_midline` from the midline: opponent beaters,
+              which they also try to tackle
         """
         move_vector = Vector2(
             center_hoop.position.x - beater.position.x,

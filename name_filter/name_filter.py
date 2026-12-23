@@ -4,9 +4,10 @@ Names and blacklist entries go through the same normalisation (case, accents,
 leetspeak, Cyrillic look-alikes, separators), so "F.u_C|<", "fück" and "FUUUCK"
 all reduce to the entry "fuck". An entry is then found in a name in one of two ways:
 
-- whole word: entries marked with "=" in blacklist.txt and every entry of at most
-  3 letters must equal one word of the name ("ass" blocks "Big Ass" and "BigAss",
-  not "Bassist"). Words are split at non-letters and at camelCase boundaries.
+- whole word: entries marked with "=" and every entry of at most 3 letters (except
+  Chinese, Japanese and Thai ones) must equal one word of the name ("ass" blocks
+  "Big Ass" and "BigAss", not "Bassist"). Words are split at non-letters and at
+  camelCase boundaries.
 - part of the name: longer entries may sit anywhere in the name with its
   separators removed, so "xXarschlochXx" and "s h i t" are caught. Long entries
   also match when a few filler letters are slipped between their letters
@@ -19,7 +20,8 @@ allowlist.txt and masked before the part-of-the-name search.
 
 The entries come from blacklist.txt (hand-written) and blacklist_external.txt (generated
 from better_profanity and LDNOOBW by build_external_blacklist.py). Entries with spaces
-are phrases and must match whole consecutive words. A name the blacklist lets through
+are phrases and must match whole consecutive words; phrases of at least 8 letters are
+also searched for as part of the name, without their spaces. A name the blacklist lets through
 can finally be scored by the alt-profanity-check model, turned off by default (see
 PROFANITY_MODEL_ENABLED).
 """
@@ -70,6 +72,7 @@ def _normalise(text: str) -> str:
 
 
 def _filler_budget(entry: str) -> int:
+    """How many filler letters may be slipped between the letters of `entry`: more for long entries."""
     if len(entry) >= 12:
         return 2
     if len(entry) >= 9:
@@ -118,6 +121,8 @@ _PHRASE_PART_MIN_LETTERS = 8
 
 
 class NameFilter:
+    """The loaded word lists. Blacklist files that do not exist are skipped, the two allowlists are required."""
+
     def __init__(self, blacklist_paths=(_DATA_DIR / "blacklist.txt", _DATA_DIR / "blacklist_external.txt"),
                  allowlist_path: Path = _DATA_DIR / "allowlist.txt",
                  model_allowlist_path: Path = _DATA_DIR / "model_allowlist.txt"):
@@ -153,6 +158,7 @@ class NameFilter:
 
     @staticmethod
     def _read_lines(path: Path) -> List[str]:
+        """Entries of a word list, one per line; "#" starts a comment, also behind an entry."""
         lines = []
         for raw in Path(path).read_text(encoding="utf-8").splitlines():
             line = raw.split("#", 1)[0].strip()
@@ -161,6 +167,7 @@ class NameFilter:
         return lines
 
     def _mask_allowed(self, compact: str) -> str:
+        """Blank out the allowlist words in a name without separators, so no entry is found inside them."""
         for word in self.allowlist:
             compact = compact.replace(word, " " * len(word))
         return compact
@@ -244,7 +251,7 @@ _default_filter: Optional[NameFilter] = None
 
 
 def warm_up() -> None:
-    """Load the blacklist and the profanity model now instead of on the first check."""
+    """Load the blacklist and, when it is enabled, the profanity model now instead of on the first check."""
     check_name("warm up")
     _profanity_model()
 

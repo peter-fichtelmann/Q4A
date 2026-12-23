@@ -1,3 +1,4 @@
+"""Attack move: two quick passes among the chasers/keepers near the opponent hoops."""
 from typing import TYPE_CHECKING, Dict, List, Optional, Set, Tuple
 
 from core.entities import Player, Vector2
@@ -16,7 +17,8 @@ class VolleyballShift(Move):
 
     Start: the attacking team holds the volleyball and at least `min_participants` of its
     on-stick CPU chasers/keepers, the carrier included, are past `attack_line_fraction` of the
-    pitch (towards the opponent hoops). These players are the participants.
+    pitch (towards the opponent hoops). These players are the participants. The carrier must have
+    a good pass option (`best_good_pass`).
 
     The move only steers the current carrier (if a participant): it positions it like the
     diamond attack, shoots exactly like the base strategy, and otherwise passes to the best
@@ -25,7 +27,8 @@ class VolleyballShift(Move):
 
     Success: the third participant holds the volleyball (second pass caught) or the team scores.
     Failure: turnover, no good pass option, timeout, delay of game building up, the carrier
-    losing the ball without passing, a missed shot, or a non-participant teammate picking the ball up.
+    losing the ball without passing, a missed shot, or the ball picked up by an earlier carrier or a
+    non-participant teammate.
     Aborted: human takeover of the carrier/receiver, or a restart (inbounding, turnover ball).
     """
     name = "volleyball_shift"
@@ -127,7 +130,10 @@ class VolleyballShift(Move):
             - is within the base strategy's maximum passing distance
             - has no loaded opponent beater within the loaded beater radius
             - worsens the position penalty by at most `max_pass_penalty_worsening` compared to the carrier
-            - is reachable, not through own hoops, and has an interception score >= `pass_interception_threshold`
+            - is reachable, not through own hoops, and safe (PassEvaluator.is_safe: the pass time margin with the
+              'time_margin' model, an interception score >= `pass_interception_threshold` with 'beam')
+        With the ActionEvaluator (decision_model 'value') the highest pass value decides instead of the ranking
+        and the safety check, and the pass has to beat holding.
         """
         state = self.logic.state
         volleyball = state.volleyball

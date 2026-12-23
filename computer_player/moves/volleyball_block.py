@@ -1,3 +1,4 @@
+"""Attack move: a teammate screens the defender who could intercept the carrier's run at a hoop (pick)."""
 import math
 from typing import TYPE_CHECKING, List, Optional, Set, Tuple
 
@@ -34,8 +35,9 @@ class VolleyballBlock(Move):
     `block_offset` beside the defender on that side (perpendicular to the carrier-defender line), and the
     lane `screen_clearance` beyond it. The blocker runs to the screen spot, leading it by the defender's
     velocity over its arrival time (at most `max_lead_time`); the block is set once it is within
-    `block_set_width` of the spot. The carrier runs through the lane, then at the hoop. Until the block is
-    set it slows down (at most to `unset_stick_input`) so that it reaches the lane when the screen stands.
+    `block_set_width` of the spot. The carrier runs at the lane; the run at the hoop after it is not part of
+    this move (see VolleyballBlockDrive). Until the block is set it slows down (at most to
+    `unset_stick_input`) so that it reaches the lane when the screen stands.
     The carrier shoots like the base strategy.
 
     Success: the defender is behind the carrier or can no longer intercept its run to the hoop
@@ -317,7 +319,7 @@ class VolleyballBlock(Move):
         return ids
 
     def step(self, ctx: StepContext) -> None:
-        """Move the blocker beside the defender, and the carrier through the lane beyond the screen to the hoop."""
+        """Shoot like the base attack, otherwise move the blocker beside the defender and the carrier to the lane beyond the screen."""
         controlled_ids = self.controlled_player_ids(ctx)
         if self.carrier_id not in controlled_ids or self.blocker_id not in controlled_ids:
             return

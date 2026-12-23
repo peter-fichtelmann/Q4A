@@ -1,3 +1,7 @@
+"""
+Estimates of who can intercept a ball or player and when. Shared by the possession prediction, the shot and
+pass checks, the dodgeball assignment, the moves and the throw assist of human players.
+"""
 import math
 from typing import Dict, Optional, List, Tuple
 
@@ -20,10 +24,9 @@ class InterceptionCalculator:
 
     There are 2 approaches:
     1) beam angle estimation:
-        Assumes the moving entity is much faster than the players and thus a ball.
-        Assumes a linear beam from the moving entity in the moving entity's velocity.
-        Assumes the moving entity and players move with constant velocity.
-        Calculates the angle between the moving entity's velocity and the moving entity-player positions.
+        Assumes a linear beam from the moving entity towards its target (a thrown ball, or a player running at a hoop).
+        Assumes the moving entity and players move with constant speed.
+        Calculates the angle between the moving entity-target vector and the moving entity-player vectors.
         If the angle is small enough, the player is in the beam and can potentially intercept.
     2) line interception:
         Assumes moving entity and players move with constant speed (max speed for players).
@@ -32,6 +35,7 @@ class InterceptionCalculator:
         It resulted in a long term, but is still quite fast to solve.
         With motion_model "analytic", the exact closed-form tick motion (kinematics.py) replaces the
         constant-velocity assumptions: ball decay, player acceleration and current player velocity.
+        On it build the time margins of shots and passes (`throw_time_margin`).
     """
     def __init__(self, logic: GameLogic, motion_model: Optional[str] = None, charge_unaware_ticks: Optional[int] = None):
         """
@@ -65,8 +69,11 @@ class InterceptionCalculator:
 
         Does not take velocities into account at the moment.
 
-        Returns the best cosine score, the corresponding player id, and a
-        dictionary mapping player ids to cosine scores.
+        `moving_entity_target_vector` defaults to the vector to `target_position`. A given vector is
+        normalized in place. Knocked out players are left out.
+
+        Returns the largest cosine (0 if no player is ahead), the corresponding player id (None then), and
+        a dictionary mapping player ids to cosines.
         """
         if target_position is None and is_in_front_target:
             raise ValueError("target_position must be provided if is_in_front_target is True")
@@ -121,7 +128,7 @@ class InterceptionCalculator:
                                                   
                                                   ) -> float:
         """
-        Assume a rectangular triangle between moving_entity, target and player with maximum distance to intercept.
+        Assume a right-angled triangle between moving_entity, target and player with maximum distance to intercept.
         
         cos(angle) = s_t / hypotenuse = s_t / (s_p^2 + s_t^2)^0.5 where s_p is the distance to player and s_t is the distance to target.
 
@@ -133,8 +140,9 @@ class InterceptionCalculator:
 
         Large cosine means small angle.
 
-        The larger the score, the less likely the interception.
-
+        The larger the score, the less likely the interception: 0 for a player exactly on the line, about 1 at the
+        edge of the cone within which the player can intercept, larger outside of it. 1 if no player is ahead
+        (`beam_cosine_angle` 0).
         """
         if beam_cosine_angle == 0:
             # no interception
@@ -153,11 +161,11 @@ class InterceptionCalculator:
                           intercepting_player_ids: List[str],
                           ) -> Tuple[float, str, Vector2, Dict[str, float|Vector2]]:
         """
-        Check the line from moving_entity to target_position for intercepting with players in intercepting_player_ids.
-        Estimate interception time for each candidate player.
+        Estimate when each player of intercepting_player_ids can reach the free moving_entity on its current path.
+        Knocked out players count too: they first run to their own center hoop.
 
-        Returns the lowest interception time, the selected player id, and a
-        dictionary of per-player interception times.
+        Returns the lowest interception time (game seconds from now, inf if nobody can), the id of that player
+        (None if nobody can), and a dictionary of per-player interception times without the players that cannot.
         """
         if self.motion_model == "analytic":
             return self._line_interception_analytic(moving_entity, intercepting_player_ids)
@@ -365,7 +373,8 @@ class InterceptionCalculator:
         Similiar to get_throw_direction_moving_receiver but instead of throwin ball, throwing yourself with max_speed
 
         Assumes the moving entity has constant velocity and the intercepting
-        player can instantly move at max speed.
+        player can instantly move at max speed. Only used with the "legacy" motion model.
+        Returns game seconds, inf if the player cannot intercept.
 
         Used first solution via sympy solve:
 

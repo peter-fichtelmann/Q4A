@@ -1,3 +1,4 @@
+"""Setup and clean-up of tutorial rooms, called by the lobby, the WebSocket handlers and the game loop in main.py."""
 import logging
 import time
 

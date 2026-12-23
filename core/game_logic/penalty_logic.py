@@ -1,3 +1,4 @@
+"""Penalty rules of GameLogic: delay of game, resets, turnovers, third dodgeball interference and the referee calls."""
 import logging
 import random
 from core.game_state import GameState
@@ -7,10 +8,11 @@ BASE_LOGGER = logging.getLogger('quadball.game_logic')
 
 class PenaltyLogic:
     """
-    Enforces penalties, turnovers, and delay-of-game rules.
+    Enforces penalties, turnovers, resets, and delay-of-game rules, and queues the referee calls for the clients.
 
     Attributes:
         state: Shared GameState instance for rule evaluation and updates.
+        announcements: Queued referee calls, see pop_announcements.
     """
 
     def __init__(self, game_state: GameState, logger: logging.Logger | None = None):
@@ -19,6 +21,7 @@ class PenaltyLogic:
 
         Args:
             game_state: The active GameState instance.
+            logger: Logger to use. If None, uses BASE_LOGGER.
         """
         self.state = game_state
         self.logger = logger or BASE_LOGGER
@@ -72,7 +75,13 @@ class PenaltyLogic:
     def _check_delay_of_game(self, dt: float) -> None:
         """
         Check if volleyball not advanced enough in own half and enforce delay of game penalty.
-        
+
+        volleyball.delay_of_game_timer grows by dt times the velocity missing to the required forward
+        velocity (so it is a distance in m, not a time) and shrinks while the volleyball is faster, except
+        for a keeper with dodgeball immunity. It is reset when the rule does not apply (see _check_delay_velocity).
+        At state.delay_of_game_time_limit the possession team gets a warning, or a volleyball turnover
+        once its warnings are used up, and the timer starts again at 0.
+
         Args:
             dt: Delta game time since last frame in seconds
         """
@@ -80,14 +89,15 @@ class PenaltyLogic:
 
         def _check_delay_velocity(volleyball: VolleyBall) -> bool|float:
             """
-            Check if the volleyball is causing a delay of game.
-             Returns True if delay of game conditions are met, False otherwise.
+            Return how far the volleyball is below the required forward velocity.
 
              Args:
                  volleyball: The volleyball to check
-            
+
              Returns:
-                 True if delay of game conditions are met, False otherwise.
+                 Required minus current forward velocity in m per game second (negative: fast enough).
+                 None if the rule does not apply: the volleyball is dead, inbounded, in turnover, without
+                 possession team or outside the own half, or too slow with an opponent chaser/keeper close to it.
             """
             if not volleyball:
                 return None
@@ -223,11 +233,14 @@ class PenaltyLogic:
         Designate a turnover for the ball to the opposing team.
         
         Selects the nearest eligible opposing player (volleyball: chaser or keeper, dodgeball: beater) to receive
-        the ball as a turnover. The selected player must not be knocked out
-        and must not already hold a ball.
-        
+        the ball as a turnover. The selected player must not be knocked out (they have no distances)
+        and must not already hold a ball. A beater can only receive one dodgeball at a time.
+        The ball is taken from its holder and flies to the selected player
+        (BasicLogic.update_ball_velocities). Without an eligible player nothing changes.
+
         Args:
-            ball: The ball to designate turnover for
+            ball: The ball to designate turnover for. Its possession_team must be the team losing the
+                ball; callers set it before if needed.
         """
         for other_id, distance in self.state.squared_distances_ball_player.get(ball.id, []):
             player = self.state.players.get(other_id)
@@ -270,12 +283,18 @@ class PenaltyLogic:
         """
         Apply third-dodgeball interference rules for an illegal pickup.
 
-        Depending on beat-attempt timing, either schedules a potential
-        interference penalty or immediately applies a turnover and knockout.
+        If the dodgeball has a running beat attempt time, only a potential interference is stored
+        (see DodgeballLogic._check_third_dodgeball). Otherwise the penalty is applied at once: the
+        player goes back to hoops (knocked out), and the volleyball, the third dodgeball and one more
+        dodgeball are turned over to the other team. This one is preferably already with the other
+        team, else a dead one. The third dodgeball situation ends.
 
         Args:
             player: The player committing interference.
-            dodgeball: The dodgeball involved in the interference.
+            dodgeball: The third dodgeball the player tried to pick up.
+
+        Raises:
+            ValueError: If there are fewer than three dodgeballs.
         """
         if dodgeball.beat_attempt_time > 0:
             self.state.potential_third_dodgeball_interference_kwargs = {
