@@ -6,7 +6,7 @@
 // stay at the true 2D position.
 import * as THREE from './three.js';
 import { Config } from '../config.js';
-import { teamLetter, roleName } from '../palette.js';
+import { teamLetter, roleName, isDodgeball, isHeld } from '../palette.js';
 
 const FLAG_RUNNER_ID = '__flag_runner__';
 
@@ -24,7 +24,27 @@ const SHOULDER_X = 0.25;
 const UPPER_ARM_LEN = 0.29;
 const FOREARM_LEN = 0.28; // elbow to hand centre
 const HEAD_Y = 0.74; // above the hip pivot
-const BALL_REACH_GAP = 0.08; // hand stops at the ball's surface, not its centre
+const BALL_REACH_GAP = 0.13; // hand stops at the ball's surface, not its centre
+
+// The stick between the legs. Held in front with one hand while running; the thighs keep it when
+// both hands are needed: for a catch and (nearly) standing still.
+const STICK_LENGTH = 1.0; // m, half of it in front of the body and half behind
+const STICK_RADIUS = 0.0175; // m, 3.5 cm across
+const STICK_Y = -0.125; // below the hip pivot: just under the shorts
+const STICK_GRIP = 0.29; // m from its middle to the hand
+const STICK_TILT = 0.36; // rad, front end up while held ...
+const STICK_REST_TILT = 0.04; // ... and between the thighs only
+const STICK_YAW = 0.2; // rad toward the hand that holds it
+const ARM_REACH = 0.555; // m, comfortable reach; the stick comes up to a hand that is further away
+const RIDE_SPEED = 0.9; // m/s real: from here on a hand goes to the stick ...
+const REST_SPEED = 0.5; // ... and below this it lets go
+const GRIP_TIME = 0.14; // s for a hand to change between stick, ball and free
+
+// Catching and picking up.
+const CATCH_LEAD = 0.35; // s before the ball arrives both hands go for it
+const CATCH_MISS = 0.8; // m, balls passing further away are left alone
+const CATCH_HOLD = 0.45; // s both hands stay at a ball just caught
+const HANDS_APART = 0.15; // m from the ball's centre to each of two hands
 
 // Running. Speeds in m/s real.
 const GAIT_TAU = 0.12; // s, smooths the 20 Hz velocity steps that drive the legs
@@ -87,6 +107,7 @@ const SKIN_TONES = ['#ffdbac', '#f1c27d', '#e0ac69', '#c68642', '#a86b3c', '#8d5
 const HAIR_COLOURS = ['#1a1208', '#2b1d0e', '#4a3018', '#6b4423', '#a0522d', '#d8b26a'];
 const DARK = '#222222';
 const FLAG_COLOUR = '#ffffff';
+const STICK_COLOUR = '#dcdcdc';
 
 // Shared geometries, built once.
 const GEO = {
@@ -105,6 +126,7 @@ const GEO = {
   shoe: new THREE.BoxGeometry(0.12, 0.08, 0.25),
   flag: new THREE.CylinderGeometry(0.038, 0.06, 0.32, 8),
   flagEnd: new THREE.SphereGeometry(0.088, 10, 8),
+  stick: new THREE.CylinderGeometry(STICK_RADIUS, STICK_RADIUS, STICK_LENGTH, 8).rotateX(Math.PI / 2),
   selectRing: new THREE.RingGeometry(0.5, 0.64, 32),
   immuneRing: new THREE.RingGeometry(0.7, 0.9, 36),
   dome: new THREE.SphereGeometry(1, 24, 16),
@@ -259,7 +281,7 @@ function makeGroundRing(geometry, material, order) {
 
 /** Builds one figure facing local +Z, feet at y = 0. Pose it with updateFigure. */
 export function createFigure() {
-  const slots = { jersey: [], shorts: [], skin: [], hair: [], band: [], dark: [], flag: [] };
+  const slots = { jersey: [], shorts: [], skin: [], hair: [], band: [], dark: [], flag: [], stick: [] };
   const casters = [];
 
   // Only the parts that shape the shadow cast one: the rest would just cost draw calls.
@@ -292,6 +314,13 @@ export function createFigure() {
   part(GEO.flag, 'flag', flagPivot, 0, -0.16, 0);
   part(GEO.flagEnd, 'flag', flagPivot, 0, -0.34, 0);
 
+  // Turned about its middle, between the thighs.
+  const stick = new THREE.Group();
+  stick.position.y = STICK_Y;
+  stick.rotation.order = 'YXZ';
+  hips.add(stick);
+  part(GEO.stick, 'stick', stick, 0, 0, 0);
+
   // Torso pivots at the hips so the lean does not move the legs.
   const torso = new THREE.Group();
   hips.add(torso);
@@ -315,7 +344,8 @@ export function createFigure() {
     shoulder.add(elbow);
     part(GEO.forearm, 'skin', elbow, 0, -0.13, 0, true);
     const hand = part(GEO.hand, 'skin', elbow, 0, -FOREARM_LEN, 0);
-    return { shoulder: shoulder, elbow: elbow, hand: hand, side: side };
+    // grip, hold: how much the hand is at the stick and at a held ball, 0..1
+    return { shoulder: shoulder, elbow: elbow, hand: hand, side: side, grip: 0, hold: 0 };
   }
 
   function leg(side) {
@@ -359,14 +389,17 @@ export function createFigure() {
 
   return {
     root: root, body: body, hips: hips, torso: torso, neck: neck, head: head, band: band,
-    flagPivot: flagPivot, arms: [armL, armR], legs: [legL, legR], slots: slots, casters: casters,
+    flagPivot: flagPivot, stick: stick, arms: [armL, armR], legs: [legL, legR], slots: slots, casters: casters,
     selectRing: selectRing, immuneRing: immuneRing, dome: dome, icon: icon,
     // Look and animation state.
     jerseyColour: '', shortsColour: '', bandColour: '', skinColour: '', hairColour: '',
     ghost: null, isFlagRunner: false, styledId: null, seed: 1,
     yaw: 0, headingSet: false, headX: 0, headY: 0, gaitX: 0, gaitY: 0, phase: 0, idle: 0,
     near: 0, // smoothed closeness of the duel flag runner <-> seeker, 0..1
-    hold: 0, holdSide: 1, holdTarget: new THREE.Vector3(0, 1.2, 0.5), holdValid: false,
+    holdSide: 1, holdTarget: new THREE.Vector3(0, 1.2, 0.5), holdValid: false,
+    stickSide: 1, riding: false, // the hand for the stick (1 left, -1 right); fast enough to hold it
+    twoHands: 0, caughtTimer: 0, hadBall: false,
+    catching: 0, catchPoint: new THREE.Vector3(), // hands on their way to a ball, and where it is
     // Tackle: partner is the other figure, for the tackler as well as for the tackled.
     partner: null, tackling: 0, tacklingTimer: 0, tackled: 0, tackledTimer: 0,
     // Flag catch attempt: 0 none, 1 standing, 2 jumping.
@@ -407,6 +440,7 @@ function applyLook(figure, player, frame, isFlagRunner) {
     figure.skinColour = SKIN_TONES[h % SKIN_TONES.length];
     figure.hairColour = HAIR_COLOURS[(h >>> 8) % HAIR_COLOURS.length];
     figure.seed = h || 1;
+    figure.stickSide = h % 5 === 0 ? -1 : 1; // most throw with the right hand
   }
   const ghostChanged = figure.ghost !== ghost;
   if (!ghostChanged && figure.styledId === id && figure.jerseyColour === jersey
@@ -427,8 +461,10 @@ function applyLook(figure, player, frame, isFlagRunner) {
   setSlot(figure, 'hair', figure.hairColour, ghost);
   setSlot(figure, 'dark', DARK, ghost);
   setSlot(figure, 'flag', FLAG_COLOUR, ghost);
+  setSlot(figure, 'stick', STICK_COLOUR, ghost);
   figure.band.visible = !isFlagRunner;
   figure.flagPivot.visible = isFlagRunner;
+  figure.stick.visible = !isFlagRunner;
   for (let i = 0; i < figure.casters.length; i++) figure.casters[i].castShadow = !ghost;
 }
 
@@ -471,6 +507,8 @@ const _m = new THREE.Matrix4();
 const _toTorso = new THREE.Matrix4();
 const _qIk = new THREE.Quaternion();
 const _qBend = new THREE.Quaternion();
+const _qTorso = new THREE.Quaternion();
+const _grip = new THREE.Vector3();
 const _euler = new THREE.Euler();
 const _xAxis = new THREE.Vector3(1, 0, 0);
 const _footZ = [0, 0];
@@ -485,6 +523,7 @@ const pose = {
   offX: 0, offZ: 0, // body offset on the pitch, m
   hop: 0, pitch: 0, air: 0, // jump: height, whole-body pitch, legs trailing
   guard: 0, wrap: 0, grab: 0, reach: 0,
+  ready: 0, // free hands in front of the body
 };
 
 /**
@@ -630,7 +669,7 @@ function startAttempt(figure, ctx, kind, dx, dz, dist) {
 }
 
 /** Turns the figure: toward its opponent if it has one, else where it runs. */
-function updateHeading(figure, player, frame, ctx, dt, timeRatio) {
+function updateHeading(figure, player, held, frame, ctx, dt, timeRatio) {
   const vel = player.velocity || player.vel;
   const blend = 1 - Math.exp(-dt / HEADING_TAU);
   figure.headX += ((vel ? vel.x * timeRatio : 0) - figure.headX) * blend;
@@ -659,9 +698,75 @@ function updateHeading(figure, player, frame, ctx, dt, timeRatio) {
     const d = player.direction;
     if (d.x * d.x + d.y * d.y > 1e-8) target = yawOf(d.x, d.y);
   }
+  // Standing with a ball: it is in front, where both hands reach it.
+  if (target === null && held && figure.tackled === 0) target = yawOf(held.x - x, held.y - z);
   if (target === null) return;
   const step = wrapAngle(target - figure.yaw) * (1 - Math.exp(-rate * dt));
   figure.yaw = wrapAngle(figure.yaw + clamp(step, -maxSpeed * dt, maxSpeed * dt));
+}
+
+/** Whether the player may take this free ball: nobody reaches for a dodgeball that would beat them. */
+function mayCatch(player, ball) {
+  const role = roleName(player);
+  const own = ball.possession_team !== null && ball.possession_team !== undefined
+    && teamLetter(ball.possession_team) === teamLetter(player.team);
+  if (isDodgeball(ball)) return role === 'beater' && (own || ball.possession_team === null || ball.possession_team === undefined);
+  if (ball.is_dead) return role === 'keeper' && own;
+  return role === 'chaser' || role === 'keeper';
+}
+
+/** Sends both hands to a ball that is about to arrive (or be run over), and keeps them there after the catch. */
+function updateCatch(figure, player, held, ctx, frame, dt, timeRatio) {
+  if (held && !figure.hadBall) figure.caughtTimer = CATCH_HOLD;
+  else figure.caughtTimer = Math.max(0, figure.caughtTimer - dt);
+  figure.hadBall = !!held;
+
+  let soonest = CATCH_LEAD;
+  let found = false;
+  const balls = ctx && ctx.balls;
+  if (balls && !held && !player.has_ball && !player.is_knocked_out && figure.tackling === 0) {
+    const vel = player.drawn_velocity || player.velocity;
+    for (const key in balls) {
+      const ball = balls[key];
+      if (!ball || isHeld(ball) || !mayCatch(player, ball)) continue;
+      const pos = ball.position;
+      const dx = pos.x - figure.root.position.x;
+      const dy = pos.y - figure.root.position.z;
+      const vx = ((ball.velocity ? ball.velocity.x : 0) - (vel ? vel.x : 0)) * timeRatio;
+      const vy = ((ball.velocity ? ball.velocity.y : 0) - (vel ? vel.y : 0)) * timeRatio;
+      const v2 = vx * vx + vy * vy;
+      let time = 0;
+      if (v2 > 1) {
+        time = -(dx * vx + dy * vy) / v2; // of the closest approach
+        if (time < 0) continue; // moving apart, e.g. just thrown
+      }
+      const mx = dx + vx * time;
+      const my = dy + vy * time;
+      if (time > soonest || mx * mx + my * my > CATCH_MISS * CATCH_MISS) continue;
+      soonest = time;
+      found = true;
+      const height = frame.ballHeight ? frame.ballHeight(ball.id !== undefined ? ball.id : key) : 1.1;
+      figure.catchPoint.set(pos.x, height, pos.y);
+    }
+  }
+  figure.catching = blendWeight(figure.catching, found, dt, GRIP_TIME, GRIP_TIME);
+  return found;
+}
+
+/** Turns the upper body to the ball in both hands, and bends down to one on the grass. */
+function poseBallHandling(figure, held) {
+  const w = ramp(0, 1, figure.catching);
+  if (w > 0) {
+    const angle = wrapAngle(yawOf(figure.catchPoint.x - figure.root.position.x, figure.catchPoint.z - figure.root.position.z) - figure.yaw);
+    const low = w * ramp(0.9, 0.3, figure.catchPoint.y);
+    pose.twist += 0.6 * clamp(angle, -1, 1) * w;
+    pose.leanX += 0.65 * low;
+    pose.squat += 0.55 * low;
+  }
+  if (held && figure.twoHands > 0) {
+    const angle = wrapAngle(yawOf(held.x - figure.root.position.x, held.y - figure.root.position.z) - figure.yaw);
+    pose.twist += clamp(angle, -1, 1) * ramp(0, 1, figure.twoHands);
+  }
 }
 
 function poseTackler(figure) {
@@ -825,14 +930,57 @@ function poseLegs(figure, speed, moveF, moveS, squat) {
   return Math.sqrt(stepF * stepF + stepS * stepS);
 }
 
-/** Arms: running swing, blended over by guard, wrap, grab and holding a ball (`held`: its position, or null). */
-function poseArms(figure, held, run, moveF) {
+/** Moves the hands' weights between stick and ball. `reaching`: both are on their way to a ball. */
+function updateGrips(figure, held, reaching, dt) {
+  if (figure.attempt) figure.stickSide = -figure.attemptSide;
+  else if (held) figure.stickSide = -figure.holdSide;
+  // A seeker reaches for the flag with one hand only, at any speed.
+  const busy = figure.tackling > 0 || reaching || (held && figure.caughtTimer > 0);
+  const onStick = !figure.isFlagRunner && !busy && (figure.riding || figure.attempt > 0);
+  const both = !!held && !onStick;
+  figure.twoHands = blendWeight(figure.twoHands, both, dt, GRIP_TIME, GRIP_TIME);
+  for (let i = 0; i < 2; i++) {
+    const arm = figure.arms[i];
+    arm.grip = blendWeight(arm.grip, onStick && arm.side === figure.stickSide, dt, GRIP_TIME, GRIP_TIME);
+    arm.hold = blendWeight(arm.hold, !!held && (both || arm.side === figure.holdSide), dt, HOLD_BLEND_TIME, HOLD_BLEND_TIME);
+  }
+}
+
+/** Point of the stick (torso space, into _grip) where a hand holds it. */
+function gripPoint(tilt, yaw) {
+  const flat = STICK_GRIP * Math.cos(tilt);
+  return _grip.set(flat * Math.sin(yaw), STICK_Y + STICK_GRIP * Math.sin(tilt), flat * Math.cos(yaw)).applyQuaternion(_qTorso);
+}
+
+/** Lays the stick between the thighs or up into the hand; leaves the hand's place in _grip. */
+function poseStick(figure) {
+  const left = ramp(0, 1, figure.arms[0].grip);
+  const right = ramp(0, 1, figure.arms[1].grip);
+  const side = left >= right ? 1 : -1;
+  const yaw = STICK_YAW * (left - right);
+  _qTorso.copy(figure.torso.quaternion).invert();
+  let tilt = STICK_TILT;
+  for (let i = 0; i < 3; i++) {
+    gripPoint(tilt, side * STICK_YAW);
+    const missing = Math.hypot(_grip.x - side * SHOULDER_X, _grip.y - SHOULDER_Y, _grip.z) - ARM_REACH;
+    if (missing <= 0) break;
+    tilt = Math.min(0.9, tilt + 4 * missing);
+  }
+  tilt = STICK_REST_TILT + (tilt - STICK_REST_TILT) * Math.max(left, right);
+  figure.stick.rotation.set(-tilt, yaw, 0);
+  gripPoint(tilt, yaw);
+}
+
+/**
+ * Arms: running swing, blended over by a hand at the stick, guard, wrap, grab, catching and
+ * holding a ball (`held`: its position, or null).
+ */
+function poseArms(figure, held, reaching, run, moveF, dt) {
   const s = Math.sin(figure.phase);
   const still = 1 - run;
   const breathe = Math.sin(figure.idle * 2.2);
-  const holdT = ramp(0, 1, figure.hold);
   // World targets need the torso's inverse; most figures just swing their arms.
-  if (pose.wrap > 0 || pose.grab > 0 || held) {
+  if (pose.wrap > 0 || pose.grab > 0 || figure.catching > 0 || held) {
     figure.torso.updateWorldMatrix(true, false);
     _toTorso.copy(figure.torso.matrixWorld).invert();
   }
@@ -841,6 +989,8 @@ function poseArms(figure, held, run, moveF) {
     if (!figure.holdValid || Math.abs(figure.holdTarget.x) > 0.12) figure.holdSide = figure.holdTarget.x >= 0 ? 1 : -1;
     figure.holdValid = true;
   }
+  updateGrips(figure, held, reaching, dt);
+  if (!figure.isFlagRunner) poseStick(figure);
 
   let backX = 0;
   let backY = 0;
@@ -869,12 +1019,25 @@ function poseArms(figure, held, run, moveF) {
     _euler.set(0.7 * run * moveF * s * sign, 0, side * (0.12 + 0.03 * breathe * still));
     arm.shoulder.quaternion.setFromEuler(_euler);
     let elbow = 0.2 + 1.0 * run + 0.15 * run * Math.max(0, -s * sign);
+    const grip = ramp(0, 1, arm.grip);
+    if (pose.ready > 0) {
+      // Hands in front of the belly, ready for a ball.
+      _target.set(side * 0.17, 0.2 + 0.015 * breathe, 0.36);
+      const bend = solveReach(arm, _target, 0, 1, -1, -0.4);
+      arm.shoulder.quaternion.slerp(_qIk, pose.ready);
+      elbow += (bend - elbow) * pose.ready;
+    }
     if (pose.guard > 0) {
       // Hands low in front, ready to fend off or to grab.
       _target.set(side * 0.36, 0.2 + 0.04 * Math.sin(figure.idle * 5 + i * 2), 0.42);
       const bend = solveReach(arm, _target, 0, 1, -0.6, -0.4);
       arm.shoulder.quaternion.slerp(_qIk, pose.guard);
       elbow += (bend - elbow) * pose.guard;
+    }
+    if (grip > 0) {
+      const bend = solveReach(arm, _grip, 0, 1, -0.2, -0.7);
+      arm.shoulder.quaternion.slerp(_qIk, grip);
+      elbow += (bend - elbow) * grip;
     }
     if (pose.wrap > 0) {
       _target.set(backX + side * acrossX, backY + side * 0.03, backZ + side * acrossZ).applyMatrix4(_toTorso);
@@ -884,27 +1047,42 @@ function poseArms(figure, held, run, moveF) {
     }
     if (pose.grab > 0) {
       let bend;
+      let weight = pose.grab;
       if (side === figure.attemptSide) {
         setGrabTarget(figure);
         _target.applyMatrix4(_toTorso);
         bend = solveReach(arm, _target, 0, 1, 0.5, 0);
       } else {
-        // The other arm goes out and back for balance.
+        // The other hand is at the stick; until it is there it goes out and back for balance.
+        weight *= 1 - grip;
         _target.set(side * 0.6, 0.3, -0.05);
         bend = solveReach(arm, _target, 0, 0.3, -1, -0.5);
       }
-      arm.shoulder.quaternion.slerp(_qIk, pose.grab);
-      elbow += (bend - elbow) * pose.grab;
+      arm.shoulder.quaternion.slerp(_qIk, weight);
+      elbow += (bend - elbow) * weight;
     }
-    if (figure.hold > 0 && figure.holdValid && side === figure.holdSide) {
-      // Elbow outward, down and a little back.
-      const bend = solveReach(arm, figure.holdTarget, BALL_REACH_GAP, 0.7, -1, -0.3);
+    if (figure.catching > 0) {
+      const weight = ramp(0, 1, figure.catching);
+      _target.copy(figure.catchPoint).applyMatrix4(_toTorso);
+      // Hands wait in front of the body: arms do not bend backwards.
+      _target.set(clamp(_target.x, -0.45, 0.45) + side * HANDS_APART, clamp(_target.y, -0.4, 0.9), Math.max(0.25, _target.z));
+      const bend = solveReach(arm, _target, 0, 1, -0.6, -0.3);
+      arm.shoulder.quaternion.slerp(_qIk, weight);
+      elbow += (bend - elbow) * weight;
+    }
+    if (arm.hold > 0 && figure.holdValid) {
+      // Elbow outward, down and a little back. One hand under the ball's near side, two at its sides.
+      const holdT = ramp(0, 1, arm.hold);
+      const both = ramp(0, 1, figure.twoHands);
+      _target.copy(figure.holdTarget);
+      _target.x += side * HANDS_APART * both;
+      const bend = solveReach(arm, _target, BALL_REACH_GAP * (1 - both), 0.7, -1, -0.3);
       arm.shoulder.quaternion.slerp(_qIk, holdT);
       elbow += (bend - elbow) * holdT;
     }
     arm.elbow.rotation.x = -elbow;
   }
-  if (figure.hold === 0) figure.holdValid = false;
+  if (figure.arms[0].hold === 0 && figure.arms[1].hold === 0) figure.holdValid = false;
 }
 
 /** The ring of the steered player and the immunity shield (ground ring, dome, icon). */
@@ -935,7 +1113,7 @@ function updateMarkers(figure, player, frame, dt) {
 
 /**
  * Poses one figure from a player (or the flag runner) for this frame. ctx (optional):
- * { runner, seeker: figures or null, flag: world position of the runner's flag }.
+ * { runner, seeker: figures or null, flag: world position of the runner's flag, balls: of the game state }.
  */
 export function updateFigure(figure, player, frame, isFlagRunner, ctx) {
   const dt = frame.dt || 0;
@@ -953,7 +1131,9 @@ export function updateFigure(figure, player, frame, isFlagRunner, ctx) {
   const isSeeker = !isFlagRunner && roleName(player) === 'seeker';
   updateTackleState(figure, player, dt);
   if (isSeeker) updateAttempt(figure, player, ctx, dt, frame.grab);
-  updateHeading(figure, player, frame, ctx, dt, timeRatio);
+  const held = frame.held && player.id !== undefined ? frame.held.get(player.id) || null : null;
+  const reaching = !isFlagRunner && updateCatch(figure, player, held, ctx, frame, dt, timeRatio);
+  updateHeading(figure, player, held, frame, ctx, dt, timeRatio);
   const sinYaw = Math.sin(figure.yaw);
   const cosYaw = Math.cos(figure.yaw);
 
@@ -975,6 +1155,7 @@ export function updateFigure(figure, player, frame, isFlagRunner, ctx) {
   figure.gaitX += ((vel ? vel.x * timeRatio : 0) - figure.gaitX) * blend;
   figure.gaitY += ((vel ? vel.y * timeRatio : 0) - figure.gaitY) * blend;
   const speed = Math.sqrt(figure.gaitX * figure.gaitX + figure.gaitY * figure.gaitY);
+  figure.riding = speed > (figure.riding ? REST_SPEED : RIDE_SPEED);
   const run = Math.min(1, speed / RUN_FULL_SPEED);
   const inv = 1 / Math.max(speed, 1e-3);
   const moveF = (figure.gaitX * sinYaw + figure.gaitY * cosYaw) * inv; // forward +, backward -
@@ -999,6 +1180,7 @@ export function updateFigure(figure, player, frame, isFlagRunner, ctx) {
   pose.wrap = 0;
   pose.grab = 0;
   pose.reach = 0;
+  pose.ready = isFlagRunner || player.is_knocked_out ? 0 : ramp(RIDE_SPEED, 0.2, speed);
   if (isFlagRunner) {
     pose.squat = figure.near;
     pose.wide = figure.near;
@@ -1013,6 +1195,7 @@ export function updateFigure(figure, player, frame, isFlagRunner, ctx) {
   }
   poseTackled(figure);
   poseTackler(figure);
+  if (!isFlagRunner) poseBallHandling(figure, held);
   const squat = Math.min(1, pose.squat);
 
   figure.body.position.set(pose.offX, 0, pose.offZ);
@@ -1031,9 +1214,7 @@ export function updateFigure(figure, player, frame, isFlagRunner, ctx) {
     figure.flagPivot.rotation.z = -0.35 * run * moveS + 0.06 * Math.sin(figure.idle * 3);
   }
 
-  const held = frame.held && player.id !== undefined ? frame.held.get(player.id) : null;
-  figure.hold = blendWeight(figure.hold, !!held, dt, HOLD_BLEND_TIME, HOLD_BLEND_TIME);
-  poseArms(figure, held, run, moveF);
+  poseArms(figure, held, reaching, run, moveF, dt);
   updateMarkers(figure, player, frame, dt);
 }
 
@@ -1046,7 +1227,7 @@ export function createPlayers() {
   group.name = 'players';
   const pool = new Map();
   const active = []; // figures on the pitch this frame, without the flag runner
-  const ctx = { runner: null, seeker: null, flag: new THREE.Vector3() };
+  const ctx = { runner: null, seeker: null, flag: new THREE.Vector3(), balls: null };
   let frameNo = 0;
 
   /** Pooled figure of a player, already standing at this frame's position. */
@@ -1109,6 +1290,7 @@ export function createPlayers() {
     active.length = 0;
     ctx.runner = null;
     ctx.seeker = null;
+    ctx.balls = (gs && gs.balls) || null;
     if (gs && gs.players) {
       const players = gs.players;
       for (const key in players) {
