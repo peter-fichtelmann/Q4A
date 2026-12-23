@@ -125,6 +125,7 @@ export function render(gs, nowMs = performance.now()) {
     holders,
     hoops: hoops.list,
     held: balls.held,
+    ballHeight: balls.heightOf,
     chargeFraction: charge.fullTicks ? Math.min(1, charge.ticks / charge.fullTicks) : 0,
   };
 
