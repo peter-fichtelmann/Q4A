@@ -1,3 +1,4 @@
+"""Attack move: VolleyballShift, then VolleyballDrive."""
 from computer_player.moves.then_drive import ThenDrive
 from computer_player.moves.volleyball_shift import VolleyballShift
 

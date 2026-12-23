@@ -1,8 +1,14 @@
+// Room lobby page (room.html): names, positions by drag and drop, computer skill and the
+// start button, all sent over the /ws/lobby socket. The server's answers redraw the page.
+// The game's settings menu embeds the same page (?ingame=1) to change these mid-game.
+
 let lobbySocket = null;
 let currentRoom = null;
 let currentPlayerId = null;
 let isCreator = false;
+// Human players in the room: { id, name, team, role }; computer players are not listed.
 let roomPlayers = [];
+// Slot id ('team_a_chaser_1') -> id of the player in it, or null.
 let roomSlots = {};
 let teamNames = ['Team A', 'Team B'];
 // Skill level of the computer controlled players of team 0 and team 1.
@@ -17,6 +23,7 @@ function getRequiredParams() {
     return { roomId, playerId, creatorFlag };
 }
 
+/** Open the lobby socket and attach it to this page's room and player. */
 function connectLobby() {
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     lobbySocket = new WebSocket(`${protocol}//${window.location.host}/ws/lobby`);
@@ -81,6 +88,7 @@ function renderRoomHeader() {
     if (roomIdEl) roomIdEl.textContent = currentRoom || '';
 }
 
+/** Store and draw a room state from the server; the tutorial listens to 'q4a:room_state'. */
 function applyRoomState(players, slots, names, skill) {
     roomPlayers = players;
     roomSlots = slots;
@@ -123,6 +131,7 @@ function initCpuSkillControls() {
     renderCpuSkill();
 }
 
+// The creator may rename both teams, a player only their own (same rule as the server's).
 function canRenameTeam(team) {
     if (isCreator) return true;
     const me = roomPlayers.find((p) => p.id === currentPlayerId);
@@ -171,6 +180,7 @@ function renderTeamNames(force) {
     });
 }
 
+/** Rebuild both teams' slots and the spectator box, which holds everybody without a slot. */
 function renderBoard() {
     const teamAEl = document.getElementById('teamASlots');
     const teamBEl = document.getElementById('teamBSlots');
@@ -231,6 +241,7 @@ function buildSlotElement(slotId, playersById) {
     return wrapper;
 }
 
+/** A player's box. Only this client's own one can be dragged and has an input for the name. */
 function buildPlayerCard(player) {
     const card = document.createElement('div');
     card.className = 'player-card';
@@ -281,13 +292,15 @@ function buildPlayerCard(player) {
 
 // --- Pointer-based drag and drop (works with both mouse and touch) ---
 
+// Pointer travel before a press on the card counts as a drag.
 const DRAG_THRESHOLD_PX = 6;
+// The drag in progress (pointer, card, ghost copy, hovered drop target), or null.
 let dragState = null;
 
 // --- Auto-scroll while dragging near the top/bottom edge of the screen ---
 
 const EDGE_SCROLL_ZONE_PX = 60;
-const EDGE_SCROLL_MAX_SPEED = 16;
+const EDGE_SCROLL_MAX_SPEED = 16; // px per animation frame, reached at the very edge
 let autoScrollSpeed = 0;
 let autoScrollRAF = null;
 
@@ -367,6 +380,7 @@ function onCardDragMove(event) {
     updateAutoScroll(event.clientY);
 }
 
+/** Start the visible part of the drag: a copy of the card that follows the pointer. */
 function activateCardDrag() {
     const ghost = dragState.card.cloneNode(true);
     ghost.classList.add('drag-ghost');
@@ -384,6 +398,7 @@ function positionDragGhost(clientX, clientY) {
     dragState.ghost.style.top = `${clientY - dragState.offsetY}px`;
 }
 
+/** The slot box or spectator box under a viewport position, or null. */
 function findDropTargetAt(clientX, clientY) {
     const el = document.elementFromPoint(clientX, clientY);
     if (!el) return null;
@@ -468,6 +483,7 @@ function updateCpuSkill(team, level) {
     }));
 }
 
+/** 'team_a_chaser_1' -> 'Chaser 1' */
 function formatSlotLabel(slotId) {
     const parts = slotId.split('_');
     if (parts.length !== 4) return slotId;
@@ -494,6 +510,7 @@ function getRoleColor(role) {
     return roles[role] || fallback[role] || '#b6bfd3';
 }
 
+/** Ask to move this player to a slot; null makes them a spectator. Also called by the tutorial. */
 function setPlayerSlot(targetSlot) {
     if (!currentRoom || !currentPlayerId || !lobbySocket) return;
 
@@ -505,6 +522,7 @@ function setPlayerSlot(targetSlot) {
     }));
 }
 
+/** Only the creator gets the start button, and nobody while the page is embedded in the game. */
 function toggleStartButton() {
     const startBtn = document.getElementById('startBtn');
     if (!startBtn) return;

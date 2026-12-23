@@ -4,6 +4,7 @@ coefficients for config.py action_evaluator_kwargs) from tools/collect_cpu_throw
 cross-validated log loss and calibration.
 
 usage: python tools/fit_cpu_throw_models.py <throws.csv>
+Needs numpy and scikit-learn.
 """
 import csv, json, sys
 import numpy as np
@@ -15,6 +16,7 @@ rows = list(csv.DictReader(open(sys.argv[1], encoding='utf-8')))
 
 
 def log_loss(y, p):
+    """Mean log loss of the probabilities `p` for the outcomes `y` (0 or 1)."""
     p = np.clip(p, 1e-6, 1 - 1e-6)
     return float(-np.mean(y * np.log(p) + (1 - y) * np.log(1 - p)))
 

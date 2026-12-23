@@ -23,6 +23,7 @@ Usage (from anywhere, with the q4a conda env):
 Overrides are JSON strings or paths to JSON files; a null value removes the key (e.g. to disable a move).
 Skill levels are a level name (a key of skill_kwargs['levels']), a JSON dict of level fields merged
 over the 'high' level, or a path to a JSON file holding either.
+Relative file paths are relative to the repository root.
 """
 import argparse
 import copy
@@ -113,6 +114,7 @@ class LogCounter(logging.Handler):
         return player.team if player is not None else None
 
     def emit(self, record):
+        """Recognise a log line by the start of its unformatted message: renaming those messages breaks the counts."""
         msg, args = record.msg, record.args
         if msg.startswith('Scoring on hoop'):
             hoop = self.state.hoops.get(args[0])
@@ -257,10 +259,12 @@ def play(seed: int, ticks: int, configs: dict, a_team: int, skill: dict = None) 
 
 
 def _play_job(job):
+    """play() with its arguments as one tuple, for Pool.map."""
     return play(*job)
 
 
 def parse_seeds(text: str):
+    """Seeds from e.g. '1-5' or '1,3,7-9' (ranges include both ends)."""
     seeds = []
     for part in text.split(','):
         if '-' in part:
@@ -272,11 +276,13 @@ def parse_seeds(text: str):
 
 
 def percentile(values, q):
+    """Value at the quantile `q` (0-1) of the sorted values, without interpolation."""
     ordered = sorted(values)
     return ordered[min(len(ordered) - 1, int(q * len(ordered)))]
 
 
 def main_cli():
+    """Parse the arguments, play every seed on both sides and print the comparison."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--a', default='{}', help='override of config A (JSON or file)')
     parser.add_argument('--b', default='{}', help='override of config B (JSON or file)')

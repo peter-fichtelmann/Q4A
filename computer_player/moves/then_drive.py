@@ -1,3 +1,4 @@
+"""Base class of the two-phase attack moves: a first move, then a VolleyballDrive of the carrier."""
 from typing import TYPE_CHECKING, Dict, FrozenSet, Optional, Set
 
 from computer_player.base_strategy import StepContext

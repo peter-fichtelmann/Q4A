@@ -1,3 +1,5 @@
+// Small helpers of the game page: button wiring, URL parameters, screen size.
+
 // Wire a floating button so it also works while another finger is on the pitch.
 //
 // Browsers only synthesise mouse/click events for the *primary* touch point, so
@@ -19,11 +21,17 @@ export function onActivate(button, handler) {
   });
 }
 
+/** A parameter of the page's URL, or null. */
 export function getQueryParam(param) {
   const params = new URLSearchParams(window.location.search);
   return params.get(param);
 }
 
+/**
+ * Window size relative to one that shows the whole pitch well (25 x 15 cm, assuming
+ * 120 px per inch); the smaller of width and height counts. Below 1 the top-down view
+ * follows the player instead (viewport.js).
+ */
 export function screenTooSmallRatio() {
   const dpi = 120;
   const cmPerInch = 2.54;

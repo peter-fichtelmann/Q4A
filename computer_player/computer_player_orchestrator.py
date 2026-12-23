@@ -1,3 +1,7 @@
+"""
+The computer player used in games: builds all strategies, moves and shared calculators once and runs
+them in a fixed order every computer player step (`ComputerPlayerOrchestrator.make_move`).
+"""
 from dataclasses import dataclass
 import logging
 import random
@@ -51,13 +55,17 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
 
     Every step it
         1. asks the VolleyballPossessionCalculator which team possesses the volleyball (attack) and derives
-           events (goal, turnover) of the actual possession,
+           events (goal, turnover) of the actual possession, which select hoop or box defence for the new defenders,
         2. ends moves whose stop criteria are met and samples new moves for the attack and defence team,
-        3. lets a loaded beater pass to its unloaded teammate and fetch a free dodgeball close to it (DodgeballPassFetch),
-           runs the base strategies (chasers+keeper and beaters, for attack and defence) for all CPU players
-           that no move controls, and sends the contester of a loose volleyball after it,
+        3. for all CPU players that no move controls: lets a loaded beater pass to its unloaded teammate and fetch
+           a free dodgeball close to it (DodgeballPassFetch), sends beaters to free dodgeballs (DodgeballAssigner),
+           runs the base strategies (chasers+keeper and beaters, for defence and attack; BeaterSeekerFocus for the
+           beaters with a seeker focus), and sends the contester of a loose volleyball and the defenders that can
+           intercept a pass or shot after it,
         4. runs the moves for their players, and the seeker director,
-        5. lets CPU players about to be hit by a dodgeball sidestep it.
+        5. keeps the input of players charging a throw (only with `hold_input_while_charging`),
+        6. lets CPU players about to be hit by a dodgeball sidestep it.
+    A later part overwrites the direction an earlier one gave a player.
 
     Skill levels: each team has a TeamSkill (`skills`, from `skill_levels` and `skill_kwargs`) that the deciding
     components look up by the team of the acting player: decision noise, reaction time, dodge probability,
@@ -80,36 +88,41 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
 
     def __init__(self,
                  game_logic: GameLogic,
-                 move_buffer_factor_x: float = 1.2,
+                 move_buffer_factor_x: float = 1.2, # MoveAroundHoopBlockage: the hoop blockage zone is widened by this factor
                  move_buffer_factor_y: float = 1.2,
-                 diamond_attack_kwargs: Optional[Dict] = None,
-                 hoop_defence_kwargs: Optional[Dict] = None,
-                 box_defence_kwargs: Optional[Dict] = None,
-                 box_defence_probability: float = 0.5,
+                 diamond_attack_kwargs: Optional[Dict] = None, # 'chaser_keeper' and 'beater'
+                 hoop_defence_kwargs: Optional[Dict] = None, # 'chaser_keeper' and 'beater' (whose weights have no defaults)
+                 box_defence_kwargs: Optional[Dict] = None, # 'chaser_keeper'
+                 box_defence_probability: float = 0.5, # chance of the box instead of the hoop defence each time a team starts defending
                  scoring_kwargs: Optional[Dict] = None,
                  passing_kwargs: Optional[Dict] = None,
                  possession_kwargs: Optional[Dict] = None,
                  dodge_kwargs: Optional[Dict] = None,
                  cherry_pick_kwargs: Optional[Dict] = None,
-                 bludger_control_kwargs: Optional[Dict] = None,
-                 beater_throw_kwargs: Optional[Dict] = None,
+                 bludger_control_kwargs: Optional[Dict] = None, # BeaterThrowDecider: 'keep_last_dodgeball', 'last_dodgeball_threat_distance'
+                 beater_throw_kwargs: Optional[Dict] = None, # BeaterThrowDecider: 'teammate_block_margin'
                  dodgeball_assigner_kwargs: Optional[Dict] = None,
                  dodgeball_pass_fetch_kwargs: Optional[Dict] = None, # DodgeballPassFetch; None: off
                  seeker_kwargs: Optional[Dict] = None,
                  beater_seeker_focus_kwargs: Optional[Dict] = None,
-                 intercept_margin: Optional[float] = None, # game seconds; None: only the fastest player and the contester go for a loose volleyball
+                 intercept_margin: Optional[float] = None, # game seconds, see `_steer_interceptors`; None: only the fastest player and the contester go for a loose volleyball
                  hold_input_while_charging: bool = False, # a CPU player charging a throw keeps the stick input it had when the charge started (the aim assumes it)
                  charged_throw_kwargs: Optional[Dict] = None, # charged throws: 'unaware_ticks' (InterceptionCalculator.charge_unaware_ticks)
                  action_evaluator_kwargs: Optional[Dict] = None, # ActionEvaluator, decision_model 'rules' (default) or 'value'
-                 moves: Optional[Dict[str, Dict]] = None,
+                 moves: Optional[Dict[str, Dict]] = None, # name in MOVE_CLASSES -> 'start_probability_per_second', 'cooldown' and the parameters of the move; None: no moves
                  skill_levels: Optional[List[LevelSpec]] = None, # level of team 0 and team 1: a name of skill_kwargs['levels'] or a dict of level fields over 'high'; None: 'high' for both
                  skill_kwargs: Optional[Dict] = None, # TeamSkill: 'levels', 'decision_noise', 'noise_hold_time'
-                 beater_throw_threshold_volleyball_holder: float = 5,
-                 beater_throw_threshold_loaded_beater: float = 4,
+                 beater_throw_threshold_volleyball_holder: float = 5, # m
+                 beater_throw_threshold_loaded_beater: float = 4, # m
                  computer_player_log_level: int = logging.INFO,
                  logger_name: str = "computer_player"
                  ):
-        """Build the possession calculator, base strategies and move registry once."""
+        """
+        Build the possession calculator, base strategies and move registry once.
+
+        Each `*_kwargs` dict holds the constructor parameters of the class it is named after (None: the defaults
+        of that class). The values used in games are in `Config.COMPUTER_PLAYER_KWARGS`.
+        """
         super().__init__(game_logic, computer_player_log_level=computer_player_log_level, logger_name=logger_name)
         diamond_attack_kwargs = diamond_attack_kwargs or {}
         hoop_defence_kwargs = hoop_defence_kwargs or {}
@@ -220,7 +233,7 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
         self.logger.info("CPU skill: team=%s level=%s", team, level)
 
     def make_move(self, dt: float, cpu_player_ids: List[str]):
-        """Run one decision cycle for all controlled players."""
+        """Run one decision cycle for all controlled players, in the order of the class docstring. `dt`: game seconds per computer player step."""
         self._bind_cpu_players(cpu_player_ids)
         self.game_time += dt
         for skill in self.skills.values():
@@ -315,13 +328,13 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
         contester.direction = Vector2(aim.x - contester.position.x, aim.y - contester.position.y)
 
     def try_score(self, volleyball, carrier, roster: TeamRoster) -> bool:
-        """Shoot if the decision model says so: the ActionEvaluator ('value') or the ScoreAttempter rules. Returns whether a shot was started."""
+        """For the moves: shoot if the decision model says so, the ActionEvaluator ('value') or the ScoreAttempter rules. Returns whether a shot was started."""
         if self.action_evaluator.enabled:
             return self.action_evaluator.decide_shot(volleyball, carrier, roster)
         return self.score_attempter.attempt(volleyball, carrier, roster.opponent_hoops, roster.opponent_chaser_keeper_ids)
 
     def pass_is_good(self, volleyball, carrier, pass_option, roster: TeamRoster, beam_threshold: float) -> bool:
-        """Whether a move should play this pass: it beats holding ('value'), or it is safe by the PassEvaluator rules."""
+        """Whether a move should play this pass: it beats holding ('value'), or it is safe by the PassEvaluator rules (`beam_threshold` only counts for its 'beam' model)."""
         if self.action_evaluator.enabled:
             return self.action_evaluator.pass_beats_holding(volleyball, carrier, pass_option, roster)
         return self.pass_evaluator.is_safe(pass_option, beam_threshold)
@@ -355,7 +368,7 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
 
         The deadline is when the throwing team's fastest chaser/keeper gets the volleyball (the receiver)
         or when the volleyball passes one of the defending team's hoops (a shot), whichever is first.
-        Every steerable defender that reaches the volleyball at most `intercept_margin` game seconds
+        Every steerable chaser/keeper of the defenders that reaches the volleyball at most `intercept_margin` game seconds
         after the deadline runs to its interception point, if its team anticipates (skill level) and
         after the team's reaction time.
         """

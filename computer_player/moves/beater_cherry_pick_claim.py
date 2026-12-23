@@ -1,3 +1,4 @@
+"""Attack beater tactic with one dodgeball: close beats from a backup position, then win the dodgeball back."""
 from typing import TYPE_CHECKING, List, Optional, Set, Tuple
 
 from core.entities import Player, Vector2
@@ -29,9 +30,9 @@ class BeaterCherryPickClaim(BeaterTactic):
     Rebound: for `rebound_duration` game seconds L runs to its thrown dodgeball, and claims the third
     dodgeball (immunity and free way) as soon as it is assigned to the team.
 
-    Success: L (or its teammate) holds a dodgeball again after the throw.
-    Failure: L knocked out or losing its dodgeball without a throw, the rebound picked up by an opponent,
-    rebound timeout, or timeout.
+    Success: L holds a dodgeball again after the throw, or its teammate holds the thrown one.
+    Failure: L knocked out or losing its dodgeball without a throw, the rebound picked up by an opponent
+    (unless a third dodgeball is assigned to the team), rebound timeout, or timeout.
     Aborted: also when the team holds two dodgeballs before the throw.
     """
     name = "beater_cherry_pick_claim"

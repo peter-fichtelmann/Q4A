@@ -1,10 +1,15 @@
+"""
+Closed-form motion of players and balls under the fixed game tick, for Config.MOTION_MODEL "analytic":
+predicted positions, first interception tick and first throw tick without simulating steps.
+Times are counted in game ticks (TICK_DT game seconds each), distances in metres.
+"""
 import math
 from functools import lru_cache
 from typing import Optional, Tuple
 
 from config import Config
 
-TICK_DT = 1.0 / Config.FPS * Config.GAME_TIME_TO_REAL_TIME_RATIO
+TICK_DT = 1.0 / Config.FPS * Config.GAME_TIME_TO_REAL_TIME_RATIO # game seconds per game tick
 
 
 class DecayTable:
@@ -63,7 +68,7 @@ def terminal_velocity(player, direction) -> Optional[Tuple[float, float]]:
 
 
 def player_position_at(player, n: float, direction=None) -> Tuple[float, float]:
-    """Predicted player position after n (possibly fractional) ticks holding the stick input constant."""
+    """Predicted player position after n (possibly fractional) ticks holding the stick input `direction` (default the current one) constant."""
     table = decay_table(player.deacceleration_rate)
     if direction is None:
         direction = player.direction

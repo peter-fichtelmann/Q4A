@@ -1,5 +1,6 @@
 // Colours and the small "what is this entity" helpers both renderers share.
 
+/** Every colour the renderers need: window.CLIENT_COLORS (client_palette.js), else a default. */
 export function getColors() {
   const palette = (typeof window !== 'undefined' && window.CLIENT_COLORS) ? window.CLIENT_COLORS : {};
   const roleColors = palette.roles || {};
@@ -39,6 +40,7 @@ export function isVolleyball(ball) {
   return ball.ball_type === 'volleyball' || ball.ball_type === 'VOLLEYBALL' || ball.ball_type === 'quaffle';
 }
 
+/** True for both forms of holder_id: a player id (full state) or true (binary state). */
 export function isHeld(ball) {
   return ball.holder_id !== undefined && ball.holder_id !== null && ball.holder_id !== false;
 }

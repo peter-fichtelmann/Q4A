@@ -1,3 +1,4 @@
+"""Attack move: carrier and a teammate cross in front of a defender, with a pass or a dummy (scissors)."""
 import math
 from typing import TYPE_CHECKING, List, Optional, Set, Tuple
 
@@ -21,7 +22,7 @@ class VolleyballCrossing(Move):
         - a CPU teammate chaser/keeper (the receiver), on stick, within `teammate_max_distance` of the
           carrier and at least `teammate_min_lateral` to its side,
         - an on-stick opponent chaser/keeper (the defender) closer to the opponent hoops than both,
-          within `opponent_max_distance` of their midpoint and laterally between them,
+          within `opponent_max_distance` of their midpoint and laterally between them (1 m tolerance),
     such that the crossing point, `crossing_distance` in front of the defender, is at least
     `min_approach_distance` ahead of both runners, no loaded opponent beater is within
     `loaded_beater_path_distance` and no other opponent chaser/keeper within `blocking_path_distance`
@@ -36,9 +37,9 @@ class VolleyballCrossing(Move):
     lines, `exit_angle` from the attack direction, each towards the side the other came from.
     The defender's position in `opponent_prediction_time` (from its velocity) decides: if it will be
     closer to the carrier than to the receiver, the carrier passes to the receiver, otherwise it
-    keeps the volleyball (dummy). An unsafe pass becomes a dummy.
+    keeps the volleyball (dummy). An unsafe or refused pass becomes a dummy.
 
-    Exit: the holder runs its exit line for `exit_duration` (shooting like the base strategy).
+    Exit: the holder runs its exit line for `exit_duration` or until it is tackled (shooting like the base strategy).
 
     Success: the exit run ends with the volleyball (`pass_exit_done`, `dummy_exit_done`) or the team scores.
     Failure: turnover, timeout, a loaded beater or another opponent on the paths, the defender knocked

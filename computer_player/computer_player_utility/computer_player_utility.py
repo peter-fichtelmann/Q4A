@@ -1,3 +1,7 @@
+"""
+Building blocks shared by the base strategies and moves: charged throws, evade vectors, beater throw decisions,
+throw directions at moving receivers, shots (ScoreAttempter) and passes (PassEvaluator).
+"""
 import logging
 import math
 from dataclasses import dataclass
@@ -17,11 +21,13 @@ class ChargedThrow:
     Throws take time: a throw is charged for one tick per strength step (ProcessActionLogic.start_throw_charge)
     and only then leaves, `throw_charge_full_ticks` ticks for full strength (an uncharged throw leaves at the
     player's max speed). The computer players throw at full
-    strength, except very short passes, which arrive earlier with a shorter, weaker charge.
+    strength, except very short passes, which arrive earlier with a shorter, weaker charge, and dodgeballs
+    put down at a point (BeaterThrowDecider.throw_to_point).
 
     During the charge thrower, receiver and defenders keep moving, so (with MOTION_MODEL "analytic") the CPU aims
-    from where the ball will be at the release, at where the receiver will be then, and gives the defenders the
-    charge time as well. The aim is fixed at the start of the charge.
+    from where the ball will be at the release, at where the receiver will be then, and moves the defenders on
+    during the charge as well (InterceptionCalculator.charge_unaware_ticks). The aim is fixed at the start of
+    the charge.
     """
     @staticmethod
     def release_ticks(state) -> int:
@@ -76,7 +82,10 @@ class MoveUtility:
 
     @staticmethod
     def evade(player_position: Vector2, entity_to_evade_position: Vector2, weight: float|Tuple[float, float] = 1.0) -> Vector2:
-        """Return an inverse-distance weighted vector away from another entity."""
+        """
+        Return a vector away from another entity with magnitude weight / distance. A negative weight pulls
+        towards the entity; a tuple weights the x and y component separately.
+        """
         player_to_entity_vector = Vector2(
             entity_to_evade_position.x - player_position.x,
             entity_to_evade_position.y - player_position.y
@@ -137,7 +146,10 @@ class MoveUtility:
             boundary_y_max: float,
             buffer: float
             ):
-        """Clamp move direction so buffered field boundaries are not crossed."""
+        """
+        Remove the component of `move_vector` towards a boundary the player is within `buffer` m of.
+        Changes `move_vector` in place and returns it.
+        """
         if player_position.x < boundary_x_min + buffer:
             move_vector.x = max(0, move_vector.x) # only allow movement to the right
         elif player_position.x > boundary_x_max - buffer:
@@ -153,11 +165,11 @@ class BeaterThrowDecider:
     """
     Decide whether beaters should throw their dodgeball.
     
-    Idea 1: just hard distance threshold
-    Idea 2: hard threshold and probability per second of 1/(distance + value) where value is aggressiveness
+    Idea 1 (implemented): just hard distance threshold
+    Idea 2 (not implemented): hard threshold and probability per second of 1/(distance + value) where value is aggressiveness
 
-    Shared by all beater strategies and the dodgeball assigner. A target that a dodgeball of the
-    thrower's team is already flying at is not thrown at again, so a second beater keeps its
+    Shared by all beater strategies and beater moves. A target that a dodgeball of the
+    thrower's team is already flying at (or being charged for) is not thrown at again, so a second beater keeps its
     dodgeball as backup instead of wasting it on the same player.
 
     Bludger control (`keep_last_dodgeball`): a beater with the team's last dodgeball does not throw it
@@ -183,7 +195,10 @@ class BeaterThrowDecider:
             teammate_block_margin: Optional[float] = None, # m; None: teammates in the way are ignored
             skills: Optional[Dict[int, TeamSkill]] = None, # per team; None: no handicap
             ):
-        """Store squared distance thresholds used by beater throw checks."""
+        """
+        Store the distance thresholds (m) of the beater throw checks. Without the game `state`, the checks for the
+        last dodgeball and teammates in the way are off, and pass_to and throw_to_point never throw.
+        """
         self.throw_threshold_volleyball_holder = throw_threshold_volleyball_holder
         self.throw_threshold_loaded_beater = throw_threshold_loaded_beater
         self.squared_throw_threshold_volleyball_holder = throw_threshold_volleyball_holder**2
@@ -193,7 +208,7 @@ class BeaterThrowDecider:
         self.keep_last_dodgeball = keep_last_dodgeball
         self.squared_last_dodgeball_threat_distance = last_dodgeball_threat_distance**2
         self.teammate_block_margin = teammate_block_margin
-        self.pending_throws: Dict[str, Tuple[str, int]] = {} # target id -> (dodgeball id, thrower team) of a throw in flight
+        self.pending_throws: Dict[str, Tuple[str, int]] = {} # target id -> (dodgeball id, thrower team) of a throw being charged or in flight
 
     def update_pending_throws(self, state) -> None:
         """Forget throws that are over: dodgeball picked up, slowed down or reflected (possession lost), or target knocked out."""
@@ -321,7 +336,7 @@ class BeaterThrowDecider:
         return True
 
     def _is_targeted(self, target: Player) -> bool:
-        """Whether a dodgeball is already flying at `target`."""
+        """Whether a throw at `target` is already being charged or in flight."""
         return target.id in self.pending_throws
 
     def should_throw_at_volleyball_holder(self, beater: Player, volleyball_holder: Player) -> bool:
@@ -378,6 +393,8 @@ class ThrowDirector:
     @staticmethod
     def get_throw_direction_moving_receiver(player: Player, receiver: Player, origin: Optional[Vector2] = None, release_tick: int = 0):
         """
+        Throw vector (magnitude: the player's effective throw velocity) that meets a moving receiver.
+
         Assume constant ball velocity. The throw velocity is the player's, but the ball starts at `origin`
         (the held ball's position, default the player's), so the throw line runs from there to the receiver.
 
@@ -501,6 +518,7 @@ class ScoreAttempter:
         'beam': beam cosine angle score, shoot if above `scoring_threshold`.
         'time_margin': game seconds the fastest defender needs longer to reach the shot than the shot needs
             to the hoop (analytic motion model), shoot if at least `shot_time_margin`.
+            With MOTION_MODEL "legacy" the 'beam' model is used instead.
 
     Hoops seen at less than `min_shot_angle` degrees from the hoop line (a shot from far to the side)
     are never shot at, since such shots rarely go through the hoop.
@@ -584,7 +602,7 @@ class ScoreAttempter:
                                    volleyball_holder: Player,
                                    attack_hoops: List[Hoop],
                                    defending_chaser_keeper_ids: List[str]) -> Dict[str, float]:
-        """Time margin of a shot at each attack hoop in range, the larger the safer."""
+        """Time margin (game seconds) of a shot by hoop id, the larger the safer. Without hoops that are out of range, too far to the side or not reached by the ball."""
         time_margins_dict = {}
         throw_velocity = ProcessActionLogic.effective_throw_velocity(volleyball_holder)
         # the shot leaves after a full charge, from where the held ball is by then
@@ -613,7 +631,7 @@ class ScoreAttempter:
                                           volleyball_holder: Player,
                                           attack_hoops: List[Hoop],
                                           defending_chaser_keeper_ids: List[str]) -> Dict[str, float]:
-        """Compute interception-risk scores for shots toward each attack hoop."""
+        """Beam interception score of a shot by hoop id, the larger the safer. Without hoops that are out of range or too far to the side."""
         intercepting_scores_dict = {}
         throw_velocity = ProcessActionLogic.effective_throw_velocity(volleyball_holder)
         for hoop in attack_hoops:
@@ -693,7 +711,7 @@ class ScoreAttempter:
 class PassOption:
     """A pass that reaches its receiver without crossing the passer's own hoops."""
     receiver_id: str
-    throw_direction: Vector2
+    throw_direction: Vector2 # unit vector
     predicted_receiver_position: Vector2
     interception_score: float # the larger, the less likely the pass is intercepted (>= 1 outside the interception cone)
     time_margin: Optional[float] = None # game seconds the ball arrives before the fastest defender could reach it ('time_margin' model)
@@ -715,7 +733,7 @@ class PassEvaluator:
         'time_margin': a pass is safe if the ball reaches the receiver at least `pass_time_margin`
             game seconds before the fastest defender could reach it (analytic motion model).
             With `active_receiver`, the receiver runs to the ball like the defenders do, instead of
-            keeping its stick input.
+            keeping its stick input. With MOTION_MODEL "legacy" the 'beam' model is used instead.
 
     Skill levels (`skills`, per team): `is_safe` judges the time margin with the decision noise
     'pass_time_margin', and `throw` adds the team's aim error (never through the own hoops).
@@ -738,7 +756,10 @@ class PassEvaluator:
         self.active_receiver = active_receiver # the receiver runs to the ball, so it may catch it before its predicted position
 
     def is_safe(self, pass_option: PassOption, beam_threshold: float, strict: bool = False) -> bool:
-        """Whether the pass is safe enough: time margin model, or the beam score against the caller's threshold."""
+        """
+        Whether the pass is safe enough: its time margin is at least `pass_time_margin` ('time_margin' model, which
+        ignores `beam_threshold` and `strict`), or its beam score reaches (`strict`: exceeds) `beam_threshold`.
+        """
         if self.use_time_margin:
             # as the passing team (the receiver's) judges it
             team = self.interception_calculator.logic.state.players[pass_option.receiver_id].team

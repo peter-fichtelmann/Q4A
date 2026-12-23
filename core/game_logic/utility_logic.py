@@ -1,3 +1,4 @@
+"""Shared helpers of the game logic: squared distances of each tick, vector maths and player collision response."""
 from core.game_state import GameState
 from core.entities import Player, Ball, VolleyBall, DodgeBall, Vector2, PlayerRole, BallType
 from operator import itemgetter
@@ -25,20 +26,22 @@ class UtilityLogic:
         """
         Precompute squared distances between all relevant entity pairs.
         
-        Builds two representations of entity distances:
-        1. squared_distances_dicts: Nested dict for O(1) lookups between two specific entities: dict[str, dict[str, float]]
-        2. squared_distances: Sorted list of nearby entities for each entity (nearest-first): dict[str, List[Tuple[str, float]]]
-        
-        one each for:
-        - player-player
-        - ball-ball
-        - player-ball
+        Builds two representations of entity distances in the GameState:
+        1. Nested dicts for O(1) lookups between two specific entities: dict[str, dict[str, float]]
+           (squared_distances_player_player_dicts, squared_distances_ball_ball_dicts, squared_distances_ball_player_dicts)
+        2. Sorted lists of the other entities for each entity (nearest-first): dict[str, List[Tuple[str, float]]]
+           (squared_distances_player_player, squared_distances_ball_player; none for ball-ball)
+
+        The ball-player distances are keyed by the ball id.
 
         Skips distance calculations for:
         - Knocked out players
         - Keeper-Beater and Chaser-Beater pairs (no collision yet)
-        - Beater-Volleyball pairs (beaters don't interact with volleyball)
-        
+        - Pairs of a seeker and a player of another role
+        - Beater-Volleyball and Seeker-Volleyball pairs (they don't interact with volleyball)
+        - Seeker-Dodgeball pairs while the seekers are not on the pitch
+        Player pairs farther apart than min_squared_distance_player_player_calculation are not stored.
+
         This precomputation enables efficient collision detection in subsequent methods.
         """
 
@@ -47,7 +50,7 @@ class UtilityLogic:
         balls = list(self.state.balls.values())
         n_balls = len(balls)
 
-        # reset squared_distances_dicts to prevent stale data
+        # reset the squared distances to prevent stale data
         for player in players:
             self.state.squared_distances_player_player_dicts[player.id] = {}
         for ball in balls:
@@ -242,7 +245,15 @@ class UtilityLogic:
     @staticmethod
     def _resolve_elastic_entity_collisions(entity, other_entity) -> None:
         """
-        Resolve collisions between entities by adjusting their velocities based on collision physics.
+        Resolve the collision of two touching entities (players or flag runner) by adjusting their velocities.
+
+        Both get the mean of their velocity components along the connecting line and keep their own
+        component perpendicular to it, so they push each other instead of bouncing off (not elastic
+        despite the name). Nothing changes if they are at the same position or already separating.
+
+        Args:
+            entity: First entity, its velocity is modified
+            other_entity: Second entity, its velocity is modified
         """
         normal = Vector2(
             other_entity.position.x - entity.position.x,

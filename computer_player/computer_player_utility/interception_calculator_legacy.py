@@ -1,4 +1,5 @@
 
+"""Interception estimate by simulating game steps. Kept for reference: the computer players use interception_calculator.py."""
 import logging
 from typing import Dict, Optional, List, Tuple
 
@@ -49,7 +50,7 @@ class InterceptionCalculatorLegacy:
         copy_moving_entity.position.x, copy_moving_entity.position.y = self.logic.basic_logic.get_update_position(copy_moving_entity, dt)
     
     def get_dt_stepsize(self, copy_moving_entity: object, max_distance_per_step: Optional[float], max_dt_per_step: Optional[int]) -> float:
-        """Derive a simulation dt based on movement speed and step caps."""
+        """Simulation dt in game seconds: `max_distance_per_step` (m) at the current speed (0.1 if None), capped at `max_dt_per_step`."""
         dt = max_distance_per_step / (UtilityLogic._magnitude(copy_moving_entity.velocity) + 1e-6) if max_distance_per_step is not None else 0.1
         if max_dt_per_step is not None and dt > max_dt_per_step:
             dt = max_dt_per_step
@@ -66,11 +67,24 @@ class InterceptionCalculatorLegacy:
                     max_dt_per_step: Optional[int] = None
                     ) -> Tuple[float, Dict[str, Tuple[int, float, Vector2]]]:
         """
-                Simulate game steps to estimate interception along a trajectory.
+        Simulate game steps to estimate interception along a trajectory.
 
-                Returns an interception score in [0, 1], where 0 means immediate
-                interception and 1 means no interception before target/end point,
-                together with best per-player interception details.
+        Args:
+            dt: Not used, the step size comes from get_dt_stepsize.
+            moving_entity: Ball or player whose path is checked.
+            intercepting_player_ids: Players that try to intercept.
+            max_dt_steps: Maximum number of simulated steps.
+            target_position: End of the path; None: the position after max_dt_steps.
+            only_first_intercepting: Return at the first interception found, instead of
+                multiplying the scores of all intercepting players.
+            max_distance_per_step: Path length per step in m (None: steps of 0.1 game seconds).
+            max_dt_per_step: Upper limit of the step size in game seconds.
+
+        Returns:
+            An interception score in [0, 1], where 0 means immediate interception and 1
+            means no interception before target/end point, together with the best
+            interception per player as (step, score, position). (0, {}) if the target is
+            not reached within max_dt_steps.
         """
         if isinstance(moving_entity, Player):
             update_moving_entity_position = self.update_moving_player_position
@@ -88,7 +102,7 @@ class InterceptionCalculatorLegacy:
             for steps in range(max_dt_steps):
                 dt = self.get_dt_stepsize(copy_moving_entity, max_distance_per_step, max_dt_per_step)
                 dt_steps.append(dt)
-                update_moving_entity_position(copy_moving_entity, dt) # assume fixed dt of 0.1 for each step
+                update_moving_entity_position(copy_moving_entity, dt)
                 updated_moving_entity_positions.append(copy_moving_entity.position.copy())
             can_reach_target = True
             target_position = copy_moving_entity.position
@@ -97,7 +111,7 @@ class InterceptionCalculatorLegacy:
             for steps in range(max_dt_steps):
                 dt = self.get_dt_stepsize(copy_moving_entity, max_distance_per_step, max_dt_per_step)
                 dt_steps.append(dt)
-                update_moving_entity_position(copy_moving_entity, dt) # assume fixed dt of 0.1 for each step
+                update_moving_entity_position(copy_moving_entity, dt)
                 updated_moving_entity_positions.append(copy_moving_entity.position.copy())
                 # updated_moving_entity_velocities.append(copy_moving_entity.velocity.copy())
                 # check if reached target position

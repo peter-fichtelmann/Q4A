@@ -24,6 +24,7 @@ Usage (from anywhere, with the q4a conda env):
     python tools/cpu_skill_ablation.py --only one-low --seeds 1-30 --json one_low.json
     python tools/cpu_skill_ablation.py --seeds 1-30 --merge first.json --json all.json   # only plays what first.json lacks
     python tools/cpu_skill_ablation.py --seeds none --merge a.json b.json                # table of merged runs only
+Relative file paths, also of --json, are relative to the repository root.
 """
 import argparse
 import json
@@ -85,6 +86,7 @@ def _play_job(job):
 
 
 def _ratio(numerator, denominator):
+    """The quotient, or None for a denominator of 0."""
     return numerator / denominator if denominator else None
 
 
@@ -140,10 +142,12 @@ def aggregate(games: list) -> dict:
 
 
 def _fmt(value, spec):
+    """`value` in the format `spec`, '-' for None."""
     return '-' if value is None else format(value, spec)
 
 
 def _goal_diff_text(agg: dict) -> str:
+    """Goal difference per game as 'mean +-standard error'."""
     return f'{agg["goal_diff_mean"]:+.2f} +-{_fmt(agg["goal_diff_stderr"], ".2f")}'
 
 
@@ -237,6 +241,7 @@ def load_merge(path: str, pairings: list, ticks: int, games: dict) -> None:
 
 
 def main_cli():
+    """Parse the arguments, play the missing games of the selected pairings, print the tables and write --json."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--seeds', default='1-10', help="e.g. 1-10 or 1,2,7-9; 'none' plays nothing (with --merge)")
     parser.add_argument('--ticks', type=int, default=6000)

@@ -1,3 +1,4 @@
+"""Attack beater tactic with one dodgeball: win the second one from a loaded opponent beater (bludger control)."""
 from typing import TYPE_CHECKING, List, Optional, Set
 
 from core.entities import Vector2
@@ -28,7 +29,8 @@ class BeaterGetControl(BeaterTactic):
 
     Success: the team holds two dodgeballs.
     Failure: L or U knocked out or T losing its dodgeball before the throw, L losing its dodgeball
-    without throwing, the rebound picked up by an opponent, recover timeout, or timeout.
+    without throwing, the throw's charge ending without a throw, the rebound picked up by an opponent,
+    recover timeout, or timeout.
     """
     name = "beater_get_control"
 
@@ -115,7 +117,7 @@ class BeaterGetControl(BeaterTactic):
         )
 
     def _check_status(self, ctx: StepContext) -> None:
-        """Success with two dodgeballs; failure on knockouts, a lost target or rebound, or the recover timeout."""
+        """Success with two dodgeballs; failure on knockouts, a lost target, dodgeball or rebound, a cancelled throw, or the recover timeout."""
         state = self.logic.state
         players = state.players
         loaded, unloaded, target = players[self.loaded_id], players[self.unloaded_id], players[self.target_id]

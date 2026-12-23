@@ -1,3 +1,4 @@
+"""State of one game: entities, score, clocks and rule states, shared by the game logic, the computer players and the server."""
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 import json
@@ -17,7 +18,12 @@ class ThrowCharge:
 
 @dataclass
 class GameState:
-    """Central repository for all game data."""
+    """
+    Central repository for all game data.
+
+    Lengths are in m and times in game seconds. The defaults of the rule parameters are only fallbacks:
+    GameRoom (main.py) sets them from Config.
+    """
     is_game_live: bool = True
     is_game_over: bool = False
     boundaries_x: List[float] = field(default_factory=lambda: [0.0, 60])
@@ -36,20 +42,20 @@ class GameState:
     hoops: Dict[str, Hoop] = field(default_factory=dict)       # hoop_id -> Hoop
     flag_runner: FlagRunner = None
     score: List[int] = field(default_factory=lambda: [0, 0])  # [team0, team1]
-    max_player_radius: float = 0.35
+    max_player_radius: float = 0.35                           # Largest player radius, bounds the search for ball-player contacts
     squared_distances_player_player_dicts: Dict[str, Dict[str, float]] = field(default_factory=dict)   # Nested dict for faster lookups: {entity_id: {other_entity_id: squared_distance}}
-    squared_distances_ball_ball_dicts: Dict[str, Dict[str, float]] = field(default_factory=dict)     # Nested dict for player-ball distances: {player_id: {ball_id: squared_distance}}
+    squared_distances_ball_ball_dicts: Dict[str, Dict[str, float]] = field(default_factory=dict)     # Nested dict for ball-ball distances: {ball_id: {other_ball_id: squared_distance}}
     squared_distances_ball_player_dicts: Dict[str, Dict[str, float]] = field(default_factory=dict)   # Nested dict for player-ball distances: {ball_id: {player_id: squared_distance}}
-    squared_distances_player_player: Dict[str, List[Tuple[str, float]]] = field(default_factory=dict)          # Dictionary mapping entity_id -> list of (other_entity_id, squared_distance) tuples, sorted by distance
-    squared_distances_ball_player: Dict[str, List[Tuple[str, float]]] = field(default_factory=dict)          # Dictionary mapping entity_id -> list of (other_entity_id, squared_distance) tuples, sorted by distance
-    min_squared_distance_player_player_calculation: float = 4 # only calculate and store distances for player pairs that are within this squared distance to save on calculations and memory, since distant players won't interact with each other
-    game_time: float = 0.0                                    # Seconds elapsed
-    delay_of_game_time_limit: float = 10.0                     # Time limit before delay of game penalty
-    delay_of_game_velocity_x_threshold: float = 0.5              # Velocity threshold in x direction the volleyball must exceed to avoid delay of game
+    squared_distances_player_player: Dict[str, List[Tuple[str, float]]] = field(default_factory=dict)          # Dictionary mapping player_id -> list of (other_player_id, squared_distance) tuples, nearest first
+    squared_distances_ball_player: Dict[str, List[Tuple[str, float]]] = field(default_factory=dict)          # Dictionary mapping ball_id -> list of (player_id, squared_distance) tuples, nearest first
+    min_squared_distance_player_player_calculation: float = 4 # upper limit despite its name: only calculate and store distances for player pairs that are within this squared distance to save on calculations and memory, since distant players won't interact with each other
+    game_time: float = 0.0                                    # Game seconds elapsed
+    delay_of_game_time_limit: float = 10.0                     # Limit of VolleyBall.delay_of_game_timer (m, not seconds) before a delay of game warning or penalty
+    delay_of_game_velocity_x_threshold: float = 0.5              # Forward velocity (m per game second) the volleyball must exceed to avoid delay of game
     max_delay_of_game_warnings: int = 1                        # Number of warnings before penalty per team
     delay_of_game_warnings: Dict[int|str, int] = field(default_factory=lambda: {0: 0, 1: 0})  # Track warnings for each team
-    no_delay_of_game_opponent_chaser_squared_distance_threshold: float = 4
-    no_delay_of_game_opponent_beater_squared_distance_threshold: float = 16
+    no_delay_of_game_opponent_chaser_squared_distance_threshold: float = 4   # No delay of game with an opponent chaser/keeper this close to the volleyball
+    no_delay_of_game_opponent_beater_squared_distance_threshold: float = 16  # Same for loaded opponent beaters; no effect, beater-volleyball distances are not calculated
     stalled_volleyball_time_limit: float = 10.0                # Game seconds a tackled carrier keeps the volleyball before it goes to the closest opponent chaser/keeper
     stalled_volleyball_countdown: float = 5.0                  # Last game seconds of the stalled volleyball limit counted down on the client
     stalled_volleyball_tackle_grace: float = 2.0               # Game seconds without a new tackle after which the carrier counts as no longer tackled
@@ -61,22 +67,22 @@ class GameState:
     is_stalled_turnover_pending: bool = False                  # True while the volleyball in turnover was turned over for being stalled
     tackle_immune_until: Dict[str, float] = field(default_factory=dict)  # player id -> game time until which the player cannot be tackled
     reset_drive_start_grace: float = 3.0                       # Game seconds after the start of a drive in which its initiator may move the volleyball back across restrictor lines without a reset
-    third_dodgeball: str = None # third dodgeball id if third dodgeball
-    third_dodgeball_team: str = None # team which is assigned the third dodgeball
-    potential_third_dodgeball_interference_kwargs: Dict[str, str] = field(default_factory=lambda: {'player_id': None, 'dodgeball_id': None}) # third dodgeball id and player id if potential interferenece if not beat attempt
-    beat_attempt_time_limit: float = 10.0
-    flag_runner_floor_seconds: int = 1140  # Time before flag runner can enter
-    seeker_floor_seconds: int = 1200  # Time before seeker can enter
-    flag_runner_on_pitch: bool = False                         # Flag runner enters after 19 min
-    seeker_on_pitch: bool = False                         # Seeker enters after 20 min
+    third_dodgeball: str = None # id of the dead third dodgeball while the other two are with one team, else None
+    third_dodgeball_team: str = None # team (0 or 1) which is assigned the third dodgeball
+    potential_third_dodgeball_interference_kwargs: Dict[str, str] = field(default_factory=lambda: {'player_id': None, 'dodgeball_id': None}) # player and third dodgeball of a possible interference, which is none if a beat attempt succeeds in time
+    beat_attempt_time_limit: float = 10.0                     # Game seconds a beat attempt may take before a potential interference is penalized
+    flag_runner_floor_seconds: int = 1140  # Game seconds before flag runner can enter
+    seeker_floor_seconds: int = 1200  # Game seconds before seeker can enter
+    flag_runner_on_pitch: bool = False                         # Flag runner enters after flag_runner_floor_seconds
+    seeker_on_pitch: bool = False                         # Seeker enters after seeker_floor_seconds
     is_overtime: bool = False                          # True if game is in overtime
-    set_score: Optional[int] = None                           # Snitch capture score
+    set_score: Optional[int] = None                           # Score that wins the overtime, None before the overtime
     flag_catched_team: Optional[int|str] = None               # Team that catched the flag
     flag_catch_continue_timer: float = 60                     # Game seconds left of the catch-resolution pause
     flag_catch_continue_timer_total: float = 60                # Length of that pause, so clients can stage their catch message on it
     
     def add_player(self, player: Player) -> None:
-        """Add a player to the game state."""
+        """Add a player to the game state. A keeper also becomes the keeper of their team."""
         self.players[player.id] = player
         if player.role == PlayerRole.KEEPER:
             if player.team == self.team_0:
@@ -109,7 +115,7 @@ class GameState:
         return players
     
     def add_ball(self, ball: Ball) -> None:
-        """Add a ball to the game state."""
+        """Add a ball to `balls` only. Use add_volleyball or add_dodgeball for the balls of a game."""
         self.balls[ball.id] = ball
 
     def add_volleyball(self, volleyball: VolleyBall) -> None:
@@ -131,7 +137,7 @@ class GameState:
         self.flag_runner = flag_runner
 
     def update_score(self, team: int, points: int) -> None:
-        """Add points to a team's score."""
+        """Add points to a team's score. Ends the game if the team reaches the set score in overtime."""
         if team in [0, 1]:
             self.score[team] += points
         # check if set score is reached and game is over
@@ -166,9 +172,14 @@ class GameState:
         return self.is_in_own_keeper_zone(player)
 
     def update_game_time(self, dt: float) -> None:
-        """Update elapsed game time."""
+        """
+        Update elapsed game time and let the flag runner and the seekers enter once their floor times are reached.
+
+        Args:
+            dt: Game seconds since the last update.
+        """
         self.game_time += dt
-        # Seeker enters after 20 minutes (1200 seconds)
+        # nobody enters by time in overtime
         if self.is_overtime:
             return
         if self.game_time >= self.flag_runner_floor_seconds:
@@ -177,7 +188,11 @@ class GameState:
             self.seeker_on_pitch = True
 
     def update_player(self, player: Player) -> None:
-        """Update player data in the game state."""
+        """
+        Replace the player with the same id and update the keepers of the teams. Unknown ids are ignored.
+
+        The old role and team are read from the stored player, so they must not have been changed in place before.
+        """
         if player.id in self.players:
             previous_player = self.players[player.id]
             if previous_player.role == PlayerRole.KEEPER:
@@ -193,6 +208,13 @@ class GameState:
             self.players[player.id] = player
 
     def copy(self) -> 'GameState':
+        """
+        Return a copy with own players, balls and flag runner. Needs a volleyball.
+
+        Not a full deep copy: the boundaries, the hoops and the score list are shared with the original.
+        `volleyball` and `dodgeballs` are other objects than the entries in `balls`. The keepers, the squared
+        distances and the distance thresholds are not copied and have their default values.
+        """
         return GameState(
             is_game_live=self.is_game_live,
             is_game_over=self.is_game_over,
@@ -257,8 +279,9 @@ class GameState:
         Serialize only the dynamic attributes (modified by game_logic) of the game state.
         In addition the squared distance dictionaries are not included. Their main purpose is to speed up calculations in game_logic,
         but they do not contain any additional information.
+        The throw charges, the throw and tackle block times and is_stalled_turnover_pending are not included either.
 
-        This allows more efficient logging.
+        This allows more efficient logging. The values are the live objects, not copies.
         """
         # RoomJsonlLogger encodes this dict positionally and RoomJsonlStateReader decodes it by
         # these same keys. Append new keys at the end: removing or moving a key invalidates
@@ -295,7 +318,11 @@ class GameState:
         }
 
     def serialize_to_broadcast(self) -> dict:
-        """Convert entire game state to JSON-serializable dict."""
+        """
+        Convert the parts of the game state the clients need to a JSON-serializable dict.
+
+        Sent once per connection in the initial_state message; the updates of each tick are binary.
+        """
         return {
             "is_game_live": self.is_game_live,
             "is_game_over": self.is_game_over,

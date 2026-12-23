@@ -1,3 +1,4 @@
+"""Server-side game rules: GameLogic runs one tick with the rule classes of this package."""
 from core.game_logic.game_logic import GameLogic
 from core.game_logic.basic_logic import BasicLogic
 from core.game_logic.volleyball_logic import VolleyballLogic

@@ -1,8 +1,18 @@
+"""Central configuration of the server: pitch, physics, rules, flag seeker phase and computer player parameters."""
 import logging
 
 class Config:
-    JSONL_LOGGING_ENABLED = True
+    """
+    Constants read by the server, the game logic setup and the computer players (class attributes, no instances).
+
+    Units: lengths in m. The game logic runs in game seconds, GAME_TIME_TO_REAL_TIME_RATIO of them per real second.
+    Names ending in _REAL refer to real seconds; the value without the suffix is the one in game seconds that is used.
+    GameRoom (main.py) copies the rule parameters to the GameState and the physics parameters to the players and balls.
+    """
+    JSONL_LOGGING_ENABLED = True # write the room logs (RoomJsonlLogger)
     GAME_LOGIC_UPDATE_LOG_LEVEL = logging.DEBUG
+    # Profiling, once per room: time the steps of GameLogic.update / of the computer player for the given number of
+    # ticks / make_move calls from the start tick / move on, then log the TOP_N steps with the largest total time
     GAME_LOGIC_STEP_PROFILING_ENABLED = True
     GAME_LOGIC_STEP_PROFILE_START_TICK = 0
     GAME_LOGIC_STEP_PROFILE_NUM_TICKS = 300
@@ -11,23 +21,23 @@ class Config:
     COMPUTER_PLAYER_STEP_PROFILE_START_MOVE = 0
     COMPUTER_PLAYER_STEP_PROFILE_NUM_MOVES = 60
     COMPUTER_PLAYER_STEP_PROFILE_TOP_N = 30
-    FPS = 20 # frame rate per 
+    FPS = 20 # game ticks (logic updates and state broadcasts) per real second; one tick is 1 / FPS * GAME_TIME_TO_REAL_TIME_RATIO game seconds
     GAME_TIME_TO_REAL_TIME_RATIO = 3 # 1 second real time = 3 seconds game time
-    PITCH_WIDTH = 33
-    PITCH_LENGTH = 60
-    HOOP_X = 13.5
-    KEEPER_ZONE_X = 19
-    HOOP_DISTANCES = 2.75
+    PITCH_WIDTH = 33 # y direction
+    PITCH_LENGTH = 60 # x direction
+    HOOP_X = 13.5 # hoop line of team 0, mirrored for team 1
+    KEEPER_ZONE_X = 19 # keeper zone line of team 0, mirrored for team 1
+    HOOP_DISTANCES = 2.75 # y distance between the centres of neighbouring hoops
     HOOP_RADIUS = 0.86/2 #  The inner diameter of each hoop loop must be between 81 centimeters and 86 centimeters
     HOOP_THICKNESS = 0.1
     VOLLEYBALL_RADIUS = 1.33 *0.67 / 2 / 3.14 # larger than in rulebook for better accessibility (rulebook: 65 centimeters to 67 centimeters in circumference (approximately 0.106 m))
     DODGEBALL_RADIUS = 1.33 * 0.70 / 2 / 3.14 # larger than in rulebook for better accessibility (rulebook: 68 centimeters and 70 centimeters in circumference (approximately 0.111 m))
     PLAYER_RADIUS = 0.4
 
-    PLAYER_MAX_SPEED_REAL = 4 # m/s per real second
-    PLAYER_MIN_SPEED_REAL = 1 # m/s per real second
-    PLAYER_THROW_VELOCITY_REAL = 11 # m/s per real second
-    PLAYER_ACCELERATION_REAL = 3.5 # m/s2 per real second
+    PLAYER_MAX_SPEED_REAL = 4 # m per real second
+    PLAYER_MIN_SPEED_REAL = 1 # m per real second, slower than this without stick input, the player stops at once (computer players: COMPUTER_PLAYER_MIN_SPEED)
+    PLAYER_THROW_VELOCITY_REAL = 11 # m per real second, throw with full strength
+    PLAYER_ACCELERATION_REAL = 3.5 # speed in m per real second gained per GAME second at full stick input (without the deacceleration)
     PLAYER_MAX_SPEED = PLAYER_MAX_SPEED_REAL / GAME_TIME_TO_REAL_TIME_RATIO
     PLAYER_MIN_SPEED = PLAYER_MIN_SPEED_REAL / GAME_TIME_TO_REAL_TIME_RATIO
     PLAYER_THROW_VELOCITY = PLAYER_THROW_VELOCITY_REAL / GAME_TIME_TO_REAL_TIME_RATIO
@@ -38,17 +48,17 @@ class Config:
     #             (computer_player_utility/kinematics.py) incl. ball decay, acceleration and current velocity.
     # "legacy":   deacceleration rate 0.5 with speed cap; CPU estimates assume constant velocities.
     MOTION_MODEL = "analytic"
-    PLAYER_DEACCELERATION_RATE_LEGACY = 0.5 # ratio of speed lost per second
+    PLAYER_DEACCELERATION_RATE_LEGACY = 0.5 # ratio of speed lost per game second
     PLAYER_DEACCELERATION_RATE = PLAYER_ACCELERATION / PLAYER_MAX_SPEED if MOTION_MODEL == "analytic" else PLAYER_DEACCELERATION_RATE_LEGACY
     MOTION_MODEL_MAX_TICKS = 400 # look-ahead horizon of analytic estimates in game ticks (60 game s, enough to cross the pitch)
-    MOTION_MODEL_SCAN_STEP = 4 # initial tick step of the analytic root scan (refined by bisection), grows for far horizons
+    MOTION_MODEL_SCAN_STEP = 4 # initial tick step of the scan for when a throw reaches its receiver (kinematics.first_throw_tick, refined by regula falsi), grows for far horizons
     THROW_CHARGE_TIME_REAL = 0.4 # real seconds of holding the throw action until a throw has full strength (shorter: weaker throw)
     THROW_CHARGE_FULL_TICKS = max(1, round(THROW_CHARGE_TIME_REAL * FPS)) # one charge bar per tick
     THROW_CATCH_MARGIN_FACTOR = 0.9 # analytic throws: ball has to reach within this fraction of the catch distance (receiver radius + ball radius)
-    PLAYER_MIN_DIR = 0.6 # of 1 
+    PLAYER_MIN_DIR = 0.6 # of 1, dead zone: a smaller stick input counts as none (computer players: COMPUTER_PLAYER_MIN_DIR)
 
-    BALL_DEACCELERATION_RATE = 0.15 # ratio of speed lost per second
-    BALL_REFLECT_VELOCITY_LOSS = 0.4 # ratio of velocity lost on reflection with player
+    BALL_DEACCELERATION_RATE = 0.15 # ratio of speed lost per game second
+    BALL_REFLECT_VELOCITY_LOSS = 0.4 # ratio of velocity lost when a dodgeball is reflected by a player
 
     DODGEBALL_DEAD_VELOCITY_THRESHOLD_REAL = 4 # velocity m/s real when dodgeball becomes dead
     DODGEBALL_DEAD_VELOCITY_THRESHOLD = DODGEBALL_DEAD_VELOCITY_THRESHOLD_REAL / GAME_TIME_TO_REAL_TIME_RATIO
@@ -62,12 +72,14 @@ class Config:
     THROW_ASSIST_BEAT_DODGE_TIME = 0.8 * GAME_TIME_TO_REAL_TIME_RATIO # game seconds a target needs to dodge; beat time margin = this - flight time
     THROW_ASSIST_TEAMMATE_BLOCK_MARGIN = 0.2 # m; a dodgeball option is dropped if a teammate this close to the throw line (+ radii) would reflect it
 
-    DELAY_OF_GAME_TIME_LIMIT = 15  # game seconds before delay of game warning/penalty
+    # Not seconds: in the own half the timer grows by (velocity threshold - forward velocity) * game seconds, so it is the distance in m
+    # the volleyball stays behind the required advance. A standing carrier reaches 15 after about 32 game seconds.
+    DELAY_OF_GAME_TIME_LIMIT = 15  # timer value for a delay of game warning/penalty
     DELAY_OF_GAME_VELOCITY_X_THRESHOLD_REAL = 1.4  # m/s in x direction the volleyball must exceed to avoid delay of game; should be slow running speed
     DELAY_OF_GAME_VELOCITY_X_THRESHOLD = DELAY_OF_GAME_VELOCITY_X_THRESHOLD_REAL / GAME_TIME_TO_REAL_TIME_RATIO
     MAX_DELAY_OF_GAME_WARNINGS = 1  # Number of warnings before penalty per team
-    NO_DELAY_OF_GAME_OPPONENT_CHASER_SQUARED_DISTANCE_THRESHOLD = 2**2 # squared distance threshold to opponent chasers to prevent delay of game
-    NO_DELAY_OF_GAME_OPPONENT_BEATER_SQUARED_DISTANCE_THRESHOLD = 4**2 # squared distance threshold to opponent beaters to prevent delay of game
+    NO_DELAY_OF_GAME_OPPONENT_CHASER_SQUARED_DISTANCE_THRESHOLD = 2**2 # m^2, no delay of game with an opponent chaser/keeper this close to the volleyball
+    NO_DELAY_OF_GAME_OPPONENT_BEATER_SQUARED_DISTANCE_THRESHOLD = 4**2 # m^2, same for loaded opponent beaters; no effect, as beater-volleyball distances are not calculated (UtilityLogic._calculate_distances)
     STALLED_VOLLEYBALL_TIME_LIMIT = 10  # game seconds a tackled volleyball carrier keeps the ball before it goes to the closest opponent chaser/keeper
     STALLED_VOLLEYBALL_COUNTDOWN = 5  # last game seconds of the stalled volleyball limit that are counted down next to the ball
     STALLED_VOLLEYBALL_TACKLE_GRACE = 2  # game seconds without a new tackle after which the carrier counts as free again (tackles are single actions)
@@ -78,29 +90,29 @@ class Config:
     RESET_DRIVE_START_GRACE_REAL = 1.0  # real seconds after the start of a drive in which its initiator may move the volleyball back across restrictor lines without a reset
     RESET_DRIVE_START_GRACE = RESET_DRIVE_START_GRACE_REAL * GAME_TIME_TO_REAL_TIME_RATIO
 
-    # should be at least NO_DELAY_OF_GAME_OPPONENT_CHASER_SQUARED_DISTANCE_THRESHOLD
+    # an upper limit in m^2 despite its name; should be at least (4 * PLAYER_RADIUS)**2, the free way zones of BoundaryLogic
     MIN_SQUARED_DISTANCE_PLAYER_PLAYER_CALCULATION = 4 # only calculate and store distances for player pairs that are within this squared distance to save on calculations and memory, since distant players won't interact with each other
 
     BEAT_ATTEMPT_TIME_LIMIT = 6 # game seconds ball has time to beat player before potential third dodgeball interference
     
-    VOLLEYBALL_RUNNER_STARTING_Y = 8.25
-    SEEKER_FLOOR_SECONDS = 20 * 60  # 20 minutes before seeker can enter
-    FLAG_RUNNER_FLOOR_SECONDS = 19 * 60  # 19 minutes before flag runner can enter
+    VOLLEYBALL_RUNNER_STARTING_Y = 8.25 # y of the dodgeball that starts on the midline (the volleyball starts in the pitch centre)
+    SEEKER_FLOOR_SECONDS = 20 * 60  # 20 minutes game time before seeker can enter
+    FLAG_RUNNER_FLOOR_SECONDS = 19 * 60  # 19 minutes game time before flag runner can enter
     FLAG_RUNNER_RADIUS = PLAYER_RADIUS
-    FLAG_RUNNER_MAX_SPEED_REAL = 2.5  # m/s per real second
+    FLAG_RUNNER_MAX_SPEED_REAL = 2.5  # m per real second
     FLAG_RUNNER_MAX_SPEED = FLAG_RUNNER_MAX_SPEED_REAL / GAME_TIME_TO_REAL_TIME_RATIO
     FLAG_RUNNER_MIN_SPEED = 0  # computer driven, so no minimum speed like for computer players
-    FLAG_RUNNER_ACCELERATION_REAL = 6  # m/s2 per real second
+    FLAG_RUNNER_ACCELERATION_REAL = 6  # speed in m per real second gained per GAME second, like PLAYER_ACCELERATION_REAL
     FLAG_RUNNER_ACCELERATION = FLAG_RUNNER_ACCELERATION_REAL / GAME_TIME_TO_REAL_TIME_RATIO
-    FLAG_RUNNER_DEACCELERATION_RATE = 0.5  # ratio of speed lost per second
+    FLAG_RUNNER_DEACCELERATION_RATE = 0.5  # ratio of speed lost per game second
     FLAG_RUNNER_MIN_DIR = 0  # computer driven, so no minimum direction like for computer players
     FLAG_RUNNER_RANDOM_DIRECTION_FACTOR = 0.5  # how much randomness is added to the flag runner's direction
     FLAG_RUNNER_SEEKER_AVOIDANCE_FACTOR = 0.5  # how strongly the flag runner avoids seekers
     FLAG_RUNNER_BOUNDARY_AVOIDANCE_FACTOR = 5.0  # how strongly the flag runner avoids pitch boundaries
     FLAG_RUNNER_BOUNDARY_EPSILON = 1e-5  # prevents division by zero in boundary avoidance
-    FLAG_RUNNER_INTERACTION_TIME_THRESHOLD = 2.0  # time in game time seconds that a seeker must be in contact with the flag runner to "catch" it
-    FLAG_RUNNER_CATCH_PROBABILITY = 1 / 20 # probability that a seeker will catch the flag runner if they are in contact for the interaction time threshold (catch_attempt)
-    FLAG_CATCH_CONTINUE_TIMER_REAL_SECONDS = 20.0  # time in real seconds to continue the flag catch after a seeker has caught the flag runner. We want to have some time to show an information message
+    FLAG_RUNNER_INTERACTION_TIME_THRESHOLD = 2.0  # game seconds of unbroken contact with the flag runner a seeker needs for one catch attempt
+    FLAG_RUNNER_CATCH_PROBABILITY = 1 / 20 # probability that a catch attempt succeeds; after a failed one the contact time starts again at 0
+    FLAG_CATCH_CONTINUE_TIMER_REAL_SECONDS = 20.0  # real seconds the game pauses after a flag catch before it continues (overtime) or ends, to show an information message
     FLAG_CATCH_CONTINUE_TIMER = FLAG_CATCH_CONTINUE_TIMER_REAL_SECONDS * GAME_TIME_TO_REAL_TIME_RATIO
     # Tutorial only, restored when the next scenario starts. The elastic collision
     # pushes seeker and runner apart on contact, so holding the live 2 s of unbroken
@@ -127,7 +139,7 @@ class Config:
     COMPUTER_PLAYER_MIN_SPEED = COMPUTER_PLAYER_MIN_SPEED_REAL / GAME_TIME_TO_REAL_TIME_RATIO
     COMPUTER_PLAYER_LOG_LEVEL = logging.DEBUG
     COMPUTER_PLAYER_DEFAULT_SKILL = 'medium' # skill level of a team's computer players in a new room (a key of skill_kwargs['levels']), set per team in the room lobby
-    COMPUTER_PLAYER_KWARGS = {
+    COMPUTER_PLAYER_KWARGS = { # constructor arguments of the ComputerPlayerOrchestrator, which passes the nested dicts on to the named classes
         'skill_kwargs': { # TeamSkill: what differs between the skill levels of a team's computer players
             'noise_hold_time': 2.0, # game seconds a decision noise value of one (variable, player, target) is kept before it is redrawn (+-25 %)
             'decision_noise': { # the only variables that get noise: standard deviation at noise_scale 1, in the unit of the variable; used for the decision only, never for aim or motion
@@ -149,8 +161,8 @@ class Config:
             },
         },
         # 'throwing_probability': 0.3, # for RandomComputerPlayer, probability of throwing each tick
-        'move_buffer_factor_x': 1.4, # for ComputerPlayerOrchestrator move_around_hoop_blockage, how much m extra space to add when blocking the hoop with the volleyball, to ensure blockage but not cause unnecessary movement
-        'move_buffer_factor_y': 1.4, # for ComputerPlayerOrchestrator move_around_hoop_blockage, how much m extra space to add when blocking the hoop with the volleyball, to ensure blockage but not cause unnecessary movement
+        'move_buffer_factor_x': 1.4, # MoveAroundHoopBlockage: detours around the own hoops pass the blockage zone at this factor times its half width in x (player + volleyball radius)
+        'move_buffer_factor_y': 1.4, # same in y (half width: hoop + player radius); also the distance of the hoop chasers from their hoops
         'scoring_kwargs': { # ScoreAttempter, shared by the base attack and the moves
             'score_squared_max_distance': 8**2, # maximum squared distance from volleyball to consider scoring
             'scoring_threshold': 0.95, # minimum interception score (chance of not being intercepted) to attempt a score ('beam' model)
@@ -166,10 +178,10 @@ class Config:
             'pass_time_margin': 0.25, # game seconds, pass if the receiver reaches the ball at least this much before the fastest defender ('time_margin' model; tuned with intercept_margin on)
             'active_receiver': True, # the receiver runs to the ball like the defenders, instead of keeping its stick input
         },
-        'action_evaluator_kwargs': { # ActionEvaluator: the base attack's carrier rates shoot, pass and hold as goal probabilities
+        'action_evaluator_kwargs': { # ActionEvaluator: carrier (base attack and moves) rates shoot, pass and hold as goal probabilities; everything below decision_model is only used with 'value'
             'decision_model': 'rules', # 'rules': shoot if safe enough, else pass to the first safe receiver by position penalty; 'value': ActionEvaluator
             'near_hoop_distance': 12.0, # m, receivers/carriers closer than this to an opponent hoop get the detailed shot model, farther ones a cheap estimate
-            'pass_risk_time_scale': 0.25, # game seconds, logistic scale turning the pass time margin into an interception risk
+            'pass_risk_time_scale': 0.25, # game seconds, logistic scale turning the pass time margin into an interception risk (only without a pass_completion_model)
             'reach_risk_time_scale': 0.5, # game seconds, logistic scale of the race to the shooting spot against the defenders
             'approach_decay': 8.0, # m, value decay with the distance still to run to the shooting spot
             'far_shot_success': 0.7, # assumed shot success from the shooting spot for positions beyond near_hoop_distance (cheap estimate)
@@ -201,7 +213,7 @@ class Config:
                 'chaser_pull_teammate_chaser_keeper_distance': 12, # m, beyond this the quadratic pull to a teammate outweighs the teammate evasion (max passing distance)
                 'volleyball_holder_evade_own_hoop_weight': (0.5, 1.0), # first weight x-axis, second weight y-axis. Larger y because of hoop radius
                 'positioning_boundary_buffer_distance': 3, # distance from boundary at which to start evading boundary
-                'passing_threshold': 0.95, # minimum interception score (chance of not being intercepted) to attempt a pass
+                'passing_threshold': 0.95, # minimum interception score (chance of not being intercepted) to attempt a pass ('beam' model only; 'time_margin' uses pass_time_margin)
                 'passing_squared_max_distance': 20**2, # maximum squared distance from volleyball to consider passing (also used by moves)
                 'chaser_pull_closest_teammates': 2, # only this many closest teammates not knocked out pull (None: all)
                 'tackle_support_players': 2, # closest off-ball teammates moving to support spots while the own carrier is tackled (None: off)
@@ -213,7 +225,7 @@ class Config:
                 'tackle_support_spacing': 2.0, # m, minimum distance between the spots of two supporters
             },
             'beater': {
-                'unloaded_beater_evade_loaded_opponent_beater_weight': -20, # if opponent beater is loaded, we want to be closer to them to try to get the ball from them, so negative weight for evade vector, but if they are unloaded then we want to be farther away from them to avoid getting hit, so positive weight for evade vector
+                'unloaded_beater_evade_loaded_opponent_beater_weight': -20, # negative for anti-evade: get close to loaded opponent beaters to try to get the ball from them (unloaded opponent beaters are only evaded by loaded beaters)
                 'loaded_beater_evade_loaded_opponent_beater_weight': -15,
                 'loaded_beater_evade_unloaded_opponent_beater_weight': 4.0,
                 'anticipate_volleyball': True, # during a pass, move to where the volleyball will be caught
@@ -232,7 +244,7 @@ class Config:
                 'beater_evade_chaser_keeper_weight': -0.5, # negative for anti-evade
                 'loaded_beater_evade_beater_weight': 2, # loaded beaters evade other beaters
                 'unloaded_beater_evade_beater_weight': -2, # unloaded beaters try to make contact with other close opponent beaters
-                'unloaded_beater_max_x_to_midline': 8, # 11 would be stick to keeper zone, 0 would be got up to midline
+                'unloaded_beater_max_x_to_midline': 8, # m, unloaded beaters only go for opponent beaters while farther than this from the midline (11: only inside the keeper zone, 0: up to the midline)
                 'positioning_boundary_buffer_distance': 3, # distance from boundary at which to start evading boundary
                 'anticipate_volleyball': True, # during a pass, the pull to the volleyball goes to where it will be caught
                 'throw_at_receiver': True, # throw at the expected receiver of a pass in flight like at a holder
@@ -294,12 +306,12 @@ class Config:
         'beater_seeker_focus_kwargs': { # BeaterSeekerFocus, once the seekers are on pitch
             'seeker_focus_beaters': 2, # beaters per team (closest to the own seeker) that play the seeker game instead of the volleyball game; 0: off
             'guard_distance': 2.0, # m, focus beaters stand this far from the own seeker towards the closest loaded opponent beater
-            'throw_distance': 5.0, # m, focus beaters only throw at targets this close
+            'throw_distance': 5.0, # m, focus beaters only throw at these seeker threats this close (at the volleyball holder: beater_throw_threshold_volleyball_holder)
             'loaded_beater_threat_distance': 8.0, # m, loaded opponent beaters this close to the own seeker are beaten
             'opponent_seeker_threat_distance': 4.0, # m, the opponent seeker is beaten when this close to the flag runner
             'seeker_focus_probability': 2 / 3, # chance that a team plays the seeker phase with seeker focus beaters (otherwise all beaters keep the volleyball focus), drawn when the seekers enter
         },
-        'moves': { # sampled by the ComputerPlayerOrchestrator; times in game seconds
+        'moves': { # sampled by the ComputerPlayerOrchestrator; times in game seconds; each pass_interception_threshold is for the 'beam' model only ('time_margin' uses pass_time_margin)
             'volleyball_shift': {
                 'start_probability_per_second': 0.2, # probability that the move is tried within one game second
                 'cooldown': 3, # after the move ended, before the same team may start it again
@@ -433,7 +445,7 @@ class Config:
                 'start_probability_per_second': 0.1,
                 'cooldown': 3,
                 'max_duration': 20, # timeout
-                'max_target_distance': 20.0, # m, loaded opponent beater at most this far from the own beaters (else the closest unloaded one)
+                'max_target_distance': 20.0, # m, target opponent beater at most this far from the midpoint of the own beaters (a loaded one, else the closest unloaded one)
                 'approach_distance': 3.0, # m, approach spots this far in front of the target
                 'side_offset': 2.0, # m, approach spots this far to both sides
                 'throw_distance': 4.0, # m, throw at the target this close

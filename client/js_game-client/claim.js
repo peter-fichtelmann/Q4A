@@ -14,6 +14,7 @@ import { onActivate } from './utils.js';
 
 let claimButton = null;
 
+/** Ask the server to start a claim with the steered player. */
 export function sendClaim() {
   const socket = State.gameSocket;
   if (socket && socket.readyState === WebSocket.OPEN) {
@@ -53,6 +54,7 @@ function injectPulseStyle() {
   document.head.appendChild(style);
 }
 
+/** Create the button, hidden, on the first call; updateClaimButton shows it. */
 export function ensureClaimButton() {
   if (claimButton) return;
   injectPulseStyle();

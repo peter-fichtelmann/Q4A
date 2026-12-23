@@ -1,3 +1,4 @@
+"""Base class of the computer players' moves: temporary team plays sampled and run by the ComputerPlayerOrchestrator."""
 from abc import ABC, abstractmethod
 from enum import Enum
 import logging
@@ -10,6 +11,7 @@ if TYPE_CHECKING:
 
 
 class MoveStatus(Enum):
+    """State of a move. Anything but RUNNING ends it and starts its cooldown."""
     RUNNING = "running"
     SUCCESS = "success"
     FAILURE = "failure"
@@ -20,7 +22,7 @@ class Move(ABC):
     """
     A team play that makes a subset of a team's players behave differently from the base strategy.
 
-    The orchestrator samples moves with a probability per second. A move starts when its
+    The orchestrator samples moves with a probability per game second. A move starts when its
     start condition holds (`try_start`), steers its `controlled_player_ids` instead of the
     base strategies, and ends when `update_status` returns anything but RUNNING.
     """
@@ -69,7 +71,12 @@ class Move(ABC):
                   team: int,
                   available_cpu_ids: Set[str],
                   **params) -> Optional['Move']:
-        """Return a new move if its start condition holds for `team`, otherwise None."""
+        """
+        Return a new move if its start condition holds for `team`, otherwise None.
+
+        `available_cpu_ids` are the CPU steered players (without seekers) that take part in no active move.
+        `params` is the move's entry in Config.COMPUTER_PLAYER_KWARGS['moves'] without the start probability and cooldown.
+        """
         pass
 
     @abstractmethod

@@ -21,6 +21,7 @@ const RULE_LABELS = {
 const LABEL_HOLD_MS = 2000;
 const LABEL_FADE_MS = 500;
 
+// Labels on screen: { label, x, y (pitch metres), startMs }.
 const active = [];
 
 function nowMs() {
@@ -66,7 +67,10 @@ export function handleInbounding(message) {
   if (team) speak(`Inbounding ${team}`);
 }
 
-/** Draw the labels of recent referee calls (penalty turnovers, reset used) at the spots where they happened. */
+/**
+ * Draw the labels of recent referee calls (penalty turnovers, reset used) at the spots where they happened.
+ * worldToScreen(x, y) maps pitch metres to canvas pixels; xScale (pixels per metre) sets the text size.
+ */
 export function drawPenaltyAnnouncements(ctx, worldToScreen, xScale) {
   const now = nowMs();
   for (let i = active.length - 1; i >= 0; i--) {

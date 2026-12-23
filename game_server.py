@@ -1,3 +1,8 @@
+"""
+Old stand-alone WebSocket server, kept for reference; the game runs from main.py. It cannot be started:
+the modules quadball.core.game_logic and network.protocol are not part of this repository. Positions
+and heights are in the units of an old 1280 x 720 pitch, not in metres.
+"""
 import asyncio
 import uuid
 import json
@@ -65,6 +70,7 @@ class QuadballGameServer:
             self.game_state.add_ball(bludger)
     
     async def handle_client_wrapper(self, websocket):
+        """Entry point for websockets.serve: give the connection a client id and handle it."""
         client_id = str(uuid.uuid4())
         await self.handle_client(websocket, client_id)
 
@@ -177,7 +183,7 @@ class QuadballGameServer:
                 await self.broadcast(state_msg)
     
     async def game_loop(self):
-        """Main server game loop - runs at 15 Hz."""
+        """Main server game loop - runs at up to 25 Hz (update time is not subtracted from the sleep)."""
         self.running = True
         FPS = 25
         clock_tick = 1.0 / FPS
@@ -186,7 +192,7 @@ class QuadballGameServer:
             # Update game logic
             self.game_logic.update(clock_tick)
             
-            # Broadcast full state periodically (every 0.1 seconds)
+            # Broadcast full state every tick
             state_msg = create_full_state_update_message(
                 self.game_state.serialize()
             )

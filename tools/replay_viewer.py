@@ -6,6 +6,7 @@ Without a file the newest *_state.jsonl in game_data/logs is used. Keys:
     space play/pause   r reverse direction   left/right step 1 tick (shift: 20)
     up/down speed (x0.25 to x16, also the speed slider)   [ / ] jump 10 game s   home/end start/end   g jump to tick (type, enter)
     click or drag the slider to scrub.
+The replay ends where the game is over. Needs numpy and matplotlib with the TkAgg backend.
 """
 import argparse
 import sys
@@ -32,6 +33,7 @@ ROLE_MARKERS = {'KEEPER': 's', 'CHASER': 'o', 'BEATER': '^', 'SEEKER': 'D'}
 
 
 def latest_state_log() -> Path:
+    """The state log modified last, without empty ones; exits if there is none."""
     logs = [p for p in (ROOT / 'game_data' / 'logs').glob('*_state.jsonl') if p.stat().st_size > 0]
     if not logs:
         raise SystemExit('no state.jsonl found in game_data/logs')
@@ -61,6 +63,7 @@ class Replay:
 
     @staticmethod
     def _frame(state):
+        """What is drawn of one state, copied out because the reader reuses the state object."""
         players = [(p.id, p.team, p.role.name, p.position.x, p.position.y, p.is_knocked_out, p.has_ball)
                    for p in state.players.values()]
         balls = [(b.id, b.ball_type.name, b.position.x, b.position.y, b.holder_id) for b in state.balls.values()]
@@ -71,6 +74,8 @@ class Replay:
 
 
 class Viewer:
+    """The matplotlib window. `i` is the index of the shown frame in the replay (not its tick)."""
+
     SPEEDS = [0.25, 0.5, 1, 2, 4, 8, 16]
 
     def __init__(self, replay: Replay, start: int = 0):
@@ -85,6 +90,7 @@ class Viewer:
         self._build()
 
     def _build(self):
+        """Create the figure with pitch, sliders, key handler and the 30 ms timer."""
         (x0, x1), (y0, y1) = self.r.bounds
         self.fig = plt.figure(figsize=(13, 7.5))
         self.ax = self.fig.add_axes([0.03, 0.14, 0.94, 0.80])
@@ -115,6 +121,7 @@ class Viewer:
         self.draw()
 
     def draw(self):
+        """Redraw the current frame: hollow markers are knocked out players, thick edges ball holders."""
         for a in self.artists:
             a.remove()
         self.artists = []
@@ -140,6 +147,7 @@ class Viewer:
         self.fig.canvas.draw_idle()
 
     def seek(self, index):
+        """Show the frame at `index`, clamped to the replay."""
         self.i = int(min(max(index, 0), len(self.r.ticks) - 1))
         self._updating_slider = True
         self.slider.set_val(int(self.r.ticks[self.i]))
@@ -147,15 +155,18 @@ class Viewer:
         self.draw()
 
     def seek_time(self, delta_game_seconds):
+        """Jump by game seconds to the frame closest in game time."""
         target = self.r.times[self.i] + delta_game_seconds
         self.seek(int(np.argmin(np.abs(self.r.times - target))))
 
     def _on_slider(self, value):
+        """Show the frame at the tick chosen on the slider; ignores the changes made by seek()."""
         if not self._updating_slider:
             self.i = min(int(np.searchsorted(self.r.ticks, value)), len(self.r.ticks) - 1)
             self.draw()
 
     def _set_speed(self, idx):
+        """Select SPEEDS[idx] (clamped) and keep the speed slider in step."""
         self.speed_idx = int(min(max(idx, 0), len(self.SPEEDS) - 1))
         if int(self.speed_slider.val) != self.speed_idx:
             self.speed_slider.eventson = False  # avoid re-entering _on_speed_slider
@@ -168,6 +179,7 @@ class Viewer:
         self._set_speed(int(value))
 
     def _on_timer(self):
+        """While playing, move on by the real time passed times the speed; stops at either end."""
         now = time.perf_counter()
         elapsed, self._last = now - self._last, now
         if not self.playing:
@@ -179,6 +191,7 @@ class Viewer:
         self.seek(j)
 
     def _on_key(self, e):
+        """Keys as listed in the module docstring; after `g` they go to the tick input until enter or escape."""
         k = e.key
         if self.goto_buffer is not None:
             if k == 'enter':

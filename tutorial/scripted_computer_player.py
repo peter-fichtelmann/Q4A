@@ -1,3 +1,4 @@
+"""Computer player of the tutorial room: acts out the scenes that TutorialDirector stages."""
 import logging
 from typing import List, Optional
 
@@ -53,6 +54,7 @@ class ScriptedComputerPlayer(ComputerPlayer):
         self.logger.debug("ScriptedComputerPlayer mode set to %s %s", mode, kwargs)
 
     def make_move(self, dt: float, cpu_player_ids: List[str]):
+        """Run the handler of the current mode (`_mode_<mode>`), idle for an unknown mode. `dt` is in game seconds."""
         self._bind_cpu_players(cpu_player_ids)
         handler = getattr(self, f'_mode_{self.mode}', None)
         if handler is None:
@@ -62,6 +64,7 @@ class ScriptedComputerPlayer(ComputerPlayer):
     # ---- helpers ----
 
     def _stop(self, player):
+        """Zero the player's steering direction."""
         player.direction.x = 0
         player.direction.y = 0
 
@@ -85,16 +88,19 @@ class ScriptedComputerPlayer(ComputerPlayer):
         return False
 
     def _stop_all_except(self, active_ids):
+        """Stop every CPU player (seekers are not steered here) whose id is not in `active_ids`."""
         for player in self.cpu_players:
             if player.id not in active_ids:
                 self._stop(player)
 
     def _get_player(self, player_id):
+        """The player with this id, or None (also for a None id)."""
         return self.logic.state.players.get(player_id)
 
     # ---- modes ----
 
     def _mode_idle(self, dt: float):
+        """Everybody stands still."""
         for player in self.cpu_players:
             self._stop(player)
 
@@ -198,7 +204,7 @@ class ScriptedComputerPlayer(ComputerPlayer):
             else:
                 self._steer(beater, trainee.position.x, trainee.position.y, stop_distance=throw_range * 0.8)
         else:
-            # Fetch the nearest free dodgeball and try again.
+            # Fetch a free dodgeball (the first one, not the nearest) and try again.
             free_dodgeball = None
             for dodgeball in self.logic.state.dodgeballs:
                 if dodgeball.ball_type == BallType.DODGEBALL and dodgeball.holder_id is None:

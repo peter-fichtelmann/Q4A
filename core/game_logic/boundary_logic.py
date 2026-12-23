@@ -1,3 +1,4 @@
+"""Boundary part of GameLogic: pitch boundaries, own hoop blockage, inbounding and the free ways around protected players."""
 import logging
 import random
 from core.game_logic.utility_logic import UtilityLogic
@@ -22,6 +23,7 @@ class BoundaryLogic:
         Args:
             game_state: The active GameState instance.
             penalty_logic: Optional PenaltyLogic dependency that announces the inbounding team.
+            logger: Logger to use. If None, uses BASE_LOGGER.
         """
         self.state = game_state
         self.penalty_logic = penalty_logic
@@ -31,15 +33,16 @@ class BoundaryLogic:
         """
         Prevent chasers from getting too close to their own hoops (no goaltending).
         
-        Chasers that stray too close to their team's hoop are pushed back outside
-        the protected area. Only applies to non-knocked-out players who are not currently inbounding.
-        
+        Chasers that stray too close to their team's hoop are moved in x to the nearest edge of
+        the protected area and stopped, with their held ball. Players in contact are moved along.
+        Only applies to non-knocked-out players who are not currently inbounding.
+
         Protected zone: hoop center ± (player_radius + volleyball_radius) in x,
         hoop center ± (hoop_radius + player_radius) in y
         """
         # Only for players which are not knocked out
-        # if player in same team as hoop and within player.radius of the square of hoop thickness and hoop radius
-        # reset position to previous position
+        # if player in same team as hoop and within the protected zone
+        # move x to the edge of the zone
         volleyball = self.state.volleyball
         for player in self.state.players.values():
             if player.role == PlayerRole.CHASER:
@@ -94,11 +97,12 @@ class BoundaryLogic:
 
     def _enforce_pitch_boundaries(self) -> None:
         """
-        Enforce pitch boundary constraints for all entities.
-        
+        Enforce pitch boundary constraints for all players and balls (not for the flag runner).
+
         Ensures no entity moves beyond the play area. When an entity exceeds boundaries:
         - Position is clamped to stay within bounds (accounting for entity radius)
-        - Velocity is zeroed to prevent continued motion into boundary
+        - Velocity is zeroed for balls, but not for players
+        - Players in contact with a clamped player are moved by the same vector
         - Special handling for volleyball: Triggers inbounding procedure if out of bounds
         - Special handling for held volleyball: Drops ball and triggers inbounding
         
@@ -151,10 +155,13 @@ class BoundaryLogic:
         
         Selects the nearest opposing team player (chaser or keeper) to inbound the ball:
         - Player must not already be inbounding another ball
+        - Player must not hold a ball
         - Player must not be knocked out
-        - Player must be on the opposing team
+        - Player must be on the opposing team (not the volleyball's possession team)
         - Only chasers and keepers can inbound (beaters cannot)
-        
+        A dead volleyball is inbounded by the keeper of its possession team instead.
+        Without an eligible player nothing happens.
+
         Once started:
         - Inbounder becomes immune to dodgeball hits
         - Volleyball holder is cleared (ball becomes free)
@@ -200,13 +207,14 @@ class BoundaryLogic:
         """
         Create and enforce a free zone around the inbounder and volleyball.
         
-        Ensures opponents cannot interfere with the inbounding player by:
+        Ensures other players (of both teams) cannot interfere with the inbounding player by:
         - Pushing nearby players away from the inbounder (priority), see _push_away
         - Pushing nearby players away from the volleyball (secondary)
         - Sidestepping players caught between inbounder and volleyball (deadlock)
         
-        Free zone radius: 4× player radius (approximate)
-        
+        Free zone radius: 4× radius of the pushed player (centre to centre). Only players with
+        calculated distances are pushed (UtilityLogic._calculate_distances), so no beaters.
+
         This allows the inbounder time and space to retrieve the ball without
         being immediately influenced by opponents.
         
@@ -266,8 +274,8 @@ class BoundaryLogic:
         """
         Create a free way around the keeper when reviving a dead volleyball.
 
-        Moves nearby opponents away from the keeper to avoid immediate pressure
-        during the dead-ball restart.
+        Moves nearby chasers (both teams) and the opponent keeper away from the keeper to avoid
+        immediate pressure during the dead-ball restart.
 
         Args:
             dt: Delta game time since last frame in seconds.

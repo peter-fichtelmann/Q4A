@@ -1,3 +1,4 @@
+"""Base class of the attack beater tactics, with their common start and abort criteria and steering helpers."""
 from typing import TYPE_CHECKING, Iterable, List, Optional, Set
 
 from core.entities import Player, Vector2
@@ -13,7 +14,7 @@ if TYPE_CHECKING:
 class BeaterTactic(Move):
     """
     Base of the attack beater tactics: moves that steer the attacking team's beaters instead of the
-    DiamondAttackBeater, chosen by the team's dodgeball situation (fewer than two or two dodgeballs).
+    DiamondAttackBeater, chosen by the team's dodgeball situation (one or two dodgeballs held).
 
     At most one beater tactic runs per team (`exclusive_group`). Participants are CPU steered beaters
     that are on pitch and not claiming, of a team that attacks and plays no seeker focus.
@@ -142,7 +143,7 @@ class BeaterTactic(Move):
         )
 
     def free_dodgeballs(self, exclude_ids: Iterable[str] = ()) -> list:
-        """Dead dodgeballs nobody holds or claims for the other team."""
+        """Dead dodgeballs nobody holds, without `exclude_ids` and without a third dodgeball assigned to the other team."""
         state = self.logic.state
         excluded = set(exclude_ids)
         return [dodgeball for dodgeball in state.dodgeballs

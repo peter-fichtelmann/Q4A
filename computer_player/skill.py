@@ -1,3 +1,7 @@
+"""
+Skill levels of the computer players: one TeamSkill per team, which the deciding components look up by the
+team of the acting player. Configured by 'skill_kwargs' in Config.COMPUTER_PLAYER_KWARGS.
+"""
 import math
 import random
 from typing import Dict, Hashable, List, Optional, Tuple, Union
@@ -5,7 +9,7 @@ from typing import Dict, Hashable, List, Optional, Tuple, Union
 from core.entities import Vector2
 
 
-LevelSpec = Union[str, Dict]
+LevelSpec = Union[str, Dict] # a level name, or a dict of level fields that replace those of 'high'
 
 # a team without any handicap; the fallback when no levels are configured
 HIGH_LEVEL = {'noise_scale': 0.0, 'dodge_probability': 1.0, 'aim_error_deg': 0.0, 'reaction_time': 0.0, 'anticipation': True}
@@ -48,7 +52,11 @@ class TeamSkill:
         self.set_level(level)
 
     def set_level(self, level: LevelSpec) -> None:
-        """Set the level: a name of the level table, or a dict of level fields that replace those of 'high'."""
+        """
+        Set the level: a name of the level table, or a dict of level fields that replace those of 'high'.
+        Drops the held noise, reactions and dodge decisions. Raises a KeyError for an unknown level name and
+        a ValueError for unknown level fields or noise variables.
+        """
         if isinstance(level, str):
             fields = dict(self.levels[level])
             self.level_name = level

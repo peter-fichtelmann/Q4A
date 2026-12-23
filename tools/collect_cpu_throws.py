@@ -4,8 +4,10 @@ shot success and pass completion models (tools/fit_cpu_throw_models.py).
 
 usage: python tools/collect_cpu_throws.py <out.csv> <first seed> <number of seeds> <jobs>
 Each seed is played with three configs: the rules, exploratory rules (low pass/shot thresholds, so risky
-actions are observed too) and the value model. A pass succeeds if the own team gets the volleyball next,
-a shot if the team scores.
+actions are observed too) and the value model. A pass succeeds if a teammate gets the volleyball next or the
+team scores, a shot if the team scores. Throws without an outcome after 30 game seconds are left out.
+A relative <out.csv> is written relative to the repository root. The environment variable Q4A_ROOT selects
+another checkout to play with.
 """
 import os, sys, itertools, uuid, random, logging, copy, csv, math
 from multiprocessing import Pool
@@ -26,6 +28,7 @@ FIELDS = ['config', 'seed', 'kind', 'team', 'time_margin', 'distance', 'sin_angl
 
 
 def configs():
+    """Name -> orchestrator kwargs of the three configs every seed is played with."""
     base = copy.deepcopy(Config.COMPUTER_PLAYER_KWARGS)
     explore = copy.deepcopy(base)
     explore['passing_kwargs']['pass_time_margin'] = -1.5
@@ -36,6 +39,12 @@ def configs():
 
 
 def play(job):
+    """
+    Play one game of TICKS ticks, one orchestrator steering both teams; `job` is (config name, kwargs, seed).
+
+    Returns one dict with the FIELDS per resolved throw. ScoreAttempter.shoot and PassEvaluator.throw are
+    replaced during the game to record the throws. Per team only the latest throw is followed.
+    """
     name, kwargs, seed = job
     global _counter
     _counter = itertools.count()

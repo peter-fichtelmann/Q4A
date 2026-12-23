@@ -1,3 +1,4 @@
+"""Dodgeball rules of GameLogic: pickups, beats and the third dodgeball."""
 import logging
 from core.game_state import GameState
 from core.entities import Player, Ball, VolleyBall, DodgeBall, Vector2, PlayerRole, BallType
@@ -20,7 +21,8 @@ class DodgeballLogic:
 
         Args:
             game_state: The active GameState instance.
-            penalty_logic: Optional PenaltyLogic dependency for penalties.
+            penalty_logic: PenaltyLogic for third-dodgeball interferences. Without it (None) an interference raises an error.
+            logger: Logger to use. If None, uses BASE_LOGGER.
         """
         self.state = game_state
         self.penalty_logic = penalty_logic
@@ -34,13 +36,17 @@ class DodgeballLogic:
         - The player is a Beater
         - The player is not currently holding a ball (one per beater)
         - The player's catch cooldown has expired (prevents immediate re-catches after throwing)
-        
+
+        If it is the third dodgeball and the player's team is not the assigned one, the pickup is a third
+        dodgeball interference: PenaltyLogic handles it and the player does not get the dodgeball.
+        A pickup ends the player's claim, and a turnover of the dodgeball (which then cannot be thrown for a while).
+
         Args:
             player: The player attempting to pick up the dodgeball
             dodgeball: The dodgeball to pick up
-            
+
         Returns:
-            True if pickup was successful, False otherwise
+            True if the dodgeball was picked up or the attempt was an interference, False otherwise
         """
         if player.catch_cooldown <= 0.0:
             if player.role == PlayerRole.BEATER:
@@ -65,13 +71,15 @@ class DodgeballLogic:
     def _check_dodgeball_interactions(self) -> None:
         """
         Check and handle all dodgeball interactions with players.
-        
-        For each dodgeball, processes interactions with nearby players:
-        - Dead/slow dodgeballs: Allow pickup by beaters
-        - Fast moving dodgeballs: Check if they hit opponent players (beats)
-        
+
+        For each free dodgeball, processes interactions with the players touching it:
+        - Dead dodgeballs (no possession team): Allow pickup by beaters
+        - Live dodgeballs (thrown): Allow pickup by beaters of the throwing team, otherwise check for beats
+        - Dodgeballs in turnover: Only the designated player interacts
+
         Collision detection uses precomputed distances sorted nearest-first
-        for efficiency. Stops checking a dodgeball once an interaction occurs.
+        for efficiency. Stops checking a dodgeball once it is picked up; a beat does not
+        stop the check, so one throw can beat several players.
         """
         dodgeballs = self.state.dodgeballs
         if len(dodgeballs) == 0:
@@ -114,25 +122,26 @@ class DodgeballLogic:
         """
         Check if a dodgeball hits (beats) a player and handle the knockout.
         
-        A beat occurs when a thrown dodgeball hits an opponent player who:
-        - Is not knocked out
-        - Is not immune (immune during inbounding or in keeper zone)
+        Called for a live dodgeball touching a player who is not knocked out.
+        A beat occurs when the thrown dodgeball hits a player who:
+        - Is not immune (Player.dodgeball_immunity, e.g. the keeper in their keeper zone, inbounders, claiming beaters)
         - Is on the opposing team
-        - Is not the player who just threw the ball (catch cooldown active)
-        
+
         On a successful beat:
         - Player is marked as knocked out
-        - Any held ball is dropped
-        - Dodgeball is reflected off the player
-        - Team possession of dodgeball is cleared
-        
+        - Any held ball is dropped and loses its team possession
+        - Dodgeball is reflected off the player and keeps its team possession (it can beat further players)
+        - The third dodgeball situation ends and all beat attempt times are reset
+
         On a reflection (same team or immunity):
-        - Dodgeball is reflected but possession is not cleared
-        
+        - Dodgeball is reflected and loses its team possession (dead)
+        - Nothing happens for the player who just threw the ball (catch cooldown active)
+
         Args:
             player: The player that might be hit
             dodgeball: The dodgeball that might hit the player
-            
+            dodgeballs: All dodgeballs, to reset their beat attempt times
+
         Returns:
             True if player was knocked out, False otherwise
         """
@@ -193,10 +202,14 @@ class DodgeballLogic:
 
     def _is_dodgeball_third(self, dodgeballs_per_team) -> bool:
         """
-        Determine whether the free dodgeball becomes a third-dodgeball.
+        Determine whether the dead dodgeball becomes a third-dodgeball.
+
+        That is the case if one team holds the other two dodgeballs. The other team is then
+        stored in state.third_dodgeball_team.
 
         Args:
-            dodgeballs_per_team: Precomputed mapping of dodgeball ownership states.
+            dodgeballs_per_team: Dodgeball ids by ownership state, as built in _check_third_dodgeball
+                (keys hold_dodgeballs_<team>, thrown_dodgeballs_<team> and dead_dodgeballs).
 
         Returns:
             True if a third-dodgeball situation exists, False otherwise.
@@ -214,13 +227,25 @@ class DodgeballLogic:
         """
         Enforce the rule that only 2 dodgeballs can be held by one team at once.
         
-        When 3 dodgeballs exist and one team holds 2 of them:
-        - The third (free) dodgeball is automatically assigned to the other team
+        When 3 dodgeballs exist, one team holds 2 of them and the third is dead:
+        - The third dodgeball is automatically assigned to the other team
         - This prevents one team from accumulating all balls and denying the other team play
-        - The assigned possession lasts until a player picks it up or game state changes
+        - The assignment lasts until the other team holds or has thrown any dodgeball, or a beat
+          (_check_beats). It stays if the possessing team throws one of its two dodgeballs.
+
+        Also advances the beat attempt times and penalizes a potential interference once one exceeds
+        state.beat_attempt_time_limit.
+
+        Args:
+            dt: Game seconds since the last update.
         """
 
         def is_still_third_dodgeball(dodgeballs_per_team):
+            """
+            Return whether the assigned team still has no dodgeball.
+
+            If so, also starts the beat attempt time of the dodgeballs thrown by the possessing team.
+            """
             if len(dodgeballs_per_team[f'hold_dodgeballs_{self.state.third_dodgeball_team}'] + dodgeballs_per_team[f'thrown_dodgeballs_{self.state.third_dodgeball_team}']) > 0:
                 # team without dodgeball got one
                 return False

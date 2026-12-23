@@ -1,3 +1,4 @@
+"""Flag seeker phase of GameLogic: movement of the flag runner, flag catches and the pause after a catch."""
 import logging
 import random
 from core.game_state import GameState
@@ -8,6 +9,12 @@ from core.game_logic.utility_logic import UtilityLogic
 BASE_LOGGER = logging.getLogger('quadball.game_logic')
 
 class FlagRunnerLogic:
+    """
+    Moves the flag runner, resolves the catch attempts of the seekers and decides how the game goes on after a catch.
+
+    Attributes:
+        state: Shared GameState instance; state.flag_runner must be set once state.flag_runner_on_pitch is True.
+    """
     def __init__(self,
                  game_state: GameState,
                  logger: logging.Logger | None = None
@@ -16,8 +23,8 @@ class FlagRunnerLogic:
         Initialize flag logic.
 
         Args:
-            game_state: The active GameState instance. Avoidance tuning
-                (seeker_avoidance_factor, boundary_avoidance_factor, boundary_epsilon)
+            game_state: The active GameState instance. Movement and catch tuning
+                (e.g. seeker_avoidance_factor, boundary_avoidance_factor, catch_probability)
                 is read from game_state.flag_runner itself, not passed here.
             logger: Optional logger for logging events. If None, uses BASE_LOGGER.
         """
@@ -26,13 +33,16 @@ class FlagRunnerLogic:
 
     def update_flag_runner_direction(self, dt: float) -> None:
         """
-        Update the direction of the flag runner if the game time is above the flag_runner_floor time threshold
-        and there is a flag runner present in the game state.
+        Update the direction of the flag runner while it is on the pitch (state.flag_runner_on_pitch).
 
-        The following affect flag runner movement:
-        - the midline x position (flag runner tries to stay as close as possibe to the midline)
-        - quadratic distances to the seeker -> the closer the more the flag runner tries to avoid that seeker
-        - quadratic distances to the boundaries of the field
+        The direction is the sum of:
+        - a random part, to not get stuck and be less predictable
+        - a pull to the midline (length: the x distance to it in m, at most 1)
+        - a push away from each seeker who is not knocked out, proportional to 1 / distance to their next position
+        - a push away from each pitch boundary, proportional to 1 / squared distance
+
+        Args:
+            dt: Delta game time (game time since last frame) in seconds, to predict the next seeker positions
         """
         if not self.state.flag_runner_on_pitch:
             return
@@ -77,6 +87,9 @@ class FlagRunnerLogic:
         """
         Update the flag runner's velocity based on its current direction and movement parameters.
 
+        Same integration as BasicLogic.update_player_velocity: a direction longer than 1 is normalized,
+        one shorter than min_dir counts as none.
+
         Args:
             dt: Delta game time (game time since last frame) in seconds
         """
@@ -116,14 +129,20 @@ class FlagRunnerLogic:
 
     def _check_seeker_flag_runner_interaction(self, dt: float) -> None:
         """
-        Detect and resolve collisions between the seeker and the flag runner.
+        Detect and resolve collisions between the seekers and the flag runner.
 
-        Models as elastic collisions where players absorb their momentums along their axis.
+        On contact both take the mean of their velocities along the connecting line
+        (UtilityLogic._resolve_elastic_entity_collisions).
 
-        When the seeker is in contact with the flag runner: count the interaction time.
+        While a seeker is in contact with the flag runner: count the interaction time. It is reset without contact
+        or when the seeker is knocked out.
 
         If the interaction time exceeds the threshold, a catch attempt is made based on the catch probability.
         If the catch attempt is successful, the flag is caught and the game state is updated accordingly.
+        After every attempt the interaction time starts again at 0.
+
+        Args:
+            dt: Delta game time (game time since last frame) in seconds
         """
         if not self.state.seeker_on_pitch or not self.state.flag_runner_on_pitch:
             return
@@ -159,9 +178,15 @@ class FlagRunnerLogic:
         """
         Resolve the flag catch after a seeker has caught the flag runner.
 
+        The seeker's team gets 3 points. If it is not in the lead then, the game goes on in overtime
+        until a team reaches the set score (the opponents' score + 3). Flag runner and seekers leave the pitch.
+
         Freezes the match for `flag_catch_continue_timer_total` game seconds so
         clients can show the catch-review message; `continue_after_flag_catch`
         runs the countdown and decides what happens when it expires.
+
+        Args:
+            seeker: The seeker who caught the flag
         """
         self.state.is_game_live = False
         self.state.flag_catched_team = seeker.team

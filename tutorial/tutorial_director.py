@@ -1,3 +1,7 @@
+"""
+Server side of the tutorial: stages the practice scenes on the pitch and reports when the trainee
+has completed them. The texts and the step order live in client/tutorial/steps_game.js.
+"""
 import logging
 from typing import List, Optional
 
@@ -22,6 +26,9 @@ class TutorialDirector:
     the ScriptedComputerPlayer mode. `tick` runs once per game tick BEFORE
     game_logic.update (so short-lived flags like tackling_player_ids are still
     visible) and returns tutorial_event messages to broadcast.
+
+    Scenario `x` is staged by `_setup_x` and watched by `_check_x`. Scenarios without
+    a check have nothing to complete here: the client moves on by itself.
     """
 
     def __init__(self, room):
@@ -33,8 +40,8 @@ class TutorialDirector:
         # except while the delay rule itself is being demonstrated / in free play.
         self.suppress_delay_of_game = True
         # Forces flag_runner_on_pitch / seeker_on_pitch every tick:
-        #   False -> keep them off (the whole tutorial)
-        #   True  -> keep them on (the four-headband line-up)
+        #   False -> keep them off (most of the tutorial)
+        #   True  -> keep them on (the four-headband line-up and the flag catch practice)
         #   None  -> leave them to the game clock (free play)
         self.flag_seeker_phase_override: Optional[bool] = False
 
@@ -42,26 +49,32 @@ class TutorialDirector:
 
     @property
     def state(self):
+        """GameState of the tutorial room."""
         return self.room.game_state
 
     @property
     def trainee(self) -> Optional[Player]:
+        """The player the room creator steers right now, None while they have none (e.g. before the start)."""
         player_id = getattr(self.room, 'creator_player_id', None)
         if player_id is None:
             return None
         # Follow a player switch so scenario staging targets whoever the trainee
-        # actually steers (only the switch demo leaves them on another player).
+        # actually steers (another player than their own in the switch demo and the
+        # flag catch practice).
         return self.state.get_player(self.room.get_controlled_player_id(player_id))
 
     def _set_ai(self, mode: str, **kwargs):
+        """Switch the mode of the ScriptedComputerPlayer (its `_mode_<mode>` method reads the kwargs)."""
         computer_player = self.room.computer_player
         if computer_player is not None and hasattr(computer_player, 'set_mode'):
             computer_player.set_mode(mode, **kwargs)
 
     def _human_controlled_ids(self) -> set:
+        """Ids of the players steered by a connection."""
         return set(self.room.controlled_player_by_player.values())
 
     def _cpu(self, team: int, role: PlayerRole, exclude=()) -> Optional[Player]:
+        """First CPU player of the team and role whose id is not in `exclude`, or None. Never a seeker, see _seeker."""
         human_controlled = self._human_controlled_ids()
         for player_id in self.room.cpu_player_ids:
             if player_id in human_controlled:
@@ -81,6 +94,7 @@ class TutorialDirector:
         return None
 
     def _cpu_players(self) -> List[Player]:
+        """All CPU players that no human steers, without the seekers."""
         human_controlled = self._human_controlled_ids()
         players = []
         for player_id in self.room.cpu_player_ids:
@@ -94,6 +108,7 @@ class TutorialDirector:
     # ---- entity staging helpers ----
 
     def _teleport(self, entity, x: float, y: float):
+        """Put a player or ball at (x, y) in metres, at rest. A held ball does not come along."""
         entity.position = Vector2(x, y)
         entity.previous_position = Vector2(x, y)
         entity.velocity = Vector2(0, 0)
@@ -129,6 +144,7 @@ class TutorialDirector:
             ball.drive = VolleyballDrive() # staged possessions start a fresh drive
 
     def _free_ball(self, ball: Ball, x: float, y: float):
+        """Lay a ball at (x, y) without holder or possession; a volleyball is alive there."""
         self._strip_ball(ball)
         self._teleport(ball, x, y)
         ball.possession_team = None
@@ -152,10 +168,12 @@ class TutorialDirector:
             self.room.game_logic.volleyball_logic.register_volleyball_possession(ball, player)
 
     def _strip_all_balls(self):
+        """Take every ball from its holder; the balls stay where they are."""
         for ball in self.state.balls.values():
             self._strip_ball(ball)
 
     def _reset_balls_default(self):
+        """Lay all balls where they lie at the start of a match (see GameRoom._initialize_pitch)."""
         pitch_length = self.state.boundaries_x[1]
         pitch_width = self.state.boundaries_y[1]
         self._free_ball(self.state.volleyball, pitch_length / 2, pitch_width / 2)
@@ -168,6 +186,7 @@ class TutorialDirector:
             self._free_ball(dodgeball, spot[0], spot[1])
 
     def _clear_knockouts(self):
+        """End knockouts, catch cooldowns, tackles, flag runner contact and claims of all players."""
         for player in self.state.players.values():
             player.is_knocked_out = False
             player.catch_cooldown = 0.0
@@ -178,9 +197,9 @@ class TutorialDirector:
     def _reset_match_end_state(self):
         """Undo the match-ending side effects of a flag catch.
 
-        `FlagRunnerLogic.resolve_flag_catch` ends the match (`is_game_live = False`,
-        which stops `GameLogic.update` entirely) or opens overtime. The tutorial is
-        not a real match and has to keep ticking afterwards.
+        `FlagRunnerLogic.resolve_flag_catch` freezes the match (with `is_game_live = False`
+        `GameLogic.update` only runs the catch pause), after which it is over or goes into
+        overtime. The tutorial is not a real match and has to keep ticking afterwards.
 
         `flag_catched_team` is cleared too: it is what puts the catch-review popup
         on the client and the star on the score, neither of which belongs in the
@@ -240,6 +259,7 @@ class TutorialDirector:
     # ---- role switching ----
 
     def _role_change_event(self, player: Player) -> dict:
+        """tutorial_event telling the clients the new role of a player (binary state updates carry no roles)."""
         return {
             "type": "tutorial_event",
             "event": "role_change",
@@ -248,6 +268,7 @@ class TutorialDirector:
         }
 
     def _set_role(self, player: Player, role: PlayerRole):
+        """Change a player's role, including the keeper references of the game state and the lobby entry."""
         old_role = player.role
         if old_role == role:
             return
@@ -267,7 +288,10 @@ class TutorialDirector:
             room_entry["role"] = role.value
 
     def _swap_trainee_role(self, target_role: PlayerRole) -> List[dict]:
-        """Swap roles between the trainee and a same-team CPU so team composition stays valid."""
+        """Swap roles between the trainee and a same-team CPU so team composition stays valid.
+
+        Returns the role_change events, none if the trainee already plays `target_role`.
+        """
         trainee = self.trainee
         if trainee is None or trainee.role == target_role:
             return []
@@ -286,8 +310,9 @@ class TutorialDirector:
     def _restore_trainee_control(self):
         """Put the trainee back on their own player before staging a scenario.
 
-        Only the switch demo leaves them on a teammate; every other scenario stages
-        entities around `creator_player_id`, so control is reset first.
+        The switch demo and a flag catch practice left early leave them on a teammate;
+        every other scenario stages entities around `creator_player_id`, so control is
+        reset first.
         """
         creator_player_id = getattr(self.room, 'creator_player_id', None)
         if creator_player_id is None:
@@ -348,6 +373,7 @@ class TutorialDirector:
         return volleyball.inbounder is not None or volleyball.turnover_to_player is not None
 
     def _ball_resting_at_boundary(self, ball: Ball, eps: float = 0.05) -> bool:
+        """True when a loose ball touches a pitch boundary (within `eps` metres), whatever its speed."""
         if ball.holder_id is not None:
             return False
         min_x, max_x = self.state.boundaries_x
@@ -378,6 +404,7 @@ class TutorialDirector:
         self.state.seeker_on_pitch = on_pitch
 
     def _common_reset(self):
+        """Undo what earlier scenarios left behind, before every staging and retry. Balls and positions are up to the setup."""
         self._clear_knockouts()
         if self.state.volleyball is not None:
             self.state.volleyball.delay_of_game_timer = 0.0
@@ -411,11 +438,13 @@ class TutorialDirector:
         return [{"type": "tutorial_event", "event": "success", "step": step, "outcome": outcome}]
 
     def _progress(self, detail: str) -> dict:
+        """tutorial_event for an intermediate stage of the scenario; `detail` selects the client's text."""
         return {"type": "tutorial_event", "event": "progress", "step": self.scenario, "detail": detail}
 
     # ---- scenarios ----
 
     def _setup_idle_all(self):
+        """Everybody stands still where they are; the trainee is a chaser. No check, the client moves on."""
         events = self._swap_trainee_role(PlayerRole.CHASER)
         self._set_ai('idle')
         return events
@@ -481,9 +510,11 @@ class TutorialDirector:
         return events
 
     def _own_hoops(self, team: int) -> List:
+        """The three hoops `team` defends."""
         return [hoop for hoop in self.state.hoops.values() if hoop.team == team]
 
     def _setup_hoop_blockage_demo(self):
+        """The trainee chaser stands 6 m in front of their own hoops, alone, and is asked to run into them."""
         events = self._swap_trainee_role(PlayerRole.CHASER)
         trainee = self.trainee
         self._strip_all_balls()
@@ -513,6 +544,7 @@ class TutorialDirector:
         return []
 
     def _setup_pass_practice(self):
+        """The volleyball lies next to the trainee, a chaser teammate waits 10 m away for the pass."""
         trainee = self.trainee
         events = self._swap_trainee_role(PlayerRole.CHASER)
         self._strip_all_balls()
@@ -528,6 +560,7 @@ class TutorialDirector:
         return events
 
     def _check_pass_practice(self):
+        """Success once the receiver holds the volleyball; retried after a goal, an own goal or a ball out of play."""
         receiver_id = self._baseline.get('receiver_id')
         volleyball = self.state.volleyball
         if receiver_id is not None and volleyball is not None and volleyball.holder_id == receiver_id:
@@ -546,6 +579,7 @@ class TutorialDirector:
         return []
 
     def _setup_scoring_practice(self):
+        """The trainee holds the volleyball 6.5 m in front of the opponents' center hoop, nobody defends."""
         return self._stage_scoring(behind=False)
 
     def _setup_scoring_behind_practice(self):
@@ -553,6 +587,7 @@ class TutorialDirector:
         return self._stage_scoring(behind=True)
 
     def _stage_scoring(self, behind: bool):
+        """Stage a scoring practice: the trainee with the volleyball in front of or behind the opponents' hoops."""
         trainee = self.trainee
         events = self._swap_trainee_role(PlayerRole.CHASER)
         self._strip_all_balls()
@@ -575,6 +610,7 @@ class TutorialDirector:
         return events
 
     def _check_scoring_practice(self):
+        """Success once the trainee's team has scored; retried when the volleyball goes out of play."""
         trainee = self.trainee
         if trainee is not None and self.state.score[trainee.team] > self._baseline.get('score', 0):
             return self._success()
@@ -583,9 +619,11 @@ class TutorialDirector:
         return []
 
     def _check_scoring_behind_practice(self):
+        """Same as in front of the hoops: a goal counts from both sides."""
         return self._check_scoring_practice()
 
     def _setup_tackle_practice(self):
+        """An opponent chaser strolls up and down near the trainee with the volleyball."""
         trainee = self.trainee
         events = self._swap_trainee_role(PlayerRole.CHASER)
         self._strip_all_balls()
@@ -600,6 +638,7 @@ class TutorialDirector:
         return events
 
     def _check_tackle_practice(self):
+        """Success once the trainee tackles the carrier."""
         trainee = self.trainee
         carrier_id = self._baseline.get('carrier_id')
         if trainee is None or carrier_id is None:
@@ -626,6 +665,7 @@ class TutorialDirector:
         return events
 
     def _check_stalled_demo(self):
+        """Success once the trainee holds the volleyball; progress when the stalled countdown starts."""
         trainee = self.trainee
         volleyball = self.state.volleyball
         if trainee is None or volleyball is None:
@@ -638,6 +678,7 @@ class TutorialDirector:
         return []
 
     def _setup_lineup(self, include_seekers: bool = False):
+        """Both teams line up in two facing rows, ordered by position, to explain the headbands. No check, the client moves on."""
         events = self._swap_trainee_role(PlayerRole.CHASER)
         self._strip_all_balls()
         self._reset_balls_default()
@@ -672,6 +713,7 @@ class TutorialDirector:
         return self._setup_lineup(include_seekers=True)
 
     def _setup_beat_practice(self):
+        """The trainee is a beater holding a dodgeball, an opponent chaser strolls up and down as target."""
         events = self._swap_trainee_role(PlayerRole.BEATER)
         trainee = self.trainee
         self._strip_all_balls()
@@ -688,6 +730,7 @@ class TutorialDirector:
         return events
 
     def _check_beat_practice(self):
+        """Success once the target is knocked out; retried when the dodgeball ends up at the pitch boundary."""
         target = self.state.get_player(self._baseline.get('target_id'))
         if target is not None and target.is_knocked_out:
             return self._success()
@@ -697,6 +740,7 @@ class TutorialDirector:
         return []
 
     def _setup_get_beaten(self):
+        """An opponent beater comes for the trainee chaser with a dodgeball."""
         events = self._swap_trainee_role(PlayerRole.CHASER)
         trainee = self.trainee
         self._strip_all_balls()
@@ -707,11 +751,12 @@ class TutorialDirector:
             self._teleport(beater, 52, 16.5)
             if self.state.dodgeballs:
                 self._give_ball(beater, self.state.dodgeballs[0])
-            # Hold fire until the trainee closes 1 m nearer than the default range.
+            # Hold fire until the trainee is within 3 m.
             self._set_ai('throw_at_trainee', beater_id=beater.id, trainee_id=trainee.id, throw_range=3.0)
         return events
 
     def _check_get_beaten(self):
+        """Progress when the trainee is knocked out, success once they are back in play (touched their hoops)."""
         trainee = self.trainee
         if trainee is None:
             return []
@@ -725,6 +770,7 @@ class TutorialDirector:
         return []
 
     def _setup_keeper_immunity_demo(self):
+        """Two opponent beaters throw at the trainee keeper, who is immune in their zone. No check, the client moves on."""
         events = self._swap_trainee_role(PlayerRole.KEEPER)
         trainee = self.trainee
         self._strip_all_balls()
@@ -748,6 +794,7 @@ class TutorialDirector:
         return events
 
     def _setup_goal_restart_demo(self):
+        """An opponent chaser scores on the trainee keeper's hoops, the keeper then restarts with the dead volleyball."""
         events = self._swap_trainee_role(PlayerRole.KEEPER)
         trainee = self.trainee
         self._strip_all_balls()
@@ -762,6 +809,7 @@ class TutorialDirector:
         return events
 
     def _check_goal_restart_demo(self):
+        """Progress at the goal, success once the trainee has made the volleyball alive while holding it."""
         trainee = self.trainee
         volleyball = self.state.volleyball
         if trainee is None or volleyball is None:
@@ -803,6 +851,10 @@ class TutorialDirector:
         return events
 
     def _check_protected_keeper_demo(self):
+        """
+        Success once the teammate has caught the trainee's pass, progress when the presser touches the
+        protected trainee; retried when the opponents get the volleyball or it goes out of play.
+        """
         trainee = self.trainee
         volleyball = self.state.volleyball
         if trainee is None or volleyball is None:
@@ -868,10 +920,11 @@ class TutorialDirector:
         return []
 
     def _check_flag_catch_practice(self):
+        """Success once the flag is caught; control then goes back to the trainee's own player."""
         seeker = self.state.get_player(self._baseline.get('seeker_id'))
         if seeker is None:
             return []
-        # resolve_catch is the only thing that can move the score here (all balls
+        # resolve_flag_catch is the only thing that can move the score here (all balls
         # were stripped), and it awards 3 points to the catching team.
         if self.state.score[seeker.team] <= self._baseline.get('score', 0):
             return []
@@ -885,6 +938,7 @@ class TutorialDirector:
         return self._success()
 
     def _setup_delay_demo(self):
+        """The trainee holds the volleyball in their own half with nobody near, so the delay-of-game timer runs."""
         events = self._swap_trainee_role(PlayerRole.CHASER)
         trainee = self.trainee
         self._strip_all_balls()
@@ -898,6 +952,10 @@ class TutorialDirector:
         return events
 
     def _check_delay_demo(self):
+        """
+        Progress when a quarter of the delay-of-game limit has run, then success once the trainee is
+        past the midline. Conceding the penalty also completes it, with outcome 'turnover'.
+        """
         trainee = self.trainee
         volleyball = self.state.volleyball
         if trainee is None or volleyball is None:
@@ -942,6 +1000,7 @@ class TutorialDirector:
         return events
 
     def _check_reset_demo(self):
+        """Progress at the first reset, success at the second; retried after a goal or a ball out of play."""
         trainee = self.trainee
         volleyball = self.state.volleyball
         if trainee is None or volleyball is None:
@@ -957,6 +1016,7 @@ class TutorialDirector:
         return []
 
     def _setup_oob_demo(self):
+        """The trainee holds the volleyball 4 m from a sideline and is asked to bring it out of bounds."""
         events = self._swap_trainee_role(PlayerRole.CHASER)
         trainee = self.trainee
         self._strip_all_balls()
@@ -967,6 +1027,7 @@ class TutorialDirector:
         return events
 
     def _check_oob_demo(self):
+        """Success once a player is assigned to inbound the volleyball."""
         volleyball = self.state.volleyball
         if volleyball is not None and volleyball.inbounder is not None:
             return self._success()
@@ -1003,6 +1064,10 @@ class TutorialDirector:
         return events
 
     def _check_third_dodgeball_demo(self):
+        """
+        Progress when the cheating beater has thrown their dodgeball away, success once they are sent
+        back to their hoops; retried if the third-dodgeball situation ends before the foul.
+        """
         cheater = self.state.get_player(self._baseline.get('cheater_id'))
         if cheater is None:
             return []
@@ -1067,7 +1132,10 @@ class TutorialDirector:
         return events
 
     def _check_claim(self):
-        """Success once the trainee holds a dodgeball they claimed; walking there instead is retried."""
+        """
+        Progress when the claim starts, success once the trainee holds the dodgeball. Retried when they
+        walk there without claiming or are knocked out.
+        """
         trainee = self.trainee
         if trainee is None:
             return []
@@ -1083,12 +1151,15 @@ class TutorialDirector:
         return []
 
     def _check_claim_practice(self):
+        """See _check_claim."""
         return self._check_claim()
 
     def _check_claim_rules_demo(self):
+        """See _check_claim."""
         return self._check_claim()
 
     def _setup_free_play(self):
+        """A normal match against the regular computer players, with a fresh clock but the current score. Nothing to complete."""
         events = self._swap_trainee_role(PlayerRole.CHASER)
         trainee = self.trainee
         self._strip_all_balls()

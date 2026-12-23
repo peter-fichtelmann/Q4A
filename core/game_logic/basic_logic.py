@@ -1,3 +1,4 @@
+"""Movement part of GameLogic: velocities and positions of players and balls, keeper immunity and ball collisions."""
 import logging
 from typing import Tuple
 from core.game_logic.utility_logic import UtilityLogic
@@ -13,7 +14,7 @@ class BasicLogic:
 
     Attributes:
         state: Shared GameState instance for entity access and configuration.
-        penalty_logic: Optional PenaltyLogic for turnover decisions.
+        penalty_logic: Optional PenaltyLogic, only needed to find another receiver for a ball in turnover.
     """
 
     def __init__(self, game_state: GameState, penalty_logic=None, logger: logging.Logger | None = None):
@@ -23,6 +24,7 @@ class BasicLogic:
         Args:
             game_state: The active GameState instance.
             penalty_logic: Optional PenaltyLogic dependency for turnovers.
+            logger: Logger to use. If None, uses BASE_LOGGER.
         """
         self.state = game_state
         self.penalty_logic = penalty_logic
@@ -31,15 +33,14 @@ class BasicLogic:
     def update_player_velocity(self, player: Player, dt: float):
         """Integrate one player's velocity from input direction and movement parameters.
 
-        The method normalizes oversized direction vectors, applies acceleration and
-        deceleration, caps top speed, and snaps near-stationary movement to zero.
-        It also clears knockout state once a knocked-out player reaches the team hoop.
-
-        Also used for the flag runner (a Referee, not a Player), which has no
-        is_knocked_out/team attributes, so the knockout recovery check is skipped for it.
+        The method normalizes oversized direction vectors, zeroes those shorter than min_dir,
+        applies acceleration and deceleration, caps top speed, and stops a player without
+        input who is slower than min_speed.
+        It also clears knockout state once a knocked-out player reaches the team's center hoop
+        (their direction must be the vector to it, as set by update_player_velocities).
 
         Args:
-            player: The player (or flag runner) whose velocity is updated.
+            player: The player whose velocity is updated.
             dt: Delta game time since last frame in seconds.
         """
         # norm player.direction
@@ -72,12 +73,14 @@ class BasicLogic:
         """
         Update player velocities based on their current direction and role.
         
-        Handles special behaviors such as:
-        - Knocked out players moving toward their team's hoop for recovery
-        - Dead volleyball keeper movement toward midline
-        - Inbounding players pursuing the ball
-        - Standard acceleration/deceleration based on direction input
-        
+        Handles special behaviors which replace the player's own direction input:
+        - Knocked out players moving toward their team's center hoop for recovery
+        - Claiming beaters running to the third dodgeball (the claim ends once it is no longer theirs to claim
+          or they hold a ball)
+        - Keeper with a dead volleyball getting the ball and carrying it toward their own half
+        - Inbounding players pursuing the ball; reaching it ends the inbounding and their immunity
+        All other players accelerate/decelerate based on their direction input.
+
         Args:
             dt: Delta game time (game time since last frame) in seconds
         """
@@ -144,7 +147,8 @@ class BasicLogic:
         Update keeper dodgeball immunity from keeper-zone and dead-volleyball rules.
 
         A keeper is immune while inside their own keeper zone, and the keeper of
-        the possession team is also immune while the volleyball is dead.
+        the possession team is also immune while the volleyball is dead. Otherwise the
+        immunity is removed, also if it was given for inbounding.
         """
         keeper_0 = self.state.keeper_team_0
         keeper_1 = self.state.keeper_team_1
@@ -162,17 +166,21 @@ class BasicLogic:
 
 
     def get_free_ball_velocity(self, ball: Ball, dt: float) -> Tuple[float, float]:
-        """Update a ball's velocity based on its current velocity and friction."""
+        """Return the (x, y) velocity of a free ball after dt game seconds of friction. Does not change the ball."""
         velocity_x = ball.velocity.x - ball.deacceleration_rate * ball.velocity.x * dt
         velocity_y = ball.velocity.y - ball.deacceleration_rate * ball.velocity.y * dt
         return velocity_x, velocity_y
 
     def update_ball_velocities(self, dt: float) -> None:
         """
-        Update ball velocities based on friction or holder's movement.
-        
+        Update ball velocities based on turnover, friction or holder's movement.
+
+        If a ball is in turnover:
+            - It flies straight to the designated player, at most with their throw velocity
+            - If that player is gone or knocked out, another receiver is designated
         If a ball is not held:
             - Apply deceleration to simulate friction/air resistance
+            - A dodgeball slower than its dead_velocity_threshold becomes dead (no possession team)
         If a ball is held by a player:
             - Ball velocity matches the holder's velocity exactly
         
@@ -213,11 +221,18 @@ class BasicLogic:
                     ball.velocity.y = holder.velocity.y
 
     def get_update_position(self, entity: object, dt: float) -> Tuple[float, float]:
-        """Update position of a player or ball based on its velocity."""
+        """Return the (x, y) position of a player or ball after moving dt game seconds. Does not change the entity."""
         return entity.position.x + entity.velocity.x * dt, entity.position.y + entity.velocity.y * dt
 
     def update_positions(self, dt: float) -> None:
-        """Update positions of players and balls based on their velocities."""
+        """
+        Update positions of players and balls based on their velocities.
+
+        Stores the old positions in previous_position and counts down the catch cooldowns.
+
+        Args:
+            dt: Delta game time (game time since last frame) in seconds
+        """
         for player in self.state.players.values():
             player.previous_position.x = player.position.x
             player.previous_position.y = player.position.y
@@ -246,11 +261,9 @@ class BasicLogic:
         """
         Detect and resolve collisions between balls.
 
-        Models as inelastic collisions.
-        
-        Only processes collisions between free (unheld) balls. When two balls
-        collide, their velocities are reflected along the collision normal and
-        adjusted based on their relative speeds to create realistic bouncing.
+        Only processes collisions between free (unheld) balls which are not in turnover
+        and not a dead volleyball. When two balls collide, their velocities are reflected
+        at the collision normal and the balls swap their speeds, without any loss.
         
         Handles edge cases:
         - One stationary ball: Transfers moving ball's velocity to stationary one

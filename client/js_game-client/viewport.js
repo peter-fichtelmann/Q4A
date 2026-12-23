@@ -1,3 +1,6 @@
+// Canvas size and the follow viewport (State.viewport): on a window too small for the whole
+// pitch, the top-down view shows a part of it around the steered player.
+
 import { Config } from './config.js';
 import { State } from './state.js';
 import { screenTooSmallRatio } from './utils.js';
@@ -5,6 +8,11 @@ import { screenTooSmallRatio } from './utils.js';
 const BROADCAST_MIN_ASPECT = 4 / 3;
 const BROADCAST_MAX_ASPECT = 21 / 9;
 
+/**
+ * Fit the canvases into the window (Config.CANVAS_WIDTH / CANVAS_HEIGHT) and decide whether
+ * the follow viewport is on. It shows at least 30 x 16.5 m, half the pitch in each direction.
+ * Called on load, on resize, when the server's config arrives and when the view changes.
+ */
 export function resizeCanvasToFit() {
   const canvas = State.canvas;
   if (!canvas) return;
@@ -52,6 +60,10 @@ export function resizeCanvasToFit() {
   State.ctx = canvas.getContext('2d');
 }
 
+/**
+ * Centre the follow viewport on the steered player, without showing anything beyond the
+ * pitch. Called every top-down frame; a spectator's viewport keeps its last offset.
+ */
 export function updateViewport(gameState = State.gameState) {
   const gs = gameState;
   if (!State.viewport.enabled || !gs || !State.localPlayerId || !gs.players || !gs.players[State.localPlayerId]) return;
@@ -76,6 +88,7 @@ export function worldToScreen(wx, wy, xScale, yScale, offsetX, offsetY) {
   return { x: wx * xScale + offsetX, y: wy * yScale + offsetY };
 }
 
+/** Whether a pitch position is on the canvas, give or take `margin` pixels (default 2). */
 export function isVisible(wx, wy, margin, xScale, yScale, offsetX, offsetY) {
   if (!State.viewport.enabled) return true;
   const screen = worldToScreen(wx, wy, xScale, yScale, offsetX, offsetY);

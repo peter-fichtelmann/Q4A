@@ -1,3 +1,6 @@
+// Fullscreen mode of the game page and its button at the top right. main.js calls
+// updateState on the browser's fullscreen events, so leaving with Esc is noticed too.
+
 import { State } from './state.js';
 import { onActivate } from './utils.js';
 
@@ -17,11 +20,13 @@ export function exit() {
 
 export function toggle() { if (State.fullscreen.isFullscreen) exit(); else request(); }
 
+/** Read the browser's fullscreen state into State.fullscreen and update the button. */
 export function updateState() {
   State.fullscreen.isFullscreen = !!(document.fullscreenElement || document.webkitFullscreenElement || document.msFullscreenElement || document.mozFullScreenElement);
   updateButton();
 }
 
+/** Create the fullscreen button on the first call and set its icon. */
 export function showPrompt() {
   if (!State.fullscreen.button) {
     const btn = document.createElement('button');

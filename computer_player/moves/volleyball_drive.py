@@ -1,3 +1,4 @@
+"""Attack move: the carrier runs straight at an opponent hoop. Also the second phase of the ThenDrive moves."""
 from typing import TYPE_CHECKING, List, Optional, Set, Tuple
 
 from core.entities import Hoop, Player, Vector2
@@ -20,7 +21,7 @@ class VolleyballDrive(Move):
     The carrier is the only participant.
 
     The carrier runs at full stick input straight to the target hoop, without evade vectors.
-    It shoots exactly like the base strategy. If it is tackled or an opponent live dodgeball is
+    It shoots exactly like the base strategy. If it is tackled or an opponent live dodgeball (held or thrown) is
     closer than `dodgeball_pass_distance`, it passes to the best good pass option among its
     team's chasers/keepers. All other players stay with the base strategies.
 
@@ -149,8 +150,10 @@ class VolleyballDrive(Move):
 
         Candidates are the team's chasers/keepers other than the carrier, on stick and within the base
         strategy's maximum passing distance, ranked by the pass-to-player score (position penalty).
-        The first that is reachable, not through own hoops, and has an interception score
-        >= `pass_interception_threshold` is taken.
+        The first that is reachable, not through own hoops, and safe is taken (PassEvaluator.is_safe: the pass
+        time margin with the 'time_margin' model, an interception score >= `pass_interception_threshold` with 'beam').
+        With the ActionEvaluator (decision_model 'value') the one with the highest pass value is taken instead, if it
+        beats holding.
         """
         state = self.logic.state
         volleyball = state.volleyball

@@ -1,3 +1,7 @@
+"""
+Data shared by all parts of the computer player during one step (TeamRoster, StepContext) and the
+base class of the strategies the ComputerPlayerOrchestrator runs.
+"""
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 import logging
@@ -51,13 +55,13 @@ class PossessionEvents:
 @dataclass
 class StepContext:
     """Everything strategies and moves share during one computer player step."""
-    dt: float
-    game_time: float
-    possession: VolleyballPossession
-    attack_team: Optional[int]
-    defence_team: Optional[int]
-    events: PossessionEvents
-    cpu_player_id_set: Set[str]
+    dt: float # game seconds since the previous computer player step
+    game_time: float # accumulated dt of the computer player steps, not GameState.game_time
+    possession: VolleyballPossession # predicted for a loose volleyball
+    attack_team: Optional[int] # team of `possession`, None if all chasers/keepers are knocked out and none can reach the loose volleyball
+    defence_team: Optional[int] # the other team (team 0 without an attacking team)
+    events: PossessionEvents # from the actual possession, not the predicted one
+    cpu_player_id_set: Set[str] # all CPU steered players, seekers and players steered by a move included
     rosters: Dict[int, TeamRoster] = field(default_factory=dict)
     # where the volleyball will be caught during a pass in flight (its position otherwise), and by whom
     anticipated_volleyball_position: Optional[Vector2] = None
@@ -76,10 +80,11 @@ class StepContext:
 
 class BaseStrategy(ABC):
     """
-    Default behaviour of one role group (chasers+keeper or beaters) of one side (attack or defence).
+    Default behaviour of one role group (chasers+keeper or beaters) of one side (attack or defence),
+    or of the beaters with a seeker focus (BeaterSeekerFocus, either side).
 
-    Instances are built once by the orchestrator and called every step with the
-    players they may steer. Players that are steered by a move are left out.
+    Instances are built once by the orchestrator, shared by both teams, and called every step with the
+    players they may steer. Players that are steered by a move or by the DodgeballPassFetch are left out.
     """
     def __init__(self, logic: GameLogic, logger: Optional[logging.Logger] = None):
         """Bind game logic."""
@@ -87,7 +92,10 @@ class BaseStrategy(ABC):
         self.logger = logger or logging.getLogger("computer_player")
 
     def reset(self, team: int) -> None:
-        """Called when the orchestrator selects this strategy for `team`. Clears per-team state."""
+        """
+        Clear per-team state. Called when the orchestrator selects this strategy for `team`, which it only
+        does for the chaser/keeper defence (hoop or box defence).
+        """
         pass
 
     @abstractmethod
@@ -96,5 +104,8 @@ class BaseStrategy(ABC):
                  team: int,
                  controlled_ids: List[str],
                  assigned_beater_ids: List[str]) -> None:
-        """Steer `controlled_ids` of `team` for one step. Beaters in `assigned_beater_ids` fetch dodgeballs instead."""
+        """
+        Steer the players of the strategy's role group among `controlled_ids` of `team` for one step.
+        Beaters in `assigned_beater_ids` (of both teams) are already steered to a dodgeball by the DodgeballAssigner.
+        """
         pass

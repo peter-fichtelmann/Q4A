@@ -1,3 +1,4 @@
+"""Cherry picks and carrier protection: opportunistic close beats, shared by the attack and defence beater strategies."""
 import logging
 from typing import Dict, Optional, Tuple
 
@@ -26,15 +27,15 @@ class CherryPicker:
 
     Following: a target that meets these criteria within `follow_distance` but is not yet close
     enough is chased for at most `follow_duration` game seconds, throwing once it is within
-    `cherry_pick_distance`. A beater that gives up on a target does not follow it again for
-    `follow_duration`.
+    `cherry_pick_distance`. A beater that gives up on a target neither follows nor cherry picks it
+    again for `follow_duration`.
 
     With `include_seekers`, the opponent seeker is a target as well while the seekers are on pitch.
 
     Protecting the carrier (`protect_carrier_distance`): on attack, an opponent chaser/keeper within
     that distance of the own volleyball holder is a target with priority, followed and beaten the
-    same way. Freeing the carrier matters more than the rebound, so only the bludger control
-    criterion applies to it.
+    same way. Freeing the carrier matters more than the rebound, so of the criteria above only the
+    distance, the immunity, the throw already in flight and the last one (dodgeball control) apply to it.
 
     Skill levels (`skills`, per team): the distance of the throw gets the decision noise
     'cherry_pick_distance', and the throw waits for the team's reaction time (the beater keeps following).
@@ -45,9 +46,9 @@ class CherryPicker:
                  cherry_pick_distance: Optional[float] = None, # m; None: no cherry picks
                  follow_distance: Optional[float] = None, # m; None: no following
                  follow_duration: float = 4.5, # game seconds
-                 protection_radius: float = 4.0,
-                 recovery_margin: float = 1.0,
-                 own_hoop_safe_distance: float = 15.0,
+                 protection_radius: float = 4.0, # m
+                 recovery_margin: float = 1.0, # m
+                 own_hoop_safe_distance: float = 15.0, # m
                  include_seekers: bool = False,
                  protect_carrier_distance: Optional[float] = None, # m; None: no carrier protection
                  skills: Optional[Dict[int, TeamSkill]] = None, # per team; None: no handicap
@@ -221,7 +222,7 @@ class CherryPicker:
         return squared_distance
 
     def _stop_following(self, beater: Player) -> None:
-        """Give up the current follow of `beater`; it does not follow that target again for `follow_duration`."""
+        """Give up the current follow of `beater`; `try_pick` skips that target for it for `follow_duration`."""
         follow = self._follows.pop(beater.id, None)
         if follow is not None:
             self._follow_blocked_until[(beater.id, follow[0])] = self.logic.state.game_time + self.follow_duration

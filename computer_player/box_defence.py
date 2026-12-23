@@ -1,3 +1,4 @@
+"""Box defence of the chasers/keeper: two players press and mark in front of the hoops, the others guard the hoops."""
 import logging
 import math
 from typing import Dict, List, Optional, Tuple
@@ -19,7 +20,8 @@ class BoxDefenceChaserKeeper(HoopDefenceChaserKeeper):
         Both stay between the hoops and the keeper zone line.
         Pressers and markers stay within `max_y_offset` of the centre hoop; opponents further out to the
         sides are less dangerous and not marked.
-        The marker keeps at least `min_defender_distance` from the presser.
+        The marker keeps at least `min_defender_distance` from the presser. With nobody to mark, it
+        covers the volleyball's way to the closest hoop.
         The two other chasers defend the hoops like in the hoop defence.
 
     Knocked out box players:
@@ -37,9 +39,11 @@ class BoxDefenceChaserKeeper(HoopDefenceChaserKeeper):
     With `anticipate_volleyball`, the defence positions against where a pass in flight will be caught,
     and the expected receiver is pressed instead of marked.
     With `split_at_centre_y`, the two box players in front of the hoops split the pitch at the centre
-    hoop's y: the one further down stays below it, the other above, so a pass to the other side never
-    finds both on one side. The presser is chosen as before, within its own half; the marker marks the
-    opponent closest to the volleyball within its own half.
+    hoop's y: the one with the smaller y stays on the side of the smaller y, the other on the other side,
+    so a pass to the other side never finds both on one side. The presser is chosen as before and stays
+    within its own half; the marker marks the opponent closest to the volleyball within its own half.
+    `orient_to_volleyball`, `between_hoops_fraction` and `stable_hoop_assignment` position the players
+    defending the hoops, see HoopDefenceChaserKeeper.
     """
     def __init__(self,
                  logic: GameLogic,
@@ -180,7 +184,13 @@ class BoxDefenceChaserKeeper(HoopDefenceChaserKeeper):
                               x_limits: Optional[Tuple[float, float]],
                               y_limits: Tuple[float, float],
                               split_y: Optional[float] = None):
-        """The player closest to the volleyball presses it, the other marks the opponent closest to the volleyball (within its half with `split_y`)."""
+        """
+        One of `players` presses the volleyball (the closest, or by `assign_by_total_distance`), the other marks the
+        opponent closest to it (within its half with `split_y`) or covers the way to `closest_hoop`.
+
+        `volleyball_position` is where the defence expects the volleyball, `carrier_id` its (expected) holder, who is not marked.
+        `x_limits` is None behind the hoops. Only players in `controlled_id_set` are steered.
+        """
         if not players:
             return
         move_around_hoop_blockage = self.move_around_hoop_blockages[team]
@@ -257,7 +267,7 @@ class BoxDefenceChaserKeeper(HoopDefenceChaserKeeper):
         """
         Clamp `target_position` into the limits and keep it at least `min_defender_distance` from `other_position`:
         first pushed radially away, and if the limits pull it back too close (e.g. both at the keeper zone line),
-        moved sideways in y next to `other_position`.
+        moved sideways in y next to `other_position`. If neither side fits within `y_limits`, it stays closer.
         """
         target_position = self._clamp(target_position, x_limits, y_limits)
         if self._squared_distance(target_position, other_position) >= self.min_defender_distance ** 2:
@@ -283,7 +293,7 @@ class BoxDefenceChaserKeeper(HoopDefenceChaserKeeper):
 
     @staticmethod
     def _clamp(position: Vector2, x_limits: Optional[Tuple[float, float]], y_limits: Tuple[float, float]) -> Vector2:
-        """Clamp x into `x_limits` (between the hoops and the keeper zone line) and y into `y_limits` (around the centre hoop)."""
+        """Clamp x into `x_limits` (between the hoops and the keeper zone line, None: free) and y into `y_limits` (around the centre hoop). Changes and returns `position`."""
         if x_limits is not None:
             position.x = min(max(position.x, x_limits[0]), x_limits[1])
         position.y = min(max(position.y, y_limits[0]), y_limits[1])

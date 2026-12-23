@@ -1,3 +1,4 @@
+"""Two beaters win a second dodgeball: the loaded one passes its dodgeball to the unloaded one and fetches a free one."""
 from dataclasses import dataclass
 import logging
 from typing import Dict, Optional, Set
@@ -20,7 +21,7 @@ class PassFetch:
     receiver_id: str
     pass_ball_id: str # the passer's dodgeball, thrown to the receiver
     fetch_ball_id: str # the free dodgeball the passer fetches
-    start_time: float
+    start_time: float # StepContext.game_time
 
 
 class DodgeballPassFetch:
@@ -29,20 +30,21 @@ class DodgeballPassFetch:
     so the team gets a second dodgeball instead of leaving it to the opponents.
 
     Started (both teams, no random draw) for a CPU steered loaded beater with a CPU steered unloaded teammate when
-        - no team has a third dodgeball and the team plays no seeker focus,
+        - there is no third dodgeball situation and the team plays no seeker focus,
         - a free dodgeball (dead, or a missed throw of the team) comes to rest within the fetch distance of the passer
           (a rolling dodgeball would pass the passer while it still charges the pass, holding its dodgeball),
         - the passer reaches it `reach_margin` game seconds before the teammate (else the teammate fetches it) and
           every opponent beater, counted from when the pass leaves at the earliest,
         - the teammate is at most `max_pass_distance` away and no other teammate is in the pass line.
     Fetch distance: `fetch_distance` in attack. In defence it is `carrier_distance_ratio` times the passer's distance
-    to the (anticipated) volleyball carrier, at most `fetch_distance`, so a beater close to the carrier keeps its
+    to the (anticipated) volleyball position, at most `fetch_distance`, so a beater close to the carrier keeps its
     dodgeball instead of passing it away while the carrier runs at the hoops.
 
-    The passer throws at the teammate, then runs to the free dodgeball; the teammate runs to the pass once it is
-    thrown. Ends when the passer holds a dodgeball again, the free dodgeball is held or thrown by someone else,
-    a participant is knocked out or taken over, or after `max_duration` game seconds. The teammate is released
-    as soon as it holds a dodgeball or the pass is held by someone else.
+    The passer throws at the teammate and runs to the free dodgeball, already while it charges the pass; the teammate
+    runs to the pass once it is thrown. Ends when the passer holds a dodgeball again (or still, if the pass was not
+    thrown), the free dodgeball is held by someone else or thrown by the opponents, the passer is knocked out or no
+    longer steerable (human takeover or a move), or after `max_duration` game seconds. The teammate is released as soon
+    as it holds a dodgeball, is knocked out or no longer steerable, or the pass is held by someone else.
     """
     def __init__(self,
                  logic: GameLogic,
@@ -56,7 +58,7 @@ class DodgeballPassFetch:
                  reach_margin: float = 0.5, # game s, the passer reaches the free dodgeball at least this much before its teammate and every opponent beater
                  max_duration: float = 6.0, # game s, timeout
                  logger: Optional[logging.Logger] = None):
-        """Bind game logic, the interception model, the throw decider and the assigner (missed throw check)."""
+        """Bind game logic, the interception model, the throw decider, the assigner (missed throw check) and the seeker focus (no start while it is played)."""
         self.logic = logic
         self.interception_calculator = interception_calculator
         self.throw_decider = throw_decider

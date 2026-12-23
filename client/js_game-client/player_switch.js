@@ -2,7 +2,7 @@
 // the same position, one walks to the next position. Built the same way as the
 // fullscreen button (created in JS, inline styles) and stacked below it.
 //
-// Imports only state.js on purpose: network.js imports this module to mount the
+// Imports only state.js and utils.js on purpose: network.js imports this module to mount the
 // buttons, so importing network.js back would create a module cycle. The socket
 // is reached through State instead.
 
@@ -14,7 +14,8 @@ export const NEXT_POSITION = 'next_position';
 
 const FORBIDDEN_MS = 5000;
 
-// Server-side failure reasons (see player_switch.py).
+// Server-side failure reasons that get an explanation (see player_switch.py for all of
+// them); the others only show the forbidden sign.
 const REASON_DISABLED = 'disabled';
 const REASON_MESSAGES = {
   [REASON_DISABLED]: 'Stick with your current player for now.',
@@ -40,7 +41,8 @@ const BUTTONS = [
 ];
 
 // Matches the fullscreen button's look; fixed box so the button stack lines up.
-// Exported because audio.js hangs the mute button off the bottom of the same stack.
+// Exported because audio.js (mute) and settings.js hang their buttons off the bottom of
+// the same stack. `top` is in px.
 export function buttonStyle(top) {
   return 'position: fixed; top: ' + top + 'px; right: 10px; z-index: 1000; '
     + 'width: 44px; height: 40px; display: flex; align-items: center; justify-content: center; '
@@ -49,6 +51,10 @@ export function buttonStyle(top) {
     + 'transition: all 0.3s ease; user-select: none; touch-action: manipulation;';
 }
 
+/**
+ * Ask the server for a switch (SAME_POSITION or NEXT_POSITION). The new player arrives
+ * with the next state update, a refusal as `switch_player_failed` (see showForbidden).
+ */
 export function sendSwitch(mode) {
   const socket = State.gameSocket;
   if (socket && socket.readyState === WebSocket.OPEN) {
@@ -56,6 +62,7 @@ export function sendSwitch(mode) {
   }
 }
 
+/** Create the two switch buttons on the first call. */
 export function ensureButtons() {
   for (const spec of BUTTONS) {
     if (State.playerSwitch.buttons[spec.mode]) continue;

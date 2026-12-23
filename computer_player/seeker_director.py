@@ -1,3 +1,4 @@
+"""Steers the CPU controlled seekers after the flag runner."""
 import math
 from typing import List, Optional
 
@@ -6,9 +7,8 @@ from core.game_state import GameState
 
 class SeekerDirector:
     """
-    The SeekerDirector class is responsible for managing the behavior of the seeker player in the game.
-    It determines the seeker's actions based on the current game state, including the positions of other players,
-    the flag, and the overall game dynamics.
+    Steers the CPU seekers of both teams: they chase the flag runner once both the seekers and the flag
+    runner are on pitch, regardless of the other players. Called by the ComputerPlayerOrchestrator every step.
 
     Without `pursuit_lead_cap` a seeker runs at the flag runner's position one CPU step ahead.
     With it, the seeker leads the flag runner by the time it needs to get there (at most
@@ -24,7 +24,7 @@ class SeekerDirector:
         """Steer the CPU-controlled seekers only.
 
         `cpu_seekers` is supplied per call so a seeker a human has taken over is
-        never re-steered here.
+        never re-steered here. `dt` is the game time in seconds of one CPU step.
         """
         if self.state.seeker_on_pitch and self.state.flag_runner_on_pitch:
             for player in cpu_seekers:
@@ -33,7 +33,7 @@ class SeekerDirector:
                         if self.pursuit_lead_cap is not None:
                             self._pursue(player, self.state.flag_runner)
                             continue
-                        # move towards the flag runner's nextposition
+                        # move towards the flag runner's next position
                         next_flag_runner_position = Vector2(
                             self.state.flag_runner.position.x + self.state.flag_runner.velocity.x * dt,
                             self.state.flag_runner.position.y + self.state.flag_runner.velocity.y * dt

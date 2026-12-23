@@ -1,3 +1,4 @@
+"""Beater strategy for the seeker phase: guard the own seeker and beat the threats to it."""
 import logging
 import math
 import random
@@ -24,7 +25,8 @@ class BeaterSeekerFocus(BaseStrategy):
     hoop defence (BeaterThrowDecider.should_throw_at_volleyball_holder).
 
     Focus beaters are the `seeker_focus_beaters` beaters of a team closest to its own seeker when the
-    seekers enter, kept while they are on stick (`select`). Each team decides once per seeker phase
+    seekers enter, kept while they and the own seeker are on stick (`select`). While the own seeker is
+    knocked out, all beaters play the volleyball game. Each team decides once per seeker phase
     whether it plays with a seeker focus at all (probability `seeker_focus_probability`) or keeps
     all beaters on the volleyball game.
     """
@@ -62,7 +64,10 @@ class BeaterSeekerFocus(BaseStrategy):
         return bool(self._uses_seeker_focus[team]) and self.logic.state.seeker_on_pitch
 
     def select(self, team: int) -> List[str]:
-        """Ids of the team's seeker focus beaters in this step (empty before the seekers enter)."""
+        """
+        Ids of the team's seeker focus beaters in this step, human steered ones included. Empty before the seekers
+        enter, while the own seeker is knocked out, or if the team plays without a seeker focus (drawn here).
+        """
         state = self.logic.state
         seeker = self._seeker(team)
         if self.seeker_focus_beaters <= 0 or not state.seeker_on_pitch:
