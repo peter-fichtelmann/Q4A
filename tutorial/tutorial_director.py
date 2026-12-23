@@ -966,7 +966,8 @@ class TutorialDirector:
         self._strip_all_balls()
         scorer = self._cpu(1 - trainee.team, PlayerRole.CHASER)
         self._park_others({scorer.id} if scorer else ())
-        self._teleport(trainee, 10, 11)
+        # Too far off to save the goal, even running at once.
+        self._teleport(trainee, 4, 28)
         if scorer is not None:
             self._teleport(scorer, 26, 16.5)
             self._give_ball(scorer, self.state.volleyball)
@@ -1216,9 +1217,9 @@ class TutorialDirector:
         partner = self._cpu(opponent_team, PlayerRole.BEATER, exclude={cheater.id} if cheater else set())
         active = {b.id for b in (cheater, partner) if b is not None}
         self._park_others(active)
-        # The trainee watches from a distance: the free dodgeball is legally
-        # theirs, and collecting it would end the situation before the foul.
-        self._teleport(trainee, 4, 16.5)
+        # The free dodgeball is legally the trainee's, and collecting it would end the situation
+        # before the foul: they start so far away that the cheater always gets there first.
+        self._teleport(trainee, 1, 31)
         if cheater is not None:
             self._teleport(cheater, 34, 4)
             if len(self.state.dodgeballs) > 0:
@@ -1229,7 +1230,7 @@ class TutorialDirector:
             if len(self.state.dodgeballs) > 1:
                 self._give_ball(partner, self.state.dodgeballs[1])
         if len(self.state.dodgeballs) > 2:
-            self._free_ball(self.state.dodgeballs[2], 35, 25)
+            self._free_ball(self.state.dodgeballs[2], 34.8, 20.8)
         if cheater is not None:
             self._set_ai('third_dodgeball_cheat', cheater_id=cheater.id)
         else:
