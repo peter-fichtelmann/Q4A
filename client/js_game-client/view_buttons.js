@@ -1,5 +1,5 @@
-// Two floating buttons for the picture: one switches between the bird's eye view and the
-// broadcast camera, one turns the broadcast camera (drag on it; a tap or click turns it back).
+// Two floating buttons for the picture: one goes through the views (bird's eye,
+// broadcast camera, a player's eyes), one turns the 3D camera (drag on it; a tap or click resets it).
 // They continue the button column of player_switch.js, audio.js and settings.js, or stand
 // next to it on screens too low for the whole column.
 
@@ -24,7 +24,7 @@ function placeButtons() {
 }
 
 function updateButtons() {
-  const on = View.isBroadcast();
+  const on = View.is3d();
   toggleButton.style.borderColor = on ? '#ffd740' : 'rgba(255,255,255,0.3)';
   turnButton.style.display = on ? 'flex' : 'none';
 }
@@ -72,7 +72,7 @@ export function ensureViewButtons() {
   if (toggleButton) return;
   toggleButton = makeButton('viewToggleButton', '🎥',
     State.isTouchDevice ? 'Switch the camera' : 'Switch the camera (V)', TOGGLE_TOP);
-  onActivate(toggleButton, () => View.toggleBroadcast());
+  onActivate(toggleButton, () => View.nextView());
   turnButton = makeButton('viewTurnButton', '↻',
     State.isTouchDevice ? 'Drag to turn the camera, tap to reset it'
       : 'Drag here, or hold the right mouse button anywhere, to turn the camera. Click to reset it.', TURN_TOP);

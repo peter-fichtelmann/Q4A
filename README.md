@@ -83,15 +83,17 @@ Press `Ctrl+C` in the terminal where the server is running to stop it.
 | Claim the third dodgeball | `C` or the CLAIM button | CLAIM button |
 | Switch to a computer-controlled teammate, same position | `Q` or `⇆` | `⇆` |
 | Switch to the next position | `E` or `⇅` | `⇅` |
-| Switch between top-down view and 3D broadcast camera | `V` or `🎥` | `🎥` |
-| Turn the broadcast camera | hold the right mouse button and drag, or drag `↻` (click `↻` to reset) | drag `↻` (tap to reset) |
+| Switch the camera: top-down view, 3D broadcast camera, 3D view through a player's eyes | `V` or `🎥` | `🎥` |
+| Turn the 3D camera | hold the right mouse button and drag, or drag `↻` (click `↻` to reset) | drag `↻` (tap to reset) |
 | Fullscreen | `F` or `⛶` | `⛶` or double tap on the right side |
 | Mute | `🔊` | `🔊` |
 | Settings (pauses the game for everybody) | `Esc` or `⚙` | `⚙` |
 
+Through a player's eyes the camera turns with your steering: run to the left and it turns left, run backwards (`S`) and it stays. Move the mouse cursor to the lower edge to stop; `↻` turns you to the volleyball. Spectators look through the player who was closest to the volleyball when they switched to this camera, and go on to others with `Q` / `⇆` (same position, both teams) and `E` / `⇅` (next position). This camera is not available in the tutorial.
+
 A throw reaches full strength after 0.4 seconds and then leaves by itself; releasing earlier gives a weaker throw. The aim is fixed when you start to charge.
 
-The settings menu has the volume, the throw assist (turns your throws by a few degrees onto a pass, beat or shot), the names above human players, the broadcast camera, a way back into the room lobby (teams, positions, computer skill) and leaving the game. It is not available in the tutorial.
+The settings menu has the volume, the throw assist (turns your throws by a few degrees onto a pass, beat or shot), the names above human players, the camera, a way back into the room lobby (teams, positions, computer skill) and leaving the game. It is not available in the tutorial.
 
 ## Features
 
@@ -105,7 +107,7 @@ The settings menu has the volume, the throw assist (turns your throws by a few d
 - **Computer players** fill every position without a human, with tactics for attack, defence, beaters and seekers. Each team can be set to low, medium or high skill.
 - **Rooms**: create a room and share its ID, drag your player to a team and position or to the spectators, and name your player and team. Names are checked for foul language.
 - **Interactive tutorial** with Donatella as your guide, from the first steps to the third-dodgeball rules.
-- **Browser client** for PC and mobile, with a top-down view, an optional 3D broadcast camera, crowd sounds and spoken referee calls.
+- **Browser client** for PC and mobile, with a top-down view, an optional 3D broadcast camera and a 3D view through a player's eyes, crowd sounds and spoken referee calls.
 
 Game time runs three times as fast as real time (`Config.GAME_TIME_TO_REAL_TIME_RATIO`).
 
@@ -190,9 +192,10 @@ The message types are listed in the docstrings of the two WebSocket handlers in 
 		- `network.js` — WebSocket connection, decoding the binary state
 		- `input.js` — keyboard, mouse and joystick
 		- `state.js`, `render_state.js` — runtime state, and the predicted state that is drawn
-		- `rendering.js` — top-down picture and the HUD of both views
+		- `rendering.js` — top-down picture and the HUD of all views
 		- `view.js`, `view_buttons.js` — switching and turning the camera
-		- `broadcast/` — 3D broadcast camera view (three.js)
+		- `followed_player.js` — whose eyes the player view looks through
+		- `broadcast/` — the 3D views: broadcast camera and player's eyes (three.js)
 		- `audio.js` — crowd sounds, referee voice, volume
 		- `penalty_announcements.js`, `match_popups.js` — referee calls, flag catch and game over boxes
 		- `catch_replay.js` — slow motion replay of a flag catch in its box

@@ -70,6 +70,12 @@ const CARD_CSS = 'background: #1c2233; border: 2px solid rgba(255,255,255,0.25);
 const BTN_CSS = 'display: block; width: 100%; margin-top: 12px; padding: 10px 14px; font-size: 16px; '
   + 'color: white; background: #2f3b5c; border: 1px solid rgba(255,255,255,0.3); border-radius: 8px; cursor: pointer;';
 
+const VIEW_NAMES = {
+  topdown: 'Top-down',
+  broadcast: 'Broadcast camera (3D)',
+  player: "Player's eyes (3D)",
+};
+
 /** Build the menu; it is built anew each time it opens and shows the current settings. */
 function buildPanel() {
   panel = el('div', OVERLAY_CSS);
@@ -104,15 +110,19 @@ function buildPanel() {
   namesLabel.appendChild(el('span', '', 'Show names of human players above their players'));
   card.appendChild(namesLabel);
 
-  // 3D sideline camera instead of the top-down picture (view.js); the game itself is the same.
-  const viewLabel = el('label', 'display: flex; align-items: center; gap: 8px; margin-top: 10px; cursor: pointer;');
-  const viewBox = el('input', 'width: 18px; height: 18px;');
-  viewBox.type = 'checkbox';
-  viewBox.checked = View.broadcastWanted();
-  // Falls back to unchecked when the browser cannot show it.
-  viewBox.addEventListener('change', async () => { viewBox.checked = await View.setBroadcast(viewBox.checked); });
-  viewLabel.appendChild(viewBox);
-  viewLabel.appendChild(el('span', '', 'Broadcast camera (3D view, key V)'));
+  // The picture of the pitch (view.js); the game itself is the same in all of them.
+  const viewLabel = el('label', 'display: flex; align-items: center; gap: 8px; margin-top: 10px;');
+  viewLabel.appendChild(el('span', '', 'Camera (key V)'));
+  const viewSelect = el('select', 'flex: 1; padding: 6px; font-size: 15px;');
+  for (const mode of View.VIEW_MODES) {
+    const option = el('option', '', VIEW_NAMES[mode]);
+    option.value = mode;
+    viewSelect.appendChild(option);
+  }
+  viewSelect.value = View.wantedView();
+  // Falls back to the top-down view when the browser cannot show the 3D ones.
+  viewSelect.addEventListener('change', async () => { viewSelect.value = await View.setView(viewSelect.value); });
+  viewLabel.appendChild(viewSelect);
   card.appendChild(viewLabel);
 
   const lobbyBtn = el('button', BTN_CSS, 'Change game room (teams, positions & computer skill)');

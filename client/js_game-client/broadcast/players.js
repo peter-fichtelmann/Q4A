@@ -297,7 +297,7 @@ export function createFigure() {
   hips.add(torso);
   const chest = part(GEO.torso, 'jersey', torso, 0, 0.3, 0, true);
   chest.scale.set(1.3, 1, 0.82);
-  part(GEO.neck, 'skin', torso, 0, 0.6, 0);
+  const neck = part(GEO.neck, 'skin', torso, 0, 0.6, 0);
   const head = new THREE.Group();
   head.position.y = HEAD_Y;
   torso.add(head);
@@ -358,7 +358,7 @@ export function createFigure() {
   root.add(icon);
 
   return {
-    root: root, body: body, hips: hips, torso: torso, head: head, band: band,
+    root: root, body: body, hips: hips, torso: torso, neck: neck, head: head, band: band,
     flagPivot: flagPivot, arms: [armL, armR], legs: [legL, legR], slots: slots, casters: casters,
     selectRing: selectRing, immuneRing: immuneRing, dome: dome, icon: icon,
     // Look and animation state.
@@ -918,9 +918,13 @@ function updateMarkers(figure, player, frame, dt) {
   }
   figure.shield = blendWeight(figure.shield, !!player.dodgeball_immunity, dt, SHIELD_POP_TIME, SHIELD_POP_TIME);
   const shown = figure.shield > 0;
+  // Seen from inside the head, head, neck, dome and icon would only be in the way.
+  const inside = player.id !== undefined && player.id === frame.viewerId;
+  figure.head.visible = !inside;
+  figure.neck.visible = !inside;
   figure.immuneRing.visible = shown;
-  figure.dome.visible = shown;
-  figure.icon.visible = shown;
+  figure.dome.visible = shown && !inside;
+  figure.icon.visible = shown && !inside;
   if (!shown) return;
   updateShieldLook(colors.immunityShield, frame.nowMs || 0);
   const pop = Math.max(0.01, ramp(0, 1, figure.shield));
@@ -1033,7 +1037,10 @@ export function updateFigure(figure, player, frame, isFlagRunner, ctx) {
   updateMarkers(figure, player, frame, dt);
 }
 
-/** All figures of the match: { group, update(gs, frame) }, update once per drawn frame. */
+/**
+ * All figures of the match: { group, update(gs, frame), headingOf(id) }, update once per drawn
+ * frame. headingOf: the way a player's figure faces (rad from +y toward +x).
+ */
 export function createPlayers() {
   const group = new THREE.Group();
   group.name = 'players';
@@ -1147,5 +1154,10 @@ export function createPlayers() {
     pool.forEach(sweep);
   }
 
-  return { group: group, update: update };
+  function headingOf(id) {
+    const figure = pool.get(id);
+    return figure ? figure.yaw : 0;
+  }
+
+  return { group: group, update: update, headingOf: headingOf };
 }

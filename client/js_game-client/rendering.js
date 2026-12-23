@@ -1,5 +1,5 @@
 // Draws every frame on the 2D canvas: the whole top-down picture of the pitch, and the HUD
-// that lies over the pitch in both views. The 3D picture itself is drawn by broadcast/.
+// that lies over the pitch in every view. The 3D picture itself is drawn by broadcast/.
 
 import { Config } from './config.js';
 import { State } from './state.js';
@@ -7,7 +7,8 @@ import { updateViewport } from './viewport.js';
 import { updateMatchPopups, teamScoreText } from './match_popups.js';
 import { drawPenaltyAnnouncements } from './penalty_announcements.js';
 import { buildRenderableState } from './render_state.js';
-import { getColors, teamLetter, roleName, isDodgeball, isVolleyball, dodgeballTeam } from './palette.js';
+import { getColors, teamLetter, roleName, isHeld, isDodgeball, isVolleyball, dodgeballTeam } from './palette.js';
+import { followedPlayerId } from './followed_player.js';
 import * as View from './view.js';
 
 // Full pulse sweep (faint -> clear -> faint) of the dodgeball immunity shield, in ms.
@@ -388,18 +389,44 @@ function drawTopDownWorld(ctx, gs) {
   }
 }
 
+/** Whether the player whose eyes we look through has this ball in their hands. */
+function isHeldByFollowed(ball, gs) {
+  const player = gs.players[followedPlayerId()];
+  if (!isHeld(ball) || !player || !player.has_ball) return false;
+  return Math.hypot(ball.position.x - player.position.x, ball.position.y - player.position.y) < 1;
+}
+
+/** Player view: whose eyes these are, and that they are knocked out, which cannot be seen from inside. */
+function drawFollowedPlayer(ctx, gs) {
+  const player = gs.players && gs.players[followedPlayerId()];
+  if (!player) return;
+  const team = teamLetter(player.team) === 'A' ? 0 : 1;
+  const parts = [State.teamNames[team], roleName(player)];
+  if (State.showNames && State.humanNames[player.id]) parts.unshift(State.humanNames[player.id]);
+  if (player.is_knocked_out) parts.push('knocked out, back to hoops');
+  else if (player.dodgeball_immunity) parts.push('immune');
+  ctx.save();
+  ctx.font = `bold ${Math.max(12, Math.round(Config.CANVAS_HEIGHT / 50))}px sans-serif`;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+  ctx.fillStyle = '#ffffff';
+  ctx.shadowColor = 'rgba(0,0,0,0.9)'; ctx.shadowBlur = 4;
+  ctx.fillText(parts.join(' · '), Config.CANVAS_WIDTH / 2, Config.CANVAS_HEIGHT - 26);
+  ctx.restore();
+}
+
 /**
- * Everything drawn over the picture of the pitch, in either view: names, the volleyball's
+ * Everything drawn over the picture of the pitch, in every view: names, the volleyball's
  * delay clock and stalled countdown, referee calls, arrows to off-screen balls, the throw
  * charge bars and the touch joystick. Also keeps the score bug and match popups up to date.
  */
 function drawHud(ctx, gs) {
   const colors = getColors();
-  const broadcast = View.isBroadcast();
+  const in3d = View.is3d();
+  const playerView = State.view.mode === 'player';
   const scale = View.refScale();
   const lineThickness = Math.max(1, scale / 15);
   // The top-down view without the follow viewport shows the whole pitch: nothing is off screen there.
-  const wholePitchVisible = !broadcast && !State.viewport.enabled;
+  const wholePitchVisible = !in3d && !State.viewport.enabled;
   const onScreen = (s, m = 2) => wholePitchVisible
     || (s.x >= -m && s.x <= Config.CANVAS_WIDTH + m && s.y >= -m && s.y <= Config.CANVAS_HEIGHT + m);
 
@@ -410,14 +437,14 @@ function drawHud(ctx, gs) {
       if (roleName(player) === 'seeker' && !gs.seeker_on_pitch) continue;
       const pos = player.position || player.pos || player;
       const local = View.pxPerMeterAt(pos.x, pos.y);
-      // Above the circle in the top-down view, above the head in the broadcast view.
+      // Above the circle in the top-down view, above the head in the 3D views.
       const anchor = View.worldToScreen(pos.x, pos.y, View.nameHeight(player));
       if (!onScreen(anchor, (player.id === State.localPlayerId) ? 10 : 2)) continue;
-      const bottom = broadcast ? anchor.y - 3 : anchor.y - Math.max(2, Config.PLAYER_RADIUS * local) - 3;
+      const bottom = in3d ? anchor.y - 3 : anchor.y - Math.max(2, Config.PLAYER_RADIUS * local) - 3;
       ctx.save(); ctx.globalAlpha = player.is_knocked_out ? 0.3 : 0.55; ctx.fillStyle = '#cccccc';
       ctx.font = `${Math.max(9, Math.round(0.75 * Config.PLAYER_RADIUS * local))}px sans-serif`;
       ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
-      if (broadcast) { ctx.globalAlpha = player.is_knocked_out ? 0.45 : 0.9; ctx.fillStyle = '#ffffff'; ctx.shadowColor = 'rgba(0,0,0,0.8)'; ctx.shadowBlur = 3; }
+      if (in3d) { ctx.globalAlpha = player.is_knocked_out ? 0.45 : 0.9; ctx.fillStyle = '#ffffff'; ctx.shadowColor = 'rgba(0,0,0,0.8)'; ctx.shadowBlur = 3; }
       ctx.fillText(humanName, anchor.x, bottom); ctx.restore();
     }
   }
@@ -430,13 +457,15 @@ function drawHud(ctx, gs) {
     for (const ball of Object.values(gs.balls)) {
       const bpos = ball.position || ball.pos || ball;
       const ground = View.worldToScreen(bpos.x, bpos.y);
-      if (!onScreen(ground)) {
+      // A player sees a ball near them in the air, not the grass under it.
+      if (!onScreen(playerView ? View.worldToScreen(bpos.x, bpos.y, View.ballHeight(ball.id)) : ground)) {
+        if (playerView && isHeldByFollowed(ball, gs)) continue;
         if (!wholePitchVisible) offScreenBalls.push({ screen: ground, color: isDodgeball(ball) ? colors.dodgeball : colors.volleyball, isDead: ball.is_dead });
         continue;
       }
       if (!isVolleyball(ball)) continue;
-      // beside and above the ball where it is drawn, which in the broadcast view is up in the air
-      const anchor = broadcast ? View.worldToScreen(bpos.x, bpos.y, View.ballHeight(ball.id)) : ground;
+      // beside and above the ball where it is drawn, which in the 3D views is up in the air
+      const anchor = in3d ? View.worldToScreen(bpos.x, bpos.y, View.ballHeight(ball.id)) : ground;
       const local = View.pxPerMeterAt(bpos.x, bpos.y);
       // render delay-of-game indicator near volleyball when bin > 0
       if (delayBin > 0) {
@@ -461,9 +490,10 @@ function drawHud(ctx, gs) {
   }
 
   // The follow viewport keeps a spectator's picture still, so it points at no balls for them;
-  // the broadcast camera moves for everybody.
-  const showArrows = broadcast || (State.viewport.enabled && State.gameState && State.localPlayerId);
+  // the 3D cameras move for everybody.
+  const showArrows = in3d || (State.viewport.enabled && State.gameState && State.localPlayerId);
   if (showArrows && offScreenBalls.length > 0) drawOffScreenBallIndicators(ctx, offScreenBalls, scale);
+  if (playerView) drawFollowedPlayer(ctx, gs);
   drawThrowChargeBars(ctx);
 
   if (State.isTouchDevice && (State.joystick.active || State.joystick.opacity > 0)) {
@@ -477,12 +507,12 @@ function drawHud(ctx, gs) {
 
 /** Draw one frame; `nowMs` is the frame's time (requestAnimationFrame), evener than the clock. */
 export function renderGame(nowMs = performance.now()) {
-  const broadcast = View.isBroadcast();
-  const ctx = State.ctx; const gs = buildRenderableState({ predict: !broadcast });
+  const in3d = View.is3d();
+  const ctx = State.ctx; const gs = buildRenderableState({ predict: !in3d });
   if (!ctx) { console.log('No canvas context available'); return; }
   if (!gs) { if (State.debug.enabled) console.log('No game state available'); return; }
 
-  if (broadcast) {
+  if (in3d) {
     // The pitch is drawn in 3D on the canvas underneath; this one only carries the HUD.
     ctx.clearRect(0, 0, Config.CANVAS_WIDTH, Config.CANVAS_HEIGHT);
     View.renderBroadcast(gs, nowMs);
