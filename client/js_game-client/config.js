@@ -13,6 +13,10 @@ export const Config = {
   PLAYER_RADIUS: 1.6,
   VOLLEYBALL_RADIUS: 0.1,
   DODGEBALL_RADIUS: 0.1,
+  // m per game second: a slower free dodgeball cannot beat anybody
+  DODGEBALL_DEAD_VELOCITY_THRESHOLD: 4 / 3,
+  // share of its speed a free ball loses per game second
+  BALL_DEACCELERATION_RATE: 0.15,
   FLAG_RUNNER_RADIUS: 0.4,
   // Game seconds per real second. This default matches config.py's
   // GAME_TIME_TO_REAL_TIME_RATIO in case a client ever renders before initial_state arrives.
