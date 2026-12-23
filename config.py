@@ -89,6 +89,8 @@ class Config:
     STALLED_TURNOVER_TACKLE_IMMUNITY_TIME = STALLED_TURNOVER_TACKLE_IMMUNITY_TIME_REAL * GAME_TIME_TO_REAL_TIME_RATIO
     RESET_DRIVE_START_GRACE_REAL = 1.0  # real seconds after the start of a drive in which its initiator may move the volleyball back across restrictor lines without a reset
     RESET_DRIVE_START_GRACE = RESET_DRIVE_START_GRACE_REAL * GAME_TIME_TO_REAL_TIME_RATIO
+    ALIVE_KEEPER_BOUNDARY_PROTECTION_TIME_REAL = 2.0  # real seconds a keeper who made the volleyball alive cannot carry it out of bounds (the auto-fetch may run them into the boundary)
+    ALIVE_KEEPER_BOUNDARY_PROTECTION_TIME = ALIVE_KEEPER_BOUNDARY_PROTECTION_TIME_REAL * GAME_TIME_TO_REAL_TIME_RATIO
 
     # an upper limit in m^2 despite its name; should be at least (4 * PLAYER_RADIUS)**2, the free way zones of BoundaryLogic
     MIN_SQUARED_DISTANCE_PLAYER_PLAYER_CALCULATION = 4 # only calculate and store distances for player pairs that are within this squared distance to save on calculations and memory, since distant players won't interact with each other

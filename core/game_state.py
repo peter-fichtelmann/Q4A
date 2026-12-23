@@ -67,6 +67,8 @@ class GameState:
     is_stalled_turnover_pending: bool = False                  # True while the volleyball in turnover was turned over for being stalled
     tackle_immune_until: Dict[str, float] = field(default_factory=dict)  # player id -> game time until which the player cannot be tackled
     reset_drive_start_grace: float = 3.0                       # Game seconds after the start of a drive in which its initiator may move the volleyball back across restrictor lines without a reset
+    alive_keeper_boundary_protection_time: float = 6.0         # Game seconds a keeper who made the volleyball alive cannot carry it out of bounds
+    boundary_protected_until: Dict[str, float] = field(default_factory=dict)  # player id -> game time until which the player cannot carry the volleyball out of bounds
     third_dodgeball: str = None # id of the dead third dodgeball while the other two are with one team, else None
     third_dodgeball_team: str = None # team (0 or 1) which is assigned the third dodgeball
     potential_third_dodgeball_interference_kwargs: Dict[str, str] = field(default_factory=lambda: {'player_id': None, 'dodgeball_id': None}) # player and third dodgeball of a possible interference, which is none if a beat attempt succeeds in time
@@ -152,6 +154,10 @@ class GameState:
     def grant_stalled_turnover_tackle_immunity(self, player_id: str) -> None:
         """Protect a player who just picked up a stalled volleyball turnover from tackles."""
         self.tackle_immune_until[player_id] = self.game_time + self.stalled_turnover_tackle_immunity_time
+
+    def grant_boundary_protection(self, player_id: str) -> None:
+        """Keep a keeper who just made the volleyball alive from carrying it out of bounds."""
+        self.boundary_protected_until[player_id] = self.game_time + self.alive_keeper_boundary_protection_time
 
     def is_in_own_keeper_zone(self, player: Player) -> bool:
         """True while any part of the player is inside their team's keeper zone."""
@@ -248,6 +254,8 @@ class GameState:
             is_stalled_turnover_pending=self.is_stalled_turnover_pending,
             tackle_immune_until=self.tackle_immune_until.copy(),
             reset_drive_start_grace=self.reset_drive_start_grace,
+            alive_keeper_boundary_protection_time=self.alive_keeper_boundary_protection_time,
+            boundary_protected_until=self.boundary_protected_until.copy(),
             third_dodgeball=self.third_dodgeball,
             third_dodgeball_team=self.third_dodgeball_team,
             potential_third_dodgeball_interference_kwargs=(
@@ -279,7 +287,7 @@ class GameState:
         Serialize only the dynamic attributes (modified by game_logic) of the game state.
         In addition the squared distance dictionaries are not included. Their main purpose is to speed up calculations in game_logic,
         but they do not contain any additional information.
-        The throw charges, the throw and tackle block times and is_stalled_turnover_pending are not included either.
+        The throw charges, the throw and tackle block times, the boundary protection and is_stalled_turnover_pending are not included either.
 
         This allows more efficient logging. The values are the live objects, not copies.
         """
