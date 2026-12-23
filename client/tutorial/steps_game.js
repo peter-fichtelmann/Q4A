@@ -536,8 +536,8 @@ const sections = [
                 },
             },
             {
-                // Switching is refused everywhere else in the tutorial (the forbidden
-                // sign shows on the buttons); this scenario is where it is unlocked.
+                // Switching is refused in all other steps (the forbidden sign shows on
+                // the buttons); only this scenario and free play unlock it.
                 scenario: 'player_switch_demo',
                 anchor: () => A.domRect('#switchSamePositionButton'),
                 extraHighlight: () => [A.domRect('#switchNextPositionButton')].filter(Boolean),
@@ -561,8 +561,8 @@ const sections = [
         steps: [
             {
                 id: 'lineup_headbands',
-                // The one scenario that puts the flag seeker phase on pitch, so all
-                // four positions — seekers included — are visible at once.
+                // This scenario puts the flag seeker phase on pitch, so all four
+                // positions — seekers included — are visible at once.
                 scenario: 'lineup_all_positions',
                 anchor: () => lineupPlayerRect('chaser'),
                 extraHighlight: () => [

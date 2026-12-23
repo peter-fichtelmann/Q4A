@@ -1,5 +1,8 @@
+// The one mutable state object shared by all modules of the game page.
+
 export const State = {
   gameSocket: null,
+  // The game state as received last (see network.js); null until the server sent the first one.
   gameState: null,
   ballVelocities: {},
   canvas: null,
@@ -22,6 +25,8 @@ export const State = {
   roomId: null,
   playersOrder: null,
   ballsOrder: null,
+  // tickSeconds: game seconds per server tick. lastUpdateAtMs: performance.now() of the last state.
+  // updateSeq: number of states received so far.
   network: { tickSeconds: 0, lastUpdateAtMs: 0, updateSeq: 0 },
   // Game paused for everybody (someone has the settings menu open).
   paused: false,
@@ -32,8 +37,10 @@ export const State = {
   // Entity id -> name of the human steering it; drawn above the player when showNames is on.
   humanNames: {},
   showNames: true,
+  // Mouse position in canvas pixels; null while it is off the canvas.
   mousePos: null,
-  // Charged throw of the steered player: bars filled so far (one per server tick) out of fullTicks.
+  // Charged throw of the steered player: bars filled so far (one per server tick) out of fullTicks
+  // (set by the server). endedTicks, endedAt: bars and time (performance.now() ms) of the last throw.
   // pressed: the throw action (space, mouse button, right-side touch) is held down.
   throwCharge: { ticks: 0, fullTicks: 10, pressed: false, touchId: null, endedTicks: 0, endedAt: null },
   isTouchDevice: false,

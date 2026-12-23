@@ -41,8 +41,8 @@ const BUTTONS = [
 ];
 
 // Matches the fullscreen button's look; fixed box so the button stack lines up.
-// Exported because audio.js (mute) and settings.js hang their buttons off the bottom of
-// the same stack. `top` is in px.
+// Exported because audio.js (mute), settings.js and view_buttons.js hang their buttons off
+// the bottom of the same stack. `top` is in px.
 export function buttonStyle(top) {
   return 'position: fixed; top: ' + top + 'px; right: 10px; z-index: 1000; '
     + 'width: 44px; height: 40px; display: flex; align-items: center; justify-content: center; '

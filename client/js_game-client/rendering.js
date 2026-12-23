@@ -1,3 +1,6 @@
+// Draws every frame on the 2D canvas: the whole top-down picture of the pitch, and the HUD
+// that lies over the pitch in both views. The 3D picture itself is drawn by broadcast/.
+
 import { Config } from './config.js';
 import { State } from './state.js';
 import { updateViewport } from './viewport.js';
@@ -48,8 +51,6 @@ function isBeaterRole(role) {
   return role === 'beater' || role === 'BEATER';
 }
 
-// Glowing red line from a claiming beater to the third dodgeball they claimed.
-// Only beaters see it: it tells them which ball is taken and who has the free way.
 // Number counted down above the stalled volleyball (see VolleyballLogic._check_stalled_volleyball).
 function drawStalledCountdown(ctx, bx, by, seconds, xScale) {
   const fontPx = Math.max(12, xScale * 1.1);
@@ -66,6 +67,8 @@ function drawStalledCountdown(ctx, bx, by, seconds, xScale) {
   ctx.restore();
 }
 
+// Glowing red line from a claiming beater to the third dodgeball they claimed.
+// Only beaters see it: it tells them which ball is taken and who has the free way.
 function drawClaimLine(ctx, gs, worldToScreen, xScale, color) {
   if (!gs.players || !gs.balls || !gs.third_dodgeball_id) return;
   const me = gs.players[State.localPlayerId];

@@ -1,3 +1,6 @@
+// The game WebSocket: decodes what the server sends (JSON messages and binary state updates)
+// into State, and sends movement and throws.
+
 import { Config } from './config.js';
 import { State } from './state.js';
 import { getQueryParam } from './utils.js';
@@ -15,11 +18,13 @@ function getNowMs() {
   return (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
 }
 
+/** Note that a state arrived: when, and one more; both views predict ahead from there. */
 function rememberServerUpdateTime() {
   State.network.lastUpdateAtMs = getNowMs();
   State.network.updateSeq += 1;
 }
 
+/** Give balls that came without a velocity the one in `ballVelocities` (ball id -> {x, y}). */
 function mergeBallVelocityFallbacks(gameState, ballVelocities) {
   if (!gameState || !gameState.balls || !ballVelocities) return;
   for (const [ballId, velocity] of Object.entries(ballVelocities)) {
@@ -34,6 +39,7 @@ function mergeBallVelocityFallbacks(gameState, ballVelocities) {
   }
 }
 
+/** Remember the ball velocities of a state in State.ballVelocities, for the fallback above. */
 function cacheBallVelocities(gameState) {
   if (!gameState || !gameState.balls) return;
   State.ballVelocities = State.ballVelocities || {};
@@ -47,6 +53,7 @@ function cacheBallVelocities(gameState) {
   }
 }
 
+/** Open the game socket for the room and player in the page URL; without them, back to the lobby. */
 export function connectGame() {
   State.roomId = getQueryParam('room');
   State.connectionPlayerId = getQueryParam('player');
@@ -82,6 +89,11 @@ export function connectGame() {
   State.gameSocket.onclose = () => { console.log('Game connection closed'); };
 }
 
+/**
+ * Apply one server message. 'initial_state' brings the config and everything that stays the same
+ * (roles, teams, id orders) and creates the buttons; 'state_update' (a decoded binary state) is
+ * merged into State.gameState, so fields it does not carry keep their value.
+ */
 export function handleMessage(message) {
   if (message.type === 'initial_state') {
     State.gameState = message.game_state;
@@ -228,7 +240,7 @@ export function handleMessage(message) {
     // Right after the merge, before the hooks below: if one of them throws, a stale
     // time would make the renderer extrapolate the fresh positions further and further.
     rememberServerUpdateTime();
-    // Cheers for a quaffle goal and for a caught flag runner; both show up here
+    // Cheers for a volleyball goal and for a caught flag runner; both show up here
     // as a score increase.
     Audio.noteScore(State.gameState && State.gameState.score);
     // Crowd swell for a beat, which shows up here as a new knockout.
@@ -237,6 +249,7 @@ export function handleMessage(message) {
   }
 }
 
+/** Send a movement direction in pitch coordinates: 4 bytes, two little-endian 16-bit floats. */
 export function sendPlayerInput(dirX, dirY) {
   const sock = State.gameSocket;
   if (sock && sock.readyState === WebSocket.OPEN) {
@@ -282,6 +295,12 @@ export function sendThrowEnd() {
   }
 }
 
+/**
+ * Decode a binary state update (versions 1 to 9; written by broadcast_to_room in main.py, which
+ * has to stay in step). Players and balls come in the order of State.playersOrder / ballsOrder.
+ * A held ball only says that it is held (holder_id true), not by whom. Returns null when the
+ * version is unknown or the data is too short.
+ */
 export function parseBinaryState(arrayBuffer) {
   function halfToFloat(h) {
     const s = (h & 0x8000) >>> 15;

@@ -321,7 +321,7 @@ function addStand(scene, L, W, maxAniso) {
   const riser = 0.45;
   const start = BOARD_OFFSET + 2; // m from the pitch edge to the first riser
   const uRepeat = 12; // metres of crowd per texture width
-  const vPerMetre = 0.25; // eight texture rows per 32 m of profile ~ one row per tier
+  const vPerMetre = 0.25; // textures per metre of profile: the 8 rows of crowdTexture() every 4 m
 
   const seats = { positions: [], normals: [], uvs: [], indices: [] };
   const wall = { positions: [], normals: [], uvs: [], indices: [] };

@@ -1,4 +1,4 @@
-// Donatella the lynx: quips and image elements (with placeholders until art exists).
+// Donatella the lynx: quips and image elements (with a placeholder when one fails to load).
 
 const AVATAR_SRC = '/client/tutorial/assets/donatella_avatar.png';
 const HERO_SRC = '/client/tutorial/assets/donatella_large.png';

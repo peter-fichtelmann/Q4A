@@ -47,7 +47,11 @@ export function createSmoother() {
   let arrivalMs = 0;        // when that state arrived; 0 = unknown
   let frameId = 0;
 
-  /** Moves the clock on by one frame. Returns the age of the previous state, for its predictions. */
+  /**
+   * Moves the clock on by one frame; `tick` is the real time (s) between two states. Returns
+   * oldAge: age of the previous state, for its predictions; changed: a state came in since the
+   * last frame; restarted: there is nothing on screen to blend from (first frame).
+   */
   function advanceClock(nowMs, dt, tick) {
     const net = State.network;
     if (!interval) interval = tick;

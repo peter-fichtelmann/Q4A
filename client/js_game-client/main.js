@@ -1,3 +1,6 @@
+// Entry point of the game page: registers the mouse, touch and keyboard listeners, opens the
+// game connection and starts the draw loop and the input timer.
+
 import { Config } from './config.js';
 import { State } from './state.js';
 import * as Viewport from './viewport.js';
@@ -11,6 +14,11 @@ import * as View from './view.js';
 
 function gameLoop(nowMs) { Rendering.renderGame(nowMs); requestAnimationFrame(gameLoop); }
 
+/**
+ * Set up the whole game page; runs once, on window load. Touch devices get the touch listeners
+ * (left third: joystick, the rest: throw/tackle, double tap on the right 40%: fullscreen),
+ * all others the mouse listeners.
+ */
 export function initializeCanvas() {
   State.canvas = document.getElementById('gameCanvas');
   State.ctx = State.canvas.getContext('2d');

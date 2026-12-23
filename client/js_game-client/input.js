@@ -1,14 +1,19 @@
+// Keyboard shortcuts, the touch joystick, and turning keys, joystick or mouse into the
+// movement direction sent to the server. The mouse and touch listeners are in main.js.
+
 import { State } from './state.js';
 import { sendPlayerInput, sendThrowStart, sendThrowEnd } from './network.js';
 import { canClaim, sendClaim } from './claim.js';
 import { screenToWorld, screenToPitchDirection } from './view.js';
 
+// KeyboardEvent.key -> held down right now.
 export const keys = {};
 
 export function detectTouchDevice() {
   return ('ontouchstart' in window) || (navigator.maxTouchPoints > 0) || (navigator.msMaxTouchPoints > 0);
 }
 
+/** Shortcuts: Escape settings, Space throw/tackle, F fullscreen, Q/E switch player, C claim, V view. Only Escape works while paused. */
 export function onKeyDown(e) {
   keys[e.key] = true;
   if (e.key === 'Escape') { document.dispatchEvent(new CustomEvent('settings-toggle')); return; }
@@ -26,6 +31,12 @@ export function onKeyUp(e) {
   if (e.key === ' ') sendThrowEnd(); // also while paused, so a charge never hangs
 }
 
+/**
+ * Send the movement direction (called every 50 ms, see main.js). Keys go before the joystick,
+ * the joystick before the mouse; nothing is sent when none of them gives a direction.
+ * Keys and joystick steer relative to the screen, the mouse toward the spot under the cursor.
+ * Also stored as the steered player's `direction`, for the aim line and the 3D figure.
+ */
 export function update() {
   let dirX = 0, dirY = 0;
   let actualDirX = 0, actualDirY = 0;
@@ -83,11 +94,13 @@ export function update() {
   }
 }
 
+/** Canvas pixels of a touch. */
 export function getTouchPos(touch) {
   const rect = State.canvas.getBoundingClientRect();
   return { x: touch.clientX - rect.left, y: touch.clientY - rect.top };
 }
 
+/** Show the joystick centred at (x, y), in canvas pixels, for the finger `touchId`. */
 export function joystickStart(x, y, touchId) {
   State.joystick.active = true;
   State.joystick.centerX = x;
@@ -100,6 +113,7 @@ export function joystickStart(x, y, touchId) {
   return true;
 }
 
+/** Move the knob to the finger (canvas pixels), at most maxRadius from the centre. */
 export function joystickUpdate(x, y) {
   if (!State.joystick.active) return;
   const dx = x - State.joystick.centerX;
@@ -109,6 +123,7 @@ export function joystickUpdate(x, y) {
   else { const a = Math.atan2(dy, dx); State.joystick.currentX = State.joystick.centerX + Math.cos(a) * State.joystick.maxRadius; State.joystick.currentY = State.joystick.centerY + Math.sin(a) * State.joystick.maxRadius; }
 }
 
+/** Finger lifted: steering stops at once, the picture of the joystick fades out half a second later. */
 export function joystickEnd() {
   if (!State.joystick.active) return;
   State.joystick.active = false; State.joystick.touchId = null;

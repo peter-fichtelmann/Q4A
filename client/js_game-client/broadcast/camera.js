@@ -76,6 +76,7 @@ export function createCameraRig() {
     return height * Math.sin(pitch) + (radius - toward) * Math.cos(pitch);
   }
 
+  /** Half the width (m) of the picture at that depth. */
   function halfWidthAt(toward) {
     return Math.max(1, depthAt(toward)) * Math.tan(fov / 2) * camera.aspect;
   }

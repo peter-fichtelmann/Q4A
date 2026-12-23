@@ -67,6 +67,7 @@ function enableTurning(btn) {
   btn.addEventListener('pointercancel', end);
 }
 
+/** Create the two buttons once; called when the initial state arrives (network.js). */
 export function ensureViewButtons() {
   if (toggleButton) return;
   toggleButton = makeButton('viewToggleButton', '🎥',
