@@ -6,6 +6,7 @@ import { isDodgeball, isHeld, dodgeballTeam } from '../palette.js';
 
 const HAND_HEIGHT = 1.15;
 const WINDUP_HEIGHT = 1.9; // local player's held ball at full charge
+const WINDUP_HEIGHT_OWN_EYES = 1.4; // the same seen by that player, clear of what they aim at
 const FLIGHT_HEIGHT = 1.3;
 const REST_SPEED = 1.5; // m/s real: below this a free ball rolls on the grass
 const FLIGHT_SPEED = 5.0; // m/s real: above this it flies at FLIGHT_HEIGHT
@@ -179,7 +180,8 @@ export function createBalls() {
           target = HAND_HEIGHT;
           if (isLocal) {
             const c = Math.min(1, Math.max(0, frame.chargeFraction || 0));
-            target = HAND_HEIGHT + (WINDUP_HEIGHT - HAND_HEIGHT) * c;
+            const top = frame.viewerId === frame.localPlayerId ? WINDUP_HEIGHT_OWN_EYES : WINDUP_HEIGHT;
+            target = HAND_HEIGHT + (top - HAND_HEIGHT) * c;
           }
         } else {
           target = r + (FLIGHT_HEIGHT - r) * smoothstep(REST_SPEED, FLIGHT_SPEED, speed);

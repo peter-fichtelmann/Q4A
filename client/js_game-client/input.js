@@ -4,7 +4,7 @@
 import { State } from './state.js';
 import { sendPlayerInput, sendThrowStart, sendThrowEnd } from './network.js';
 import { canClaim, sendClaim } from './claim.js';
-import { screenToWorld, screenToPitchDirection } from './view.js';
+import { screenToWorld, screenToPitchDirection, mouseEffort } from './view.js';
 
 // KeyboardEvent.key -> held down right now.
 export const keys = {};
@@ -78,6 +78,11 @@ export function update() {
       }
       let dx = mx - originX;
       let dy = my - originY;
+      const effort = mouseEffort(State.mousePos.y);
+      if (effort !== null) {
+        const length = Math.hypot(dx, dy) || 1;
+        dx *= effort / length; dy *= effort / length;
+      }
       sendPlayerInput(dx, dy);
       actualDirX = dx; actualDirY = dy;
     } catch (err) { if (State.debug.enabled) console.warn('mouse input compute error', err); }

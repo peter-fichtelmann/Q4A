@@ -30,7 +30,7 @@ export function initializeCanvas() {
   document.addEventListener('msfullscreenchange', Fullscreen.updateState);
   document.addEventListener('mozfullscreenchange', Fullscreen.updateState);
   document.addEventListener('fullscreen-toggle', () => Fullscreen.toggle());
-  document.addEventListener('view-toggle', () => View.toggleBroadcast());
+  document.addEventListener('view-toggle', () => View.nextView());
   document.addEventListener('switch-player-same', () => PlayerSwitch.sendSwitch(PlayerSwitch.SAME_POSITION));
   document.addEventListener('switch-player-next', () => PlayerSwitch.sendSwitch(PlayerSwitch.NEXT_POSITION));
 
@@ -63,11 +63,11 @@ export function initializeCanvas() {
     window.addEventListener('mouseup', (e) => { if (e.button === 0) Network.sendThrowEnd(); });
     window.addEventListener('blur', () => Network.sendThrowEnd());
 
-    // hold the right mouse button and drag to turn the broadcast camera
+    // hold the right mouse button and drag to turn the 3D camera
     let turnFrom = null;
-    State.canvas.addEventListener('contextmenu', (e) => { if (View.isBroadcast()) e.preventDefault(); });
+    State.canvas.addEventListener('contextmenu', (e) => { if (View.is3d()) e.preventDefault(); });
     State.canvas.addEventListener('mousedown', (e) => {
-      if (e.button !== 2 || !View.isBroadcast()) return;
+      if (e.button !== 2 || !View.is3d()) return;
       e.preventDefault();
       turnFrom = { x: e.clientX, y: e.clientY };
       if (State.mousePos) State.view.turning = View.screenToWorld(State.mousePos.x, State.mousePos.y);

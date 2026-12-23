@@ -2,12 +2,13 @@
 // the same position, one walks to the next position. Built the same way as the
 // fullscreen button (created in JS, inline styles) and stacked below it.
 //
-// Imports only state.js and utils.js on purpose: network.js imports this module to mount the
+// Imports only small modules without network.js on purpose: network.js imports this module to mount the
 // buttons, so importing network.js back would create a module cycle. The socket
 // is reached through State instead.
 
 import { State } from './state.js';
 import { onActivate } from './utils.js';
+import { followNext } from './followed_player.js';
 
 export const SAME_POSITION = 'same_position';
 export const NEXT_POSITION = 'next_position';
@@ -54,8 +55,13 @@ export function buttonStyle(top) {
 /**
  * Ask the server for a switch (SAME_POSITION or NEXT_POSITION). The new player arrives
  * with the next state update, a refusal as `switch_player_failed` (see showForbidden).
+ * A spectator in the player view looks through another player instead; the server is not asked.
  */
 export function sendSwitch(mode) {
+  if (!State.localPlayerId && State.view.mode === 'player') {
+    if (!followNext(mode === SAME_POSITION)) showForbidden(mode);
+    return;
+  }
   const socket = State.gameSocket;
   if (socket && socket.readyState === WebSocket.OPEN) {
     socket.send(JSON.stringify({ type: 'switch_player', mode }));

@@ -32,8 +32,8 @@ export function resizeCanvasToFit() {
   let targetRatio = State.viewport.enabled
     ? State.viewport.worldWidth / State.viewport.worldHeight
     : (Config.PITCH_WIDTH > 0 ? (Config.PITCH_LENGTH / Config.PITCH_WIDTH) : (60 / 33));
-  // The broadcast camera has no pitch-shaped picture: it fills the window, within sane shapes.
-  if (State.view.mode === 'broadcast' && maxHeight > 0) {
+  // The 3D cameras have no pitch-shaped picture: they fill the window, within sane shapes.
+  if (State.view.mode !== 'topdown' && maxHeight > 0) {
     targetRatio = Math.max(BROADCAST_MIN_ASPECT, Math.min(BROADCAST_MAX_ASPECT, maxWidth / maxHeight));
   }
 

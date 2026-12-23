@@ -1,9 +1,9 @@
-// The broadcast view: the same 2D game state as the top-down view, drawn in 3D from a
-// sideline camera. Purely a picture: the game has no height, so heights, limbs and ball
+// The 3D views: the same 2D game state as the top-down view, drawn in 3D from a sideline
+// camera (broadcast view) or through the eyes of a player (player view). Purely a picture: the game has no height, so heights, limbs and ball
 // arcs here are invented for looks and nothing in the game depends on them.
 //
 // World metres (x, y) map to three.js (x, height, y).
-// Loaded on demand by view.js, so three.js is only downloaded when this view is used.
+// Loaded on demand by view.js, so three.js is only downloaded when one of these views is used.
 
 import { Config } from '../config.js';
 import { State } from '../state.js';
@@ -14,6 +14,8 @@ import { createPlayers, SHIELD_ICON_TOP } from './players.js';
 import { createBalls } from './balls.js';
 import { createGroundMarks } from './ground_marks.js';
 import { createCameraRig, defaultElevation } from './camera.js';
+import { createPlayerCamera } from './player_camera.js';
+import { followedPlayerId } from '../followed_player.js';
 import { createSmoother } from './smoothing.js';
 
 export { defaultElevation };
@@ -22,7 +24,7 @@ const NAME_HEIGHT = 2.0; // m above the grass at which a name floats: over the h
 
 let world = null;
 
-/** Pitch <-> canvas pixels through the camera; null until init(). */
+/** Pitch <-> canvas pixels through the camera in use; null until init(). */
 export let projection = null;
 
 /** Throws when the browser has no WebGL. */
@@ -35,8 +37,14 @@ export function init(canvas) {
   const groundMarks = createGroundMarks();
   base.scene.add(hoops.group, groundMarks.group, balls.group, players.group);
   const rig = createCameraRig();
+  const playerCamera = createPlayerCamera();
   projection = rig.projection;
-  world = { base, hoops, players, balls, groundMarks, rig, smoother: createSmoother(), width: 0, height: 0, lastMs: null, holders: new Map() };
+  world = { base, hoops, players, balls, groundMarks, rig, playerCamera, smoother: createSmoother(), width: 0, height: 0, lastMs: null, holders: new Map() };
+}
+
+/** Look through the camera of this view: 'broadcast' or 'player'. */
+export function useCamera(mode) {
+  projection = (mode === 'player' ? world.playerCamera : world.rig).projection;
 }
 
 function positionOf(entity) {
@@ -86,7 +94,8 @@ export function ballHeight(ballId) {
  */
 export function render(gs, nowMs = performance.now()) {
   if (!world) return;
-  const { base, hoops, players, balls, groundMarks, rig, smoother, holders } = world;
+  const { base, hoops, players, balls, groundMarks, rig, playerCamera, smoother, holders } = world;
+  const viewerId = State.view.mode === 'player' ? followedPlayerId() : null;
 
   // Follow the size view.js / viewport.js gave the canvases.
   const resized = world.width !== Config.CANVAS_WIDTH || world.height !== Config.CANVAS_HEIGHT;
@@ -111,6 +120,7 @@ export function render(gs, nowMs = performance.now()) {
     nowMs,
     colors: getColors(),
     localPlayerId: State.localPlayerId,
+    viewerId, // the camera is in this player's head
     timeRatio,
     holders,
     hoops: hoops.list,
@@ -122,8 +132,10 @@ export function render(gs, nowMs = performance.now()) {
   balls.update(gs, frame);      // fills balls.held, which the players' arms reach for
   players.update(gs, frame);
   groundMarks.update(gs, frame);
-  rig.update(gs, dt, world.width / Math.max(1, world.height));
+  const aspect = world.width / Math.max(1, world.height);
+  if (viewerId !== null) playerCamera.update(gs, viewerId, players.headingOf(viewerId), dt, aspect);
+  else rig.update(gs, dt, aspect);
   // The match stands still while the catch replay plays: the last picture stays on the canvas
   // and the graphics power goes to the replay.
-  if (!State.view.replaying || resized) base.draw(rig.camera, dt);
+  if (!State.view.replaying || resized) base.draw((viewerId !== null ? playerCamera : rig).camera, dt);
 }
