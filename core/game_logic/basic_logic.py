@@ -144,18 +144,18 @@ class BasicLogic:
 
     def check_keeper_special_powers(self):
         """
-        Update keeper dodgeball immunity from keeper-zone and dead-volleyball rules.
+        Update keeper dodgeball immunity from keeper-zone, inbounding and dead-volleyball rules.
 
-        A keeper is immune while inside their own keeper zone, and the keeper of
-        the possession team is also immune while the volleyball is dead. Otherwise the
-        immunity is removed, also if it was given for inbounding.
+        A keeper is immune while inside their own keeper zone and while designated to inbound
+        the volleyball, and the keeper of the possession team is also immune while the
+        volleyball is dead. Otherwise the immunity is removed.
         """
         keeper_0 = self.state.keeper_team_0
         keeper_1 = self.state.keeper_team_1
         if keeper_0 is not None:
-            keeper_0.dodgeball_immunity = self.state.is_in_own_keeper_zone(keeper_0)
+            keeper_0.dodgeball_immunity = keeper_0.inbounding is not None or self.state.is_in_own_keeper_zone(keeper_0)
         if keeper_1 is not None:
-            keeper_1.dodgeball_immunity = self.state.is_in_own_keeper_zone(keeper_1)
+            keeper_1.dodgeball_immunity = keeper_1.inbounding is not None or self.state.is_in_own_keeper_zone(keeper_1)
         volleyball = self.state.volleyball
         if volleyball is not None:
             if volleyball.is_dead:
