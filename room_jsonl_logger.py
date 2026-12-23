@@ -130,6 +130,8 @@ def _decode_player_full_payload(payload) -> Player:
         is_receiving_turnover_ball=bool(payload[21]),
         flag_runner_interaction_time=float(payload[22]) if len(payload) > 22 and payload[22] is not None else 0.0,
         is_claiming=bool(payload[23]) if len(payload) > 23 else False,
+        # older logs: an uncharged throw left at max speed
+        min_throw_velocity=float(payload[25]) if len(payload) > 25 else float(payload[10]),
     )
 
 

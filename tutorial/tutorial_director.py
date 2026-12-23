@@ -1221,7 +1221,7 @@ class TutorialDirector:
         # before the foul: they start so far away that the cheater always gets there first.
         self._teleport(trainee, 1, 31)
         if cheater is not None:
-            self._teleport(cheater, 34, 4)
+            self._teleport(cheater, 34, 8)
             if len(self.state.dodgeballs) > 0:
                 self._give_ball(cheater, self.state.dodgeballs[0])
             self._baseline['cheater_id'] = cheater.id

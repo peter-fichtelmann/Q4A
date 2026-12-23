@@ -496,7 +496,8 @@ class GameRoom:
                     acceleration=Config.PLAYER_ACCELERATION,
                     deacceleration_rate=Config.PLAYER_DEACCELERATION_RATE,
                     min_dir=Config.COMPUTER_PLAYER_MIN_DIR,
-                    throw_velocity=Config.PLAYER_THROW_VELOCITY
+                    throw_velocity=Config.PLAYER_THROW_VELOCITY,
+                    min_throw_velocity=Config.PLAYER_MIN_THROW_VELOCITY,
                 ))
 
         self.game_state.add_flag_runner(FlagRunner(
@@ -545,7 +546,8 @@ class GameRoom:
             acceleration=Config.PLAYER_ACCELERATION,
             deacceleration_rate=Config.PLAYER_DEACCELERATION_RATE,
             min_dir=Config.COMPUTER_PLAYER_MIN_DIR, # important difference to normal player
-            throw_velocity=Config.PLAYER_THROW_VELOCITY
+            throw_velocity=Config.PLAYER_THROW_VELOCITY,
+            min_throw_velocity=Config.PLAYER_MIN_THROW_VELOCITY,
         ))
 
 # ==================== LOBBY STATE ====================
@@ -941,7 +943,8 @@ async def websocket_lobby(websocket: WebSocket):
                                         acceleration=Config.PLAYER_ACCELERATION,
                                         deacceleration_rate=Config.PLAYER_DEACCELERATION_RATE,
                                         min_dir=Config.PLAYER_MIN_DIR,
-                                        throw_velocity=Config.PLAYER_THROW_VELOCITY
+                                        throw_velocity=Config.PLAYER_THROW_VELOCITY,
+                                        min_throw_velocity=Config.PLAYER_MIN_THROW_VELOCITY,
                                     )
                                     room.game_state.add_player(new_ent)
                         except Exception:
@@ -1111,6 +1114,7 @@ async def websocket_lobby(websocket: WebSocket):
                                         deacceleration_rate=Config.PLAYER_DEACCELERATION_RATE,
                                         min_dir=Config.PLAYER_MIN_DIR,
                                         throw_velocity=Config.PLAYER_THROW_VELOCITY,
+                                        min_throw_velocity=Config.PLAYER_MIN_THROW_VELOCITY,
                                     )
                                     room.game_state.add_player(player_entity)
                             except Exception:

@@ -106,10 +106,10 @@ class ProcessActionLogic:
     @staticmethod
     def min_strength_ratio(player: Player) -> float:
         """
-        Strength of an uncharged throw: the ball leaves at the player's max speed (tackled players: half
+        Strength of an uncharged throw: the ball leaves at the player's min throw velocity (tackled players: half
         of it, as the strength scales the effective throw velocity, which is halved as well).
         """
-        return min(1.0, player.max_speed / player.throw_velocity) if player.throw_velocity > 0 else 1.0
+        return min(1.0, player.min_throw_velocity / player.throw_velocity) if player.throw_velocity > 0 else 1.0
 
     @staticmethod
     def charged_strength_ratio(player: Player, ticks: int, full_ticks: int) -> float:
