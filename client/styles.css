@@ -220,6 +220,8 @@ input:focus, select:focus {
     /* above the 3D canvas: it carries the HUD there and takes all mouse and touch input */
     position: relative;
     z-index: 1;
+    /* a joystick finger must not start panning the page: that would cancel all other touches */
+    touch-action: none;
 }
 /* Broadcast (3D) view: exactly under the game canvas, which is centered by the container */
 #gameCanvas3d {

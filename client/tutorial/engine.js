@@ -48,19 +48,33 @@ function resolve(value, context) {
 }
 
 /**
+ * The view was switched or turned: texts may describe the picture (functions of the context),
+ * and everything is elsewhere on screen now. `refresh` updates the texts. Returns a stop function.
+ */
+function onViewChanged(bubble, refresh) {
+    const listener = () => {
+        refresh();
+        if (bubble.reposition) bubble.reposition();
+    };
+    document.addEventListener('view-changed', listener);
+    return () => document.removeEventListener('view-changed', listener);
+}
+
+/**
  * Run one step. Resolves with
  * 'done' | 'skip-step' | 'skip-section' | 'prev' | 'prev-section' | 'exit'.
  *
  * Step fields:
  *   id, hero?: bool
- *   text: string[] | (ctx) => string[]   (<= 2 short lines)
+ *   text: string[] | (ctx) => string[]   (<= 2 short lines; asked again when the view changes)
  *   quip?: string | fn
  *   when?: (ctx) => bool                  (false → step silently skipped)
  *   anchor?: (ctx) => rect|null           (bubble target, also highlighted)
  *   extraHighlight?: (ctx) => rect|rect[]|null
+ *   cameraTarget?: (ctx) => {x, y}|null    (what the broadcast camera keeps in the picture beside the trainee; default the volleyball)
  *   scenario?: string                     (sent via ctx.sendScenario on enter)
  *   interaction: 'next' | 'client' | 'server' | 'buttons'
- *   check?: (ctx) => bool                 (client interaction predicate, polled)
+ *   check?: (ctx) => bool                 (client interaction predicate, polled; also ends a 'buttons' step)
  *   hint?: {afterMs, text: string | fn}
  *   dynamicHint?: (ctx) => string|null    (polled; overrides static hint)
  *   progressUpdates?: {detail: {text, quip?, anchor?}}  (server progress events)
@@ -77,6 +91,7 @@ function runStep(step, context, progress) {
         }
         context.outcome = 'default';
         if (step.onEnter) step.onEnter(context);
+        if (context.setCameraTarget) context.setCameraTarget(step.cameraTarget ? () => step.cameraTarget(context) : null);
         if (step.scenario && context.sendScenario) context.sendScenario(step.scenario);
 
         let finished = false;
@@ -87,6 +102,15 @@ function runStep(step, context, progress) {
         let hintTimer = null;
         let unsubscribe = null;
         let currentAnchor = step.anchor || null;
+        let stopViewUpdates = null;
+        // what the bubble says right now, unresolved: progress events replace it
+        let currentText = { text: step.text, quip: step.quip };
+        let currentHint = null;
+
+        function showHint(hint) {
+            currentHint = hint;
+            bubble.setHint(resolve(hint, context));
+        }
 
         function cleanup() {
             finished = true;
@@ -96,6 +120,7 @@ function runStep(step, context, progress) {
             if (pollTimer) clearInterval(pollTimer);
             if (hintTimer) clearTimeout(hintTimer);
             if (unsubscribe) unsubscribe();
+            if (stopViewUpdates) stopViewUpdates();
         }
 
         function finish(result) {
@@ -108,11 +133,14 @@ function runStep(step, context, progress) {
                     getAnchorRect: currentAnchor ? () => currentAnchor(context) : null,
                     getObstacles: context.getObstacles,
                     getCriticalRects: context.getCriticalRects,
+                    isCameraMoving: context.isCameraMoving,
                     buttons: [{
                         label: 'Continue ›',
-                        onClick: () => { successBubble.close(); resolveStep('done'); },
+                        onClick: () => { stop(); successBubble.close(); resolveStep('done'); },
                     }],
                 });
+                const stop = onViewChanged(successBubble, () => successBubble.setText(
+                    resolve(step.success.text, context), resolve(step.success.quip, context)));
                 return;
             }
             resolveStep(result);
@@ -123,7 +151,14 @@ function runStep(step, context, progress) {
             quip: resolve(step.quip, context),
             progress,
             getObstacles: context.getObstacles,
-            getCriticalRects: context.getCriticalRects,
+            getCriticalRects: () => {
+                const rects = context.getCriticalRects ? context.getCriticalRects() : [];
+                // the broadcast view leaves less free pitch: there also keep off the other highlights
+                const moving = context.isCameraMoving && context.isCameraMoving();
+                const extra = (moving && step.extraHighlight) ? step.extraHighlight(context) : null;
+                return extra ? rects.concat(extra) : rects;
+            },
+            isCameraMoving: context.isCameraMoving,
             showPrevSection: true,
             showPrevStep: true,
             // null when there is nothing earlier on this page → control renders disabled
@@ -163,6 +198,10 @@ function runStep(step, context, progress) {
         } else if (step.interaction === 'buttons') {
             baseOptions.buttons = step.buttons(context, finish);
             bubble = show(baseOptions);
+            if (step.check) {
+                // the same thing can also be done without the bubble's button
+                pollTimer = setInterval(() => { if (!finished && step.check(context)) finish('done'); }, 150);
+            }
         } else if (step.interaction === 'client') {
             bubble = show(baseOptions);
             let staticHint = null;
@@ -194,10 +233,11 @@ function runStep(step, context, progress) {
                     const update = step.progressUpdates[event.detail];
                     if (update) {
                         if (update.text && bubble.setText) {
+                            currentText = { text: update.text, quip: update.quip };
                             bubble.setText(resolve(update.text, context), resolve(update.quip, context));
                         }
                         if (update.hint && bubble.setHint) {
-                            bubble.setHint(resolve(update.hint, context));
+                            showHint(update.hint);
                         }
                         if (update.anchor) {
                             // A different element is being pointed at now, so the
@@ -215,8 +255,15 @@ function runStep(step, context, progress) {
 
         if (step.hint && step.interaction !== 'client' && bubble && bubble.setHint) {
             hintTimer = setTimeout(() => {
-                if (!finished) bubble.setHint(resolve(step.hint.text, context));
+                if (!finished) showHint(step.hint.text);
             }, step.hint.afterMs || 12000);
+        }
+
+        if (bubble && bubble.setText) {
+            stopViewUpdates = onViewChanged(bubble, () => {
+                bubble.setText(resolve(currentText.text, context), resolve(currentText.quip, context));
+                if (currentHint) bubble.setHint(resolve(currentHint, context));
+            });
         }
     });
 }

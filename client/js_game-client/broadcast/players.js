@@ -1,6 +1,9 @@
 // Procedural low-poly player figures for the broadcast view, posed from the 2D state.
 // createFigure / updateFigure are the seam where a rigged glTF model can replace them later;
-// createPlayers().update only pools figures by id.
+// createPlayers().update pools figures by id and works out who a figure interacts with
+// (tackle partner, flag runner and its closest seeker).
+// Lunges, jumps and leans move the body inside `root` only: root and the ground rings always
+// stay at the true 2D position.
 import * as THREE from './three.js';
 import { Config } from '../config.js';
 import { teamLetter, roleName } from '../palette.js';
@@ -12,7 +15,10 @@ const FLAG_RUNNER_ID = '__flag_runner__';
 const HIP_Y = 0.92;
 const HIP_X = 0.1;
 const THIGH_LEN = 0.44;
-const SHIN_LEN = 0.42;
+const SHIN_LEN = 0.42; // knee to ankle
+const SOLE = 0.06; // ankle to sole
+const TOE_Z = 0.175;
+const HEEL_Z = 0.075;
 const SHOULDER_Y = 0.5; // above the hip pivot
 const SHOULDER_X = 0.25;
 const UPPER_ARM_LEN = 0.29;
@@ -20,18 +26,66 @@ const FOREARM_LEN = 0.28; // elbow to hand centre
 const HEAD_Y = 0.74; // above the hip pivot
 const BALL_REACH_GAP = 0.08; // hand stops at the ball's surface, not its centre
 
-const RUN_FULL_SPEED = 3; // m/s real where the run cycle reaches full amplitude
-const MAX_CADENCE = 2.6; // cycles per second
+// Running. Speeds in m/s real.
+const GAIT_TAU = 0.12; // s, smooths the 20 Hz velocity steps that drive the legs
+const HEADING_TAU = 0.1; // s, long enough that one flipped tick does not turn the figure
+const RUN_FULL_SPEED = 3; // where lean and arm swing reach full amplitude
+const STRIDE_RAMP_SPEED = 0.8; // below this the steps shrink to nothing
+const MAX_HALF_STRIDE = 0.44; // m, foot travel in front of the hip
+const MAX_SIDE_STEP = 0.24; // m, side shuffle
+const STRIDES_PER_CYCLE = 4; // half strides per cycle; 4 = planted feet stand still on the grass
+const MAX_CADENCE = 3.2; // cycles per second
 const MOVING_SPEED = 0.4;
-const TURN_RATE = 12;
+const TURN_RATE = 12; // 1/s, easing toward the wanted heading
+const MAX_TURN_SPEED = 9; // rad/s
+const FACE_TURN_RATE = 8; // flag runner toward its seeker
+
+const SQUAT_DROP = 0.36; // m the hips go down at a full squat
 const HOLD_BLEND_TIME = 0.15;
+
+// Tackle / wrap.
+const TACKLE_BLEND_IN = 0.12;
+const TACKLE_BLEND_OUT = 0.25;
+const TACKLE_HOLD = 0.45; // s after the last flagged tick, so that one press is a visible wrap
+const TACKLE_RANGE = 1.6; // m between centres; further apart the wrap is over
+const TACKLE_TURN_SPEED = 16;
+const WRAP_BODY_GAP = 0.44; // m between the two bodies while wrapped
+const WRAP_BACK = 0.19; // m from the partner's spine to the hands behind it
+const MAX_LUNGE = 0.5;
+
+// Flag runner and seekers. Distances between centres.
+const RUNNER_SQUAT_FAR = 6;
+const RUNNER_SQUAT_NEAR = 1.5;
+const SEEKER_READY_FAR = 4;
+const SEEKER_READY_NEAR = 1.6;
+const SEEKER_FACE_RANGE = 2.6; // seekers square up to the runner inside this
+const STAND_GRAB_RANGE = 1.3;
+const JUMP_GRAB_RANGE = 2.4;
+const STAND_GRAB_TIME = 0.55;
+const JUMP_GRAB_TIME = 0.7;
+const CLOSE_JUMP_CHANCE = 0.35; // share of jumps among the attempts from close range
+const CLOSING_SPEED = 0.2; // m/s real, approach needed for a jump from further out
+const GRAB_COOLDOWN = 0.5;
+const GRAB_COOLDOWN_SPREAD = 0.5;
+const JUMP_HEIGHT = 0.35;
+const FLAG_GRIP = 0.2; // m down the sock where hands go for it
+
+// Beat immunity.
+const SHIELD_POP_TIME = 0.2;
+const SHIELD_PERIOD_MS = 2000; // same pulse as the 2D badge
+const SHIELD_ICON_WIDTH = 0.62;
+const SHIELD_ICON_HEIGHT = 0.73;
+const SHIELD_ICON_Y = 2.35;
+/** Top edge of the immunity icon above the grass (m): names go above it. */
+export const SHIELD_ICON_TOP = SHIELD_ICON_Y + SHIELD_ICON_HEIGHT / 2;
+
 const GHOST_OPACITY = 0.4;
 const RING_Y = 0.04;
 
 const SKIN_TONES = ['#ffdbac', '#f1c27d', '#e0ac69', '#c68642', '#a86b3c', '#8d5524'];
 const HAIR_COLOURS = ['#1a1208', '#2b1d0e', '#4a3018', '#6b4423', '#a0522d', '#d8b26a'];
 const DARK = '#222222';
-const FLAG_WHITE = '#ffffff';
+const FLAG_COLOUR = '#ffffff';
 
 // Shared geometries, built once.
 const GEO = {
@@ -40,7 +94,7 @@ const GEO = {
   neck: new THREE.CylinderGeometry(0.06, 0.07, 0.12, 8),
   head: new THREE.SphereGeometry(0.15, 12, 10),
   hair: new THREE.SphereGeometry(0.158, 12, 6, 0, Math.PI * 2, 0, Math.PI * 0.5),
-  band: new THREE.CylinderGeometry(0.165, 0.165, 0.09, 14, 1, true),
+  band: new THREE.CylinderGeometry(0.174, 0.174, 0.09, 16, 1, true),
   upperArm: new THREE.CapsuleGeometry(0.06, 0.2, 3, 8),
   forearm: new THREE.CapsuleGeometry(0.052, 0.18, 3, 8),
   hand: new THREE.SphereGeometry(0.06, 8, 6),
@@ -48,10 +102,11 @@ const GEO = {
   shin: new THREE.CapsuleGeometry(0.072, 0.26, 3, 8),
   sock: new THREE.CylinderGeometry(0.078, 0.078, 0.14, 8),
   shoe: new THREE.BoxGeometry(0.12, 0.08, 0.25),
-  flag: new THREE.BoxGeometry(0.12, 0.32, 0.02),
+  flag: new THREE.CylinderGeometry(0.038, 0.06, 0.32, 8),
+  flagEnd: new THREE.SphereGeometry(0.088, 10, 8),
   selectRing: new THREE.RingGeometry(0.5, 0.64, 32),
-  immuneRing: new THREE.RingGeometry(0.7, 0.84, 32),
-  dome: new THREE.SphereGeometry(1, 16, 12),
+  immuneRing: new THREE.RingGeometry(0.7, 0.9, 36),
+  dome: new THREE.SphereGeometry(1, 24, 16),
 };
 
 // Lambert materials per colour: a solid and a ghost (knocked-out) variant, shared by figures.
@@ -81,13 +136,119 @@ function hashString(s) {
 
 function flatMaterial(order) {
   return new THREE.MeshBasicMaterial({
-    color: '#ffffff', transparent: true, opacity: 0.8, depthWrite: false, side: THREE.DoubleSide,
+    color: '#ffffff', transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide,
     polygonOffset: true, polygonOffsetFactor: -2 - order, polygonOffsetUnits: -2 - order,
   });
 }
 
-function makeGroundRing(geometry, order) {
-  const ring = new THREE.Mesh(geometry, flatMaterial(order));
+// Shared by all figures: only one player is selected, and all shields pulse in step.
+const selectMaterial = flatMaterial(0);
+const immuneRingMaterial = flatMaterial(1);
+
+// Bubble with a bright rim: nearly clear where it faces the camera, so the player stays readable.
+const domeMaterial = new THREE.ShaderMaterial({
+  transparent: true,
+  depthWrite: false,
+  uniforms: {
+    uColour: { value: new THREE.Color('#808080') },
+    uPulse: { value: 0 },
+  },
+  vertexShader: `
+    varying vec3 vNormal;
+    varying vec3 vView;
+    void main() {
+      vec4 mv = modelViewMatrix * vec4(position, 1.0);
+      vNormal = normalize(normalMatrix * normal);
+      vView = normalize(-mv.xyz);
+      gl_Position = projectionMatrix * mv;
+    }`,
+  fragmentShader: `
+    uniform vec3 uColour;
+    uniform float uPulse;
+    varying vec3 vNormal;
+    varying vec3 vView;
+    void main() {
+      float edge = 1.0 - abs(dot(normalize(vNormal), normalize(vView)));
+      float rim = edge * edge * edge;
+      vec3 colour = mix(uColour, vec3(1.0), 0.25 + 0.65 * rim);
+      float alpha = mix(0.10, 0.24, uPulse) + rim * mix(0.45, 0.95, uPulse);
+      gl_FragColor = vec4(colour, min(alpha, 1.0));
+      #include <colorspace_fragment>
+    }`,
+});
+
+// Shield badge, same outline as drawImmunityShield in rendering.js.
+let iconCanvas = null;
+let iconMaterial = null;
+let shieldColour = '';
+
+function shieldIconMaterial() {
+  if (!iconMaterial) {
+    iconCanvas = document.createElement('canvas');
+    iconCanvas.width = 128;
+    iconCanvas.height = Math.round(128 * SHIELD_ICON_HEIGHT / SHIELD_ICON_WIDTH);
+    const texture = new THREE.CanvasTexture(iconCanvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    iconMaterial = new THREE.SpriteMaterial({ map: texture, transparent: true, depthWrite: false, fog: false });
+  }
+  return iconMaterial;
+}
+
+function drawShieldIcon(colour) {
+  const ctx = iconCanvas.getContext('2d');
+  const w = iconCanvas.width;
+  const h = iconCanvas.height;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  ctx.translate(w / 2, h / 2);
+  ctx.lineJoin = 'round';
+  function outline(halfW, halfH) {
+    ctx.beginPath();
+    ctx.moveTo(-halfW, -halfH);
+    ctx.lineTo(halfW, -halfH);
+    ctx.lineTo(halfW, halfH * 0.15);
+    ctx.quadraticCurveTo(halfW, halfH * 0.7, 0, halfH);
+    ctx.quadraticCurveTo(-halfW, halfH * 0.7, -halfW, halfH * 0.15);
+    ctx.closePath();
+  }
+  const halfW = w / 2 - 7;
+  const halfH = h / 2 - 7;
+  outline(halfW, halfH);
+  ctx.fillStyle = colour;
+  ctx.fill();
+  // Lit left half: reads as a bevelled shield and lifts the grey off the grass.
+  ctx.save();
+  ctx.clip();
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.28)';
+  ctx.fillRect(-w / 2, -h / 2, w / 2, h);
+  ctx.restore();
+  ctx.lineWidth = 12;
+  ctx.strokeStyle = '#2b2b2b';
+  ctx.stroke();
+  outline(halfW - 11, halfH - 12);
+  ctx.lineWidth = 7;
+  ctx.strokeStyle = '#f2f2f2';
+  ctx.stroke();
+  iconMaterial.map.needsUpdate = true;
+}
+
+/** Colour and pulse of everything that shows immunity. */
+function updateShieldLook(colour, nowMs) {
+  if (colour !== shieldColour) {
+    shieldColour = colour;
+    domeMaterial.uniforms.uColour.value.set(colour);
+    // Lighter than the badge: plain grey disappears on the grass.
+    immuneRingMaterial.color.set(colour).lerp(_white, 0.55);
+    drawShieldIcon(colour);
+  }
+  const tri = 1 - Math.abs(((nowMs % SHIELD_PERIOD_MS) / (SHIELD_PERIOD_MS / 2)) - 1);
+  domeMaterial.uniforms.uPulse.value = tri;
+  immuneRingMaterial.opacity = 0.5 + 0.5 * tri;
+  iconMaterial.opacity = 0.78 + 0.22 * tri;
+}
+
+function makeGroundRing(geometry, material, order) {
+  const ring = new THREE.Mesh(geometry, material);
   ring.rotation.x = -Math.PI / 2;
   ring.position.y = RING_Y + 0.003 * order;
   ring.renderOrder = 1 + order;
@@ -98,46 +259,48 @@ function makeGroundRing(geometry, order) {
 /** Builds one figure facing local +Z, feet at y = 0. Pose it with updateFigure. */
 export function createFigure() {
   const slots = { jersey: [], shorts: [], skin: [], hair: [], band: [], dark: [], flag: [] };
-  const meshes = [];
+  const casters = [];
 
-  function part(geometry, slot, parent, x, y, z) {
+  // Only the parts that shape the shadow cast one: the rest would just cost draw calls.
+  function part(geometry, slot, parent, x, y, z, casts) {
     const mesh = new THREE.Mesh(geometry, bodyMaterial(DARK, false));
     mesh.position.set(x || 0, y || 0, z || 0);
-    mesh.castShadow = true;
     slots[slot].push(mesh);
-    meshes.push(mesh);
+    if (casts) {
+      mesh.castShadow = true;
+      casters.push(mesh);
+    }
     parent.add(mesh);
     return mesh;
   }
 
   // root: at the 2D position, never rotates; holds the ground markers.
   const root = new THREE.Group();
-  // body: heading and bob.
+  // body: heading and the cosmetic lunge offset.
   const body = new THREE.Group();
   root.add(body);
 
   const hips = new THREE.Group();
   hips.position.y = HIP_Y;
   body.add(hips);
-  part(GEO.shorts, 'shorts', hips, 0, 0.02, 0);
-  const flag = part(GEO.flag, 'flag', hips, 0, 0, 0);
-  // Hang the flag from its top edge so it can swing.
+  part(GEO.shorts, 'shorts', hips, 0, 0.02, 0, true);
+  // The flag: a ball in a sock, hung from the back of the shorts so that it can swing.
   const flagPivot = new THREE.Group();
-  flagPivot.position.set(0, 0.02, -0.14);
+  flagPivot.position.set(0, 0.04, -0.13);
   hips.add(flagPivot);
-  flagPivot.add(flag);
-  flag.position.set(0, -0.16, 0);
+  part(GEO.flag, 'flag', flagPivot, 0, -0.16, 0);
+  part(GEO.flagEnd, 'flag', flagPivot, 0, -0.34, 0);
 
   // Torso pivots at the hips so the lean does not move the legs.
   const torso = new THREE.Group();
   hips.add(torso);
-  const chest = part(GEO.torso, 'jersey', torso, 0, 0.3, 0);
+  const chest = part(GEO.torso, 'jersey', torso, 0, 0.3, 0, true);
   chest.scale.set(1.3, 1, 0.82);
   part(GEO.neck, 'skin', torso, 0, 0.6, 0);
   const head = new THREE.Group();
   head.position.y = HEAD_Y;
   torso.add(head);
-  part(GEO.head, 'skin', head, 0, 0, 0);
+  part(GEO.head, 'skin', head, 0, 0, 0, true);
   part(GEO.hair, 'hair', head, 0, 0.02, -0.012);
   const band = part(GEO.band, 'band', head, 0, 0.045, 0);
 
@@ -145,27 +308,31 @@ export function createFigure() {
     const shoulder = new THREE.Group();
     shoulder.position.set(side * SHOULDER_X, SHOULDER_Y, 0);
     torso.add(shoulder);
-    part(GEO.upperArm, 'jersey', shoulder, 0, -UPPER_ARM_LEN * 0.5, 0);
+    part(GEO.upperArm, 'jersey', shoulder, 0, -UPPER_ARM_LEN * 0.5, 0, true);
     const elbow = new THREE.Group();
     elbow.position.y = -UPPER_ARM_LEN;
     shoulder.add(elbow);
-    part(GEO.forearm, 'skin', elbow, 0, -0.13, 0);
-    part(GEO.hand, 'skin', elbow, 0, -FOREARM_LEN, 0);
-    return { shoulder: shoulder, elbow: elbow, side: side };
+    part(GEO.forearm, 'skin', elbow, 0, -0.13, 0, true);
+    const hand = part(GEO.hand, 'skin', elbow, 0, -FOREARM_LEN, 0);
+    return { shoulder: shoulder, elbow: elbow, hand: hand, side: side };
   }
 
   function leg(side) {
     const hip = new THREE.Group();
     hip.position.set(side * HIP_X, 0, 0);
+    hip.rotation.order = 'ZXY'; // spread first, then the swing in the spread plane
     hips.add(hip);
-    part(GEO.thigh, 'skin', hip, 0, -0.2, 0);
+    part(GEO.thigh, 'skin', hip, 0, -0.2, 0, true);
     const knee = new THREE.Group();
     knee.position.y = -THIGH_LEN;
     hip.add(knee);
-    part(GEO.shin, 'skin', knee, 0, -0.18, 0);
+    part(GEO.shin, 'skin', knee, 0, -0.18, 0, true);
     part(GEO.sock, 'dark', knee, 0, -SHIN_LEN + 0.07, 0);
-    part(GEO.shoe, 'dark', knee, 0, -SHIN_LEN - 0.02, 0.05);
-    return { hip: hip, knee: knee };
+    const ankle = new THREE.Group();
+    ankle.position.y = -SHIN_LEN;
+    knee.add(ankle);
+    const shoe = part(GEO.shoe, 'dark', ankle, 0, -0.02, 0.05);
+    return { hip: hip, knee: knee, ankle: ankle, shoe: shoe, side: side };
   }
 
   // Facing +Z, the figure's left is +X.
@@ -174,29 +341,39 @@ export function createFigure() {
   const legL = leg(1);
   const legR = leg(-1);
 
-  const selectRing = makeGroundRing(GEO.selectRing, 0);
-  const immuneRing = makeGroundRing(GEO.immuneRing, 1);
+  const selectRing = makeGroundRing(GEO.selectRing, selectMaterial, 0);
+  const immuneRing = makeGroundRing(GEO.immuneRing, immuneRingMaterial, 1);
   root.add(selectRing);
   root.add(immuneRing);
-  const dome = new THREE.Mesh(GEO.dome, new THREE.MeshBasicMaterial({
-    color: '#ffffff', transparent: true, opacity: 0.15, depthWrite: false,
-  }));
-  dome.position.y = 0.95;
-  dome.scale.set(0.75, 1.0, 0.75);
+  const dome = new THREE.Mesh(GEO.dome, domeMaterial);
+  dome.position.y = 0.98;
   dome.renderOrder = 3;
   dome.visible = false;
   root.add(dome);
+  const icon = new THREE.Sprite(shieldIconMaterial());
+  icon.position.y = SHIELD_ICON_Y;
+  icon.renderOrder = 4;
+  icon.visible = false;
+  root.add(icon);
 
   return {
-    root: root, body: body, hips: hips, torso: torso, head: head, band: band, flag: flag,
-    flagPivot: flagPivot, arms: [armL, armR], legs: [legL, legR], slots: slots, meshes: meshes,
-    selectRing: selectRing, immuneRing: immuneRing, dome: dome,
+    root: root, body: body, hips: hips, torso: torso, head: head, band: band,
+    flagPivot: flagPivot, arms: [armL, armR], legs: [legL, legR], slots: slots, casters: casters,
+    selectRing: selectRing, immuneRing: immuneRing, dome: dome, icon: icon,
     // Look and animation state.
     jerseyColour: '', shortsColour: '', bandColour: '', skinColour: '', hairColour: '',
-    ghost: null, isFlagRunner: false, styledId: null,
-    yaw: 0, headingSet: false, phase: 0, idle: 0, amp: 0,
+    ghost: null, isFlagRunner: false, styledId: null, seed: 1,
+    yaw: 0, headingSet: false, headX: 0, headY: 0, gaitX: 0, gaitY: 0, phase: 0, idle: 0,
+    near: 0, // smoothed closeness of the duel flag runner <-> seeker, 0..1
     hold: 0, holdSide: 1, holdTarget: new THREE.Vector3(0, 1.2, 0.5), holdValid: false,
-    seen: 0,
+    // Tackle: partner is the other figure, for the tackler as well as for the tackled.
+    partner: null, tackling: 0, tacklingTimer: 0, tackled: 0, tackledTimer: 0,
+    // Flag catch attempt: 0 none, 1 standing, 2 jumping.
+    attempt: 0, attemptTime: 0, attemptSide: 1, cooldown: 0,
+    runnerDist: -1, closing: 0,
+    flagX: 0, flagY: 0, flagZ: 0, runnerX: 0, runnerZ: 0, // last seen, to finish an attempt
+    shield: 0,
+    player: null, seen: 0, posed: 0,
   };
 }
 
@@ -227,6 +404,7 @@ function applyLook(figure, player, frame, isFlagRunner) {
     const h = hashString(id);
     figure.skinColour = SKIN_TONES[h % SKIN_TONES.length];
     figure.hairColour = HAIR_COLOURS[(h >>> 8) % HAIR_COLOURS.length];
+    figure.seed = h || 1;
   }
   const ghostChanged = figure.ghost !== ghost;
   if (!ghostChanged && figure.styledId === id && figure.jerseyColour === jersey
@@ -246,10 +424,10 @@ function applyLook(figure, player, frame, isFlagRunner) {
   setSlot(figure, 'skin', figure.skinColour, ghost);
   setSlot(figure, 'hair', figure.hairColour, ghost);
   setSlot(figure, 'dark', DARK, ghost);
-  setSlot(figure, 'flag', FLAG_WHITE, ghost);
+  setSlot(figure, 'flag', FLAG_COLOUR, ghost);
   figure.band.visible = !isFlagRunner;
-  figure.flag.visible = isFlagRunner;
-  for (let i = 0; i < figure.meshes.length; i++) figure.meshes[i].castShadow = !ghost;
+  figure.flagPivot.visible = isFlagRunner;
+  for (let i = 0; i < figure.casters.length; i++) figure.casters[i].castShadow = !ghost;
 }
 
 function wrapAngle(a) {
@@ -258,48 +436,77 @@ function wrapAngle(a) {
   return a;
 }
 
-function setRingColour(mesh, colour) {
-  if (mesh.userData.colour !== colour) {
-    mesh.material.color.set(colour);
-    mesh.userData.colour = colour;
-  }
+function clamp(v, lo, hi) {
+  return v < lo ? lo : (v > hi ? hi : v);
+}
+
+/** 0 at e0, 1 at e1 (e1 may be smaller than e0), eased at both ends. */
+function ramp(e0, e1, v) {
+  const t = clamp((v - e0) / (e1 - e0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+/** Yaw of a figure that looks along (dx, dy) on the pitch. */
+function yawOf(dx, dy) {
+  return Math.atan2(dx, dy);
+}
+
+/** Repeatable pseudo-random number in 0..1, one sequence per figure. */
+function nextRandom(figure) {
+  figure.seed = (Math.imul(figure.seed, 1664525) + 1013904223) >>> 0;
+  return figure.seed / 4294967296;
 }
 
 // Temps for the hot path.
-const _ball = new THREE.Vector3();
+const _white = new THREE.Color('#ffffff');
+const _target = new THREE.Vector3();
 const _dir = new THREE.Vector3();
 const _pole = new THREE.Vector3();
 const _ax = new THREE.Vector3();
 const _ay = new THREE.Vector3();
 const _az = new THREE.Vector3();
 const _m = new THREE.Matrix4();
+const _toTorso = new THREE.Matrix4();
 const _qIk = new THREE.Quaternion();
 const _qBend = new THREE.Quaternion();
 const _euler = new THREE.Euler();
 const _xAxis = new THREE.Vector3(1, 0, 0);
+const _footZ = [0, 0];
+const _footX = [0, 0];
+const _ankleY = [0, 0];
+const _footPitch = [0, 0];
+
+// What the current figure's actions add to its running pose; reset for every figure.
+const pose = {
+  squat: 0, wide: 0, leanX: 0, leanZ: 0, twist: 0,
+  split: 0, splitSide: 1, // one foot forward (side) and one back, m
+  offX: 0, offZ: 0, // body offset on the pitch, m
+  hop: 0, pitch: 0, air: 0, // jump: height, whole-body pitch, legs trailing
+  guard: 0, wrap: 0, grab: 0, reach: 0,
+};
 
 /**
- * Two-bone reach toward figure.holdTarget (torso space): sets the shoulder quaternion into
- * _qIk and returns the elbow bend angle (positive = bent).
+ * Two-bone reach toward a point in torso space, stopping `gap` short of it: sets the shoulder
+ * quaternion into _qIk and returns the elbow bend angle (positive = bent). The elbow juts
+ * toward (outward, up, forward).
  */
-function solveReach(arm, target) {
+function solveReach(arm, target, gap, outward, up, forward) {
   _dir.set(target.x - arm.side * SHOULDER_X, target.y - SHOULDER_Y, target.z);
   let dist = _dir.length();
   if (dist < 1e-4) _dir.set(0, -1, 0.3);
   _dir.normalize();
   const maxReach = UPPER_ARM_LEN + FOREARM_LEN - 0.001;
-  dist = Math.min(Math.max(dist - BALL_REACH_GAP, 0.2), maxReach);
+  dist = Math.min(Math.max(dist - gap, 0.2), maxReach);
   const l1 = UPPER_ARM_LEN;
   const l2 = FOREARM_LEN;
   const cosElbow = (l1 * l1 + l2 * l2 - dist * dist) / (2 * l1 * l2);
-  const bend = Math.PI - Math.acos(Math.min(1, Math.max(-1, cosElbow)));
+  const bend = Math.PI - Math.acos(clamp(cosElbow, -1, 1));
   const cosAlpha = (l1 * l1 + dist * dist - l2 * l2) / (2 * l1 * dist);
-  const alpha = Math.acos(Math.min(1, Math.max(-1, cosAlpha)));
+  const alpha = Math.acos(clamp(cosAlpha, -1, 1));
 
-  // Limb frame: -Y along the reach direction; the elbow juts toward -Z, so aim -Z at a
-  // pole that is outward, down and a little back.
+  // Limb frame: -Y along the reach direction; the elbow juts toward -Z, so aim -Z at the pole.
   _ay.copy(_dir).negate();
-  _pole.set(arm.side * 0.7, -1, -0.3);
+  _pole.set(arm.side * outward, up, forward);
   _pole.addScaledVector(_ay, -_pole.dot(_ay));
   if (_pole.lengthSq() < 1e-6) {
     _pole.set(0, 0, -1).addScaledVector(_ay, _ay.z);
@@ -314,145 +521,559 @@ function solveReach(arm, target) {
   return bend;
 }
 
-/** Poses one figure from a player (or the flag runner) for this frame. */
-export function updateFigure(figure, player, frame, isFlagRunner) {
+/** Two-bone leg to a foot position relative to the figure (m); hipY is the hip joint height. */
+function poseLeg(leg, outward, ankleY, footZ, hipY, pitch, footPitch) {
+  const down = Math.max(0.05, hipY - ankleY);
+  const spread = Math.atan2(outward, down);
+  const plane = Math.sqrt(down * down + outward * outward);
+  const l1 = THIGH_LEN;
+  const l2 = SHIN_LEN;
+  const dist = clamp(Math.sqrt(plane * plane + footZ * footZ), 0.2, l1 + l2 - 0.002);
+  const knee = Math.PI - Math.acos(clamp((l1 * l1 + l2 * l2 - dist * dist) / (2 * l1 * l2), -1, 1));
+  const thigh = Math.atan2(footZ, plane)
+    + Math.acos(clamp((l1 * l1 + dist * dist - l2 * l2) / (2 * l1 * dist), -1, 1));
+  leg.hip.rotation.x = -(thigh + pitch); // the hips' own pitch must not move the feet
+  leg.hip.rotation.z = leg.side * spread;
+  leg.knee.rotation.x = knee;
+  leg.ankle.rotation.x = footPitch - (knee - thigh);
+  leg.ankle.rotation.z = -leg.side * spread;
+}
+
+/** 0..1 weight that rises while the timer runs and falls afterwards. */
+function blendWeight(weight, active, dt, timeIn, timeOut) {
+  return active ? Math.min(1, weight + dt / timeIn) : Math.max(0, weight - dt / timeOut);
+}
+
+function updateTackleState(figure, player, dt) {
+  const partner = figure.partner;
+  figure.tacklingTimer = player.is_tackling && partner ? TACKLE_HOLD : Math.max(0, figure.tacklingTimer - dt);
+  figure.tackledTimer = player.is_tackled ? TACKLE_HOLD : Math.max(0, figure.tackledTimer - dt);
+  if (partner) {
+    const dx = partner.root.position.x - figure.root.position.x;
+    const dz = partner.root.position.z - figure.root.position.z;
+    // They ran apart, or the other one left the pitch: let go at once.
+    if (!partner.root.visible || dx * dx + dz * dz > TACKLE_RANGE * TACKLE_RANGE) {
+      figure.tacklingTimer = 0;
+      if (!player.is_tackled) figure.tackledTimer = 0;
+    }
+  }
+  figure.tackling = blendWeight(figure.tackling, figure.tacklingTimer > 0, dt, TACKLE_BLEND_IN, TACKLE_BLEND_OUT);
+  figure.tackled = blendWeight(figure.tackled, figure.tackledTimer > 0, dt, TACKLE_BLEND_IN, TACKLE_BLEND_OUT);
+  if (figure.tackling === 0 && figure.tackled === 0) figure.partner = null;
+}
+
+/** Starts and advances a seeker's attempts to catch the flag. */
+function updateAttempt(figure, player, ctx, dt) {
+  const runner = ctx && ctx.runner;
+  figure.cooldown = Math.max(0, figure.cooldown - dt);
+  let dist = -1;
+  let dx = 0;
+  let dz = 0;
+  if (runner && runner.root.visible) {
+    dx = runner.root.position.x - figure.root.position.x;
+    dz = runner.root.position.z - figure.root.position.z;
+    dist = Math.sqrt(dx * dx + dz * dz);
+    figure.flagX = ctx.flag.x;
+    figure.flagY = ctx.flag.y;
+    figure.flagZ = ctx.flag.z;
+    figure.runnerX = runner.root.position.x;
+    figure.runnerZ = runner.root.position.z;
+    if (dt > 0) {
+      const speed = figure.runnerDist < 0 ? 0 : clamp((figure.runnerDist - dist) / dt, -8, 8);
+      figure.closing += (speed - figure.closing) * (1 - Math.exp(-dt / 0.15));
+    }
+  } else {
+    figure.closing = 0;
+  }
+  figure.runnerDist = dist;
+
+  if (figure.attempt) {
+    figure.attemptTime += dt;
+    if (figure.attemptTime >= (figure.attempt === 2 ? JUMP_GRAB_TIME : STAND_GRAB_TIME)) {
+      figure.attempt = 0;
+      figure.cooldown = GRAB_COOLDOWN + GRAB_COOLDOWN_SPREAD * nextRandom(figure);
+    }
+    return;
+  }
+  if (dist < 0 || dt === 0 || figure.cooldown > 0 || player.is_knocked_out || figure.tackling > 0) return;
+  let kind = 0;
+  if (dist <= STAND_GRAB_RANGE) kind = nextRandom(figure) < CLOSE_JUMP_CHANCE ? 2 : 1;
+  else if (dist <= JUMP_GRAB_RANGE && figure.closing > CLOSING_SPEED) kind = 2;
+  if (!kind) return;
+  figure.attempt = kind;
+  figure.attemptTime = 0;
+  // Go round the side on which the flag is nearer; behind the runner either side will do.
+  const lateral = ((ctx.flag.x - figure.runnerX) * dz - (ctx.flag.z - figure.runnerZ) * dx) / Math.max(dist, 0.01);
+  if (Math.abs(lateral) > 0.05) figure.attemptSide = lateral > 0 ? 1 : -1;
+  else figure.attemptSide = nextRandom(figure) < 0.5 ? 1 : -1;
+}
+
+/** Turns the figure: toward its opponent if it has one, else where it runs. */
+function updateHeading(figure, player, frame, ctx, dt, timeRatio) {
+  const vel = player.velocity || player.vel;
+  const blend = 1 - Math.exp(-dt / HEADING_TAU);
+  figure.headX += ((vel ? vel.x * timeRatio : 0) - figure.headX) * blend;
+  figure.headY += ((vel ? vel.y * timeRatio : 0) - figure.headY) * blend;
+
+  let target = null;
+  let rate = TURN_RATE;
+  let maxSpeed = MAX_TURN_SPEED;
+  const x = figure.root.position.x;
+  const z = figure.root.position.z;
+  if (figure.tackling > 0 && figure.partner) {
+    target = yawOf(figure.partner.root.position.x - x, figure.partner.root.position.z - z);
+    rate = 2 * TURN_RATE;
+    maxSpeed = TACKLE_TURN_SPEED;
+  } else if (figure.isFlagRunner && ctx && ctx.seeker) {
+    target = yawOf(ctx.seeker.root.position.x - x, ctx.seeker.root.position.z - z);
+    rate = FACE_TURN_RATE;
+  } else if (figure.attempt
+      || (figure.runnerDist >= 0 && figure.runnerDist < SEEKER_FACE_RANGE && !player.is_knocked_out)) {
+    target = yawOf(figure.runnerX - x, figure.runnerZ - z);
+  } else if (figure.tackled > 0) {
+    target = null;
+  } else if (figure.headX * figure.headX + figure.headY * figure.headY > MOVING_SPEED * MOVING_SPEED) {
+    target = yawOf(figure.headX, figure.headY);
+  } else if (player.id !== undefined && player.id === frame.localPlayerId && player.direction) {
+    const d = player.direction;
+    if (d.x * d.x + d.y * d.y > 1e-8) target = yawOf(d.x, d.y);
+  }
+  if (target === null) return;
+  const step = wrapAngle(target - figure.yaw) * (1 - Math.exp(-rate * dt));
+  figure.yaw = wrapAngle(figure.yaw + clamp(step, -maxSpeed * dt, maxSpeed * dt));
+}
+
+function poseTackler(figure) {
+  const w = ramp(0, 1, figure.tackling);
+  const partner = figure.partner;
+  if (w === 0 || !partner) return;
+  const dx = partner.root.position.x - figure.root.position.x;
+  const dz = partner.root.position.z - figure.root.position.z;
+  const dist = Math.max(0.01, Math.sqrt(dx * dx + dz * dz));
+  const lunge = clamp(dist - WRAP_BODY_GAP, 0, MAX_LUNGE);
+  pose.squat += 0.62 * w;
+  pose.wide += 0.4 * w;
+  pose.leanX += 0.5 * w;
+  pose.leanZ += 0.3 * w; // head goes past the partner's side, not into the chest
+  pose.split += 0.28 * w;
+  pose.offX += w * (dx / dist * lunge - dz / dist * 0.1);
+  pose.offZ += w * (dz / dist * lunge + dx / dist * 0.1);
+  pose.wrap = w;
+}
+
+function poseTackled(figure) {
+  const w = ramp(0, 1, figure.tackled);
+  if (w === 0) return;
+  // Pushed away from the tackler, given in the figure's own frame.
+  let ax = 0;
+  let az = -1;
+  const sin = Math.sin(figure.yaw);
+  const cos = Math.cos(figure.yaw);
+  if (figure.partner) {
+    const dx = figure.root.position.x - figure.partner.root.position.x;
+    const dz = figure.root.position.z - figure.partner.root.position.z;
+    const dist = Math.max(0.01, Math.sqrt(dx * dx + dz * dz));
+    ax = (dx * cos - dz * sin) / dist;
+    az = (dx * sin + dz * cos) / dist;
+  }
+  const sway = 0.2 + 0.08 * Math.sin(figure.idle * 9);
+  pose.squat += 0.42 * w;
+  pose.wide += 0.6 * w;
+  pose.leanX += (sway * az + 0.05) * w;
+  pose.leanZ += (-sway * ax + 0.05 * Math.sin(figure.idle * 6.3)) * w;
+  pose.split += 0.18 * w;
+  const push = (0.05 + 0.03 * Math.sin(figure.idle * 9)) * w;
+  pose.offX += (ax * cos + az * sin) * push;
+  pose.offZ += (-ax * sin + az * cos) * push;
+}
+
+function poseAttempt(figure) {
+  if (!figure.attempt) return;
+  const side = figure.attemptSide;
+  const dx = figure.runnerX - figure.root.position.x;
+  const dz = figure.runnerZ - figure.root.position.z;
+  const dist = Math.max(0.01, Math.sqrt(dx * dx + dz * dz));
+  const fx = dx / dist;
+  const fz = dz / dist;
+  // Aim the body beside the runner so that the arm has a free way round.
+  const ahead = dist - 0.35;
+  const beside = (figure.attempt === 1 ? 0.3 : 0.42) * side;
+  const scale = Math.min(1, MAX_LUNGE / Math.max(0.01, Math.sqrt(ahead * ahead + beside * beside)));
+  let body;
+  if (figure.attempt === 1) {
+    const u = figure.attemptTime / STAND_GRAB_TIME;
+    body = ramp(0, 0.45, u) * (1 - ramp(0.62, 1, u));
+    pose.squat += 0.6 * body;
+    pose.leanX += 0.95 * body;
+    pose.split += 0.3 * body;
+    pose.grab = ramp(0, 0.2, u) * (1 - ramp(0.7, 1, u));
+    pose.reach = ramp(0.08, 0.5, u) * (1 - 0.7 * ramp(0.64, 1, u));
+  } else {
+    const u = figure.attemptTime / JUMP_GRAB_TIME;
+    body = ramp(0.06, 0.5, u) * (1 - ramp(0.72, 1, u));
+    const flight = clamp((u - 0.12) / 0.58, 0, 1);
+    pose.hop = JUMP_HEIGHT * 4 * flight * (1 - flight);
+    pose.air = ramp(0.1, 0.28, u) * (1 - ramp(0.58, 0.72, u));
+    pose.pitch = 0.95 * ramp(0.1, 0.45, u) * (1 - ramp(0.7, 0.97, u));
+    // Dip for the take-off, deep landing.
+    pose.squat += 0.5 * ramp(0, 0.1, u) * (1 - ramp(0.1, 0.24, u))
+      + 1.0 * ramp(0.4, 0.66, u) * (1 - ramp(0.74, 1, u));
+    pose.leanX += 0.35 * body;
+    pose.split += 0.2 * ramp(0.6, 0.74, u) * (1 - ramp(0.8, 1, u));
+    pose.grab = ramp(0.04, 0.25, u) * (1 - ramp(0.76, 1, u));
+    pose.reach = ramp(0.12, 0.58, u) * (1 - 0.7 * ramp(0.7, 1, u));
+  }
+  pose.splitSide = side;
+  pose.twist -= 0.5 * side * body; // grabbing shoulder forward
+  pose.offX += body * scale * (fx * ahead + fz * beside);
+  pose.offZ += body * scale * (fz * ahead - fx * beside);
+}
+
+/** Hand target (world) of a catch attempt: from the chest round the runner's side to the flag. */
+function setGrabTarget(figure) {
+  const side = figure.attemptSide;
+  const x = figure.root.position.x;
+  const z = figure.root.position.z;
+  const dx = figure.runnerX - x;
+  const dz = figure.runnerZ - z;
+  const dist = Math.max(0.01, Math.sqrt(dx * dx + dz * dz));
+  const fx = dx / dist;
+  const fz = dz / dist;
+  const t = pose.reach;
+  const a = (1 - t) * (1 - t);
+  const b = 2 * t * (1 - t);
+  const c = t * t;
+  _target.set(
+    a * (x + fx * 0.55 + fz * side * 0.4) + b * (figure.runnerX + fz * side * 0.8) + c * figure.flagX,
+    a * 1.1 + b * (figure.flagY + 0.35) + c * figure.flagY,
+    a * (z + fz * 0.55 - fx * side * 0.4) + b * (figure.runnerZ - fx * side * 0.8) + c * figure.flagZ
+  );
+}
+
+/** How far (0..1) the left (0) or right (1) foot is through its time on the ground. */
+function plantedFraction(phase, i) {
+  const turns = phase / (Math.PI * 2) + (i === 0 ? -0.25 : 0.25);
+  return clamp(2 * (turns - Math.floor(turns)), 0, 1);
+}
+
+function poseLegs(figure, speed, moveF, moveS, squat) {
+  const stepping = Math.min(1, speed / STRIDE_RAMP_SPEED);
+  const half = Math.min(MAX_HALF_STRIDE, 0.2 + 0.08 * speed) * stepping * (1 - 0.3 * squat);
+  const stepF = half * moveF;
+  const stepS = Math.min(half, MAX_SIDE_STEP * stepping) * moveS;
+  const run = Math.min(1, speed / RUN_FULL_SPEED);
+  const s = Math.sin(figure.phase);
+  const c = Math.cos(figure.phase);
+  const flight = 0.05 * run * Math.abs(s) * (1 - squat);
+  const lift = 0.3 * stepping * (0.4 + 0.6 * run) * (1 - 0.5 * squat) * (1 - 0.45 * Math.abs(moveS));
+  const out = 0.02 + 0.16 * Math.abs(moveS) * stepping * (1 - pose.wide) + 0.22 * pose.wide;
+  let hipY = HIP_Y - SQUAT_DROP * squat + flight + pose.hop;
+
+  // The legs swing along the movement, whichever way the body looks: a foot is in the air
+  // while it travels with the movement and planted while it travels against it.
+  for (let i = 0; i < 2; i++) {
+    const sign = i === 0 ? 1 : -1;
+    const side = figure.legs[i].side;
+    const up = Math.max(0, c * sign);
+    // Planted, the foot travels back at a constant speed: that of the grass under the figure.
+    const travel = c * sign > 0 ? s * sign : 1 - 2 * plantedFraction(figure.phase, i);
+    let footZ = stepF * travel - 0.1 * up * stepping * moveF;
+    const pitch = run * (1 - 0.7 * squat) * (0.9 * up - (footZ < 0 ? 1.1 : 0.5) * footZ) + 1.1 * pose.air;
+    footZ += (side === pose.splitSide ? 1 : -1) * pose.split * (1 - pose.air) - 0.5 * pose.air;
+    // Ankle height at which toe or heel just touches the grass.
+    const sinP = Math.sin(pitch);
+    const sole = SOLE * Math.cos(pitch) + (sinP > 0 ? TOE_Z : -HEEL_Z) * sinP;
+    _footZ[i] = footZ;
+    _footX[i] = out + side * stepS * travel;
+    _footPitch[i] = pitch;
+    _ankleY[i] = sole + lift * up + flight + pose.hop + 0.2 * pose.air;
+    const legLen = THIGH_LEN + SHIN_LEN - 0.005;
+    const flat = _footZ[i] * _footZ[i] + _footX[i] * _footX[i];
+    // A long step brings the hips down instead of lifting the foot off the grass.
+    hipY = Math.min(hipY, _ankleY[i] + Math.sqrt(Math.max(0.04, legLen * legLen - flat)));
+  }
+  figure.hips.position.y = hipY;
+  figure.hips.rotation.x = pose.pitch;
+  for (let i = 0; i < 2; i++) {
+    poseLeg(figure.legs[i], _footX[i], _ankleY[i], _footZ[i], hipY, pose.pitch, _footPitch[i]);
+  }
+  return Math.sqrt(stepF * stepF + stepS * stepS);
+}
+
+function poseArms(figure, held, run, moveF) {
+  const s = Math.sin(figure.phase);
+  const still = 1 - run;
+  const breathe = Math.sin(figure.idle * 2.2);
+  const holdT = ramp(0, 1, figure.hold);
+  // World targets need the torso's inverse; most figures just swing their arms.
+  if (pose.wrap > 0 || pose.grab > 0 || held) {
+    figure.torso.updateWorldMatrix(true, false);
+    _toTorso.copy(figure.torso.matrixWorld).invert();
+  }
+  if (held) {
+    figure.holdTarget.set(held.x, held.height, held.y).applyMatrix4(_toTorso);
+    if (!figure.holdValid || Math.abs(figure.holdTarget.x) > 0.12) figure.holdSide = figure.holdTarget.x >= 0 ? 1 : -1;
+    figure.holdValid = true;
+  }
+
+  let backX = 0;
+  let backY = 0;
+  let backZ = 0;
+  let acrossX = 0;
+  let acrossZ = 0;
+  if (pose.wrap > 0) {
+    // Point behind the partner's back, seen from this tackler.
+    const partner = figure.partner;
+    partner.torso.updateWorldMatrix(true, false);
+    _target.set(0, 0.24, 0).applyMatrix4(partner.torso.matrixWorld);
+    const dx = partner.root.position.x - figure.root.position.x;
+    const dz = partner.root.position.z - figure.root.position.z;
+    const dist = Math.max(0.01, Math.sqrt(dx * dx + dz * dz));
+    backX = _target.x + dx / dist * WRAP_BACK;
+    backY = _target.y;
+    backZ = _target.z + dz / dist * WRAP_BACK;
+    acrossX = dz / dist * 0.05;
+    acrossZ = -dx / dist * 0.05;
+  }
+
+  for (let i = 0; i < 2; i++) {
+    const arm = figure.arms[i];
+    const side = arm.side;
+    const sign = i === 0 ? 1 : -1; // left arm swings back while the left leg is forward
+    _euler.set(0.7 * run * moveF * s * sign, 0, side * (0.12 + 0.03 * breathe * still));
+    arm.shoulder.quaternion.setFromEuler(_euler);
+    let elbow = 0.2 + 1.0 * run + 0.15 * run * Math.max(0, -s * sign);
+    if (pose.guard > 0) {
+      // Hands low in front, ready to fend off or to grab.
+      _target.set(side * 0.36, 0.2 + 0.04 * Math.sin(figure.idle * 5 + i * 2), 0.42);
+      const bend = solveReach(arm, _target, 0, 1, -0.6, -0.4);
+      arm.shoulder.quaternion.slerp(_qIk, pose.guard);
+      elbow += (bend - elbow) * pose.guard;
+    }
+    if (pose.wrap > 0) {
+      _target.set(backX + side * acrossX, backY + side * 0.03, backZ + side * acrossZ).applyMatrix4(_toTorso);
+      const bend = solveReach(arm, _target, 0, 1, 0.1, 0);
+      arm.shoulder.quaternion.slerp(_qIk, pose.wrap);
+      elbow += (bend - elbow) * pose.wrap;
+    }
+    if (pose.grab > 0) {
+      let bend;
+      if (side === figure.attemptSide) {
+        setGrabTarget(figure);
+        _target.applyMatrix4(_toTorso);
+        bend = solveReach(arm, _target, 0, 1, 0.5, 0);
+      } else {
+        // The other arm goes out and back for balance.
+        _target.set(side * 0.6, 0.3, -0.05);
+        bend = solveReach(arm, _target, 0, 0.3, -1, -0.5);
+      }
+      arm.shoulder.quaternion.slerp(_qIk, pose.grab);
+      elbow += (bend - elbow) * pose.grab;
+    }
+    if (figure.hold > 0 && figure.holdValid && side === figure.holdSide) {
+      // Elbow outward, down and a little back.
+      const bend = solveReach(arm, figure.holdTarget, BALL_REACH_GAP, 0.7, -1, -0.3);
+      arm.shoulder.quaternion.slerp(_qIk, holdT);
+      elbow += (bend - elbow) * holdT;
+    }
+    arm.elbow.rotation.x = -elbow;
+  }
+  if (figure.hold === 0) figure.holdValid = false;
+}
+
+function updateMarkers(figure, player, frame, dt) {
+  const colors = frame.colors;
+  const selected = player.id !== undefined && player.id === frame.localPlayerId;
+  figure.selectRing.visible = selected;
+  if (selected && figure.selectRing.userData.colour !== colors.selectedPlayer) {
+    figure.selectRing.userData.colour = colors.selectedPlayer;
+    selectMaterial.color.set(colors.selectedPlayer);
+  }
+  figure.shield = blendWeight(figure.shield, !!player.dodgeball_immunity, dt, SHIELD_POP_TIME, SHIELD_POP_TIME);
+  const shown = figure.shield > 0;
+  figure.immuneRing.visible = shown;
+  figure.dome.visible = shown;
+  figure.icon.visible = shown;
+  if (!shown) return;
+  updateShieldLook(colors.immunityShield, frame.nowMs || 0);
+  const pop = Math.max(0.01, ramp(0, 1, figure.shield));
+  figure.immuneRing.scale.set(pop, pop, 1);
+  figure.dome.scale.set(0.8 * pop, 1.05 * pop, 0.8 * pop);
+  figure.icon.scale.set(SHIELD_ICON_WIDTH * pop, SHIELD_ICON_HEIGHT * pop, 1);
+}
+
+/**
+ * Poses one figure from a player (or the flag runner) for this frame. ctx (optional):
+ * { runner, seeker: figures or null, flag: world position of the runner's flag }.
+ */
+export function updateFigure(figure, player, frame, isFlagRunner, ctx) {
   const dt = frame.dt || 0;
   const timeRatio = frame.timeRatio || 1;
   applyLook(figure, player, frame, !!isFlagRunner);
 
   const pos = player.position || player.pos || player;
   figure.root.position.set(pos.x, 0, pos.y);
-
-  // Heading.
-  const vel = player.velocity || player.vel;
-  const vx = vel ? vel.x * timeRatio : 0;
-  const vy = vel ? vel.y * timeRatio : 0;
-  const speed = Math.sqrt(vx * vx + vy * vy);
   if (!figure.headingSet) {
-    figure.yaw = Math.PI / 2 - (pos.x < Config.PITCH_LENGTH / 2 ? 0 : Math.PI);
+    figure.yaw = pos.x < Config.PITCH_LENGTH / 2 ? Math.PI / 2 : -Math.PI / 2;
     figure.headingSet = true;
   }
-  let targetYaw = null;
-  if (speed > MOVING_SPEED) {
-    targetYaw = Math.PI / 2 - Math.atan2(vy, vx);
-  } else if (player.id === frame.localPlayerId && player.direction) {
-    const d = player.direction;
-    if (d.x * d.x + d.y * d.y > 1e-8) targetYaw = Math.PI / 2 - Math.atan2(d.y, d.x);
-  }
-  if (targetYaw !== null) {
-    figure.yaw = wrapAngle(figure.yaw + wrapAngle(targetYaw - figure.yaw) * (1 - Math.exp(-TURN_RATE * dt)));
-  }
-  figure.body.rotation.y = figure.yaw;
-
-  // Run cycle.
-  const targetAmp = Math.min(1, speed / RUN_FULL_SPEED);
-  figure.amp += (targetAmp - figure.amp) * (1 - Math.exp(-8 * dt));
-  const amp = figure.amp;
-  const cadence = Math.min(speed / (1.2 + 0.25 * speed), MAX_CADENCE);
-  figure.phase = (figure.phase + Math.PI * 2 * cadence * dt) % (Math.PI * 2);
   figure.idle = (figure.idle + dt) % 1000;
-  const s = Math.sin(figure.phase);
-  const c = Math.cos(figure.phase);
-  const still = 1 - amp;
+
+  const isSeeker = !isFlagRunner && roleName(player) === 'seeker';
+  updateTackleState(figure, player, dt);
+  if (isSeeker) updateAttempt(figure, player, ctx, dt);
+  updateHeading(figure, player, frame, ctx, dt, timeRatio);
+  const sinYaw = Math.sin(figure.yaw);
+  const cosYaw = Math.cos(figure.yaw);
+
+  // Closeness of the flag duel.
+  let near = 0;
+  if (isFlagRunner && ctx && ctx.seeker) {
+    const dx = ctx.seeker.root.position.x - pos.x;
+    const dz = ctx.seeker.root.position.z - pos.y;
+    near = ramp(RUNNER_SQUAT_FAR, RUNNER_SQUAT_NEAR, Math.sqrt(dx * dx + dz * dz));
+  } else if (isSeeker && figure.runnerDist >= 0 && !player.is_knocked_out) {
+    near = ramp(SEEKER_READY_FAR, SEEKER_READY_NEAR, figure.runnerDist);
+  }
+  figure.near += (near - figure.near) * (1 - Math.exp(-6 * dt));
+
+  // Movement as it is drawn, so that the feet do not slide; smoothed as a vector, so a change
+  // of direction passes through a short step instead of a jump of the legs.
+  const vel = player.drawn_velocity || player.velocity || player.vel;
+  const blend = 1 - Math.exp(-dt / GAIT_TAU);
+  figure.gaitX += ((vel ? vel.x * timeRatio : 0) - figure.gaitX) * blend;
+  figure.gaitY += ((vel ? vel.y * timeRatio : 0) - figure.gaitY) * blend;
+  const speed = Math.sqrt(figure.gaitX * figure.gaitX + figure.gaitY * figure.gaitY);
+  const run = Math.min(1, speed / RUN_FULL_SPEED);
+  const inv = 1 / Math.max(speed, 1e-3);
+  const moveF = (figure.gaitX * sinYaw + figure.gaitY * cosYaw) * inv; // forward +, backward -
+  const moveS = (figure.gaitX * cosYaw - figure.gaitY * sinYaw) * inv; // toward the left (+X)
+
+  // Pose: running plus whatever the figure is busy with.
   const breathe = Math.sin(figure.idle * 2.2);
+  const still = 1 - run;
+  pose.squat = 0;
+  pose.wide = 0;
+  pose.leanX = 0.16 * run * Math.max(moveF, -0.3) + 0.015 * breathe * still;
+  pose.leanZ = 0.02 * Math.sin(figure.idle * 0.9) * still - 0.08 * run * moveS;
+  pose.twist = 0;
+  pose.split = 0;
+  pose.splitSide = 1;
+  pose.offX = 0;
+  pose.offZ = 0;
+  pose.hop = 0;
+  pose.pitch = 0;
+  pose.air = 0;
+  pose.guard = 0;
+  pose.wrap = 0;
+  pose.grab = 0;
+  pose.reach = 0;
+  if (isFlagRunner) {
+    pose.squat = figure.near;
+    pose.wide = figure.near;
+    pose.leanX += 0.42 * figure.near;
+    pose.guard = ramp(0, 0.6, figure.near);
+  } else if (isSeeker) {
+    pose.squat = 0.35 * figure.near;
+    pose.wide = 0.35 * figure.near;
+    pose.leanX += 0.2 * figure.near;
+    pose.guard = 0.8 * figure.near;
+    poseAttempt(figure);
+  }
+  poseTackled(figure);
+  poseTackler(figure);
+  const squat = Math.min(1, pose.squat);
 
-  figure.body.position.y = amp * 0.045 * Math.abs(s);
-  figure.torso.rotation.x = 0.16 * amp + 0.015 * breathe * still;
-  figure.torso.rotation.z = 0.02 * Math.sin(figure.idle * 0.9) * still;
-  figure.head.rotation.x = -0.1 * amp; // keep looking ahead despite the lean
+  figure.body.position.set(pose.offX, 0, pose.offZ);
+  figure.body.rotation.y = figure.yaw;
+  const stride = poseLegs(figure, speed, moveF, moveS, squat);
+  const cadence = stride > 1e-4 ? Math.min(speed / (STRIDES_PER_CYCLE * stride), MAX_CADENCE) : 0;
+  figure.phase = (figure.phase + Math.PI * 2 * cadence * dt) % (Math.PI * 2);
 
-  const thighAmp = 0.6 * amp;
-  for (let i = 0; i < 2; i++) {
-    const sign = i === 0 ? 1 : -1; // left leg forward while sin > 0
-    const leg = figure.legs[i];
-    leg.hip.rotation.x = -thighAmp * s * sign;
-    leg.knee.rotation.x = amp * (0.2 + 1.2 * Math.max(0, c * sign)) + 0.05 * still;
+  figure.torso.rotation.set(pose.leanX, pose.twist, pose.leanZ);
+  // Keep looking ahead despite the lean.
+  figure.head.rotation.x = -0.6 * (pose.leanX + pose.pitch);
+
+  if (isFlagRunner) {
+    // The sock hangs clear of the shorts and trails behind the movement.
+    figure.flagPivot.rotation.x = 0.45 + run * (0.35 * moveF + 0.12 * Math.sin(figure.phase * 2));
+    figure.flagPivot.rotation.z = -0.35 * run * moveS + 0.06 * Math.sin(figure.idle * 3);
   }
 
-  // Flag tail streams back with speed and flaps with the stride.
-  if (figure.isFlagRunner) {
-    figure.flagPivot.rotation.x = 0.15 + 0.9 * amp + 0.15 * amp * s;
-  }
-
-  // Ball reach blend.
   const held = frame.held && player.id !== undefined ? frame.held.get(player.id) : null;
-  if (held) {
-    figure.torso.updateWorldMatrix(true, false);
-    _ball.set(held.x, held.height, held.y);
-    figure.torso.worldToLocal(_ball);
-    figure.holdTarget.copy(_ball);
-    figure.holdSide = _ball.x >= 0 ? 1 : -1;
-    figure.holdValid = true;
-  }
-  const holdStep = dt / HOLD_BLEND_TIME;
-  figure.hold = held ? Math.min(1, figure.hold + holdStep) : Math.max(0, figure.hold - holdStep);
-
-  const armAmp = 0.7 * amp;
-  for (let i = 0; i < 2; i++) {
-    const arm = figure.arms[i];
-    const sign = i === 0 ? 1 : -1; // left arm swings back while the left leg is forward
-    const swing = armAmp * s * sign;
-    const restOut = arm.side * (0.12 + 0.03 * breathe * still);
-    _euler.set(swing, 0, restOut);
-    arm.shoulder.quaternion.setFromEuler(_euler);
-    let elbow = 0.2 + 1.0 * amp + 0.15 * amp * Math.max(0, -s * sign);
-    if (figure.hold > 0 && figure.holdValid && arm.side === figure.holdSide) {
-      const bend = solveReach(arm, figure.holdTarget);
-      const t = figure.hold * figure.hold * (3 - 2 * figure.hold);
-      arm.shoulder.quaternion.slerp(_qIk, t);
-      elbow += (bend - elbow) * t;
-    }
-    arm.elbow.rotation.x = -elbow;
-  }
-  if (figure.hold === 0) figure.holdValid = false;
-
-  // Ground markers.
-  const colors = frame.colors;
-  const selected = player.id !== undefined && player.id === frame.localPlayerId;
-  figure.selectRing.visible = selected;
-  if (selected) {
-    setRingColour(figure.selectRing, colors.selectedPlayer);
-    figure.selectRing.material.opacity = 0.85;
-  }
-  const immune = !!player.dodgeball_immunity;
-  figure.immuneRing.visible = immune;
-  figure.dome.visible = immune;
-  if (immune) {
-    const nowMs = frame.nowMs || 0;
-    const tri = 1 - Math.abs(((nowMs % 2000) / 1000) - 1);
-    setRingColour(figure.immuneRing, colors.immunityShield);
-    setRingColour(figure.dome, colors.immunityShield);
-    figure.immuneRing.material.opacity = 0.3 + 0.6 * tri;
-    figure.dome.material.opacity = 0.06 + 0.14 * tri;
-  }
-}
-
-function disposeFigure(figure) {
-  figure.selectRing.material.dispose();
-  figure.immuneRing.material.dispose();
-  figure.dome.material.dispose();
+  figure.hold = blendWeight(figure.hold, !!held, dt, HOLD_BLEND_TIME, HOLD_BLEND_TIME);
+  poseArms(figure, held, run, moveF);
+  updateMarkers(figure, player, frame, dt);
 }
 
 export function createPlayers() {
   const group = new THREE.Group();
   group.name = 'players';
   const pool = new Map();
+  const active = []; // figures on the pitch this frame, without the flag runner
+  const ctx = { runner: null, seeker: null, flag: new THREE.Vector3() };
   let frameNo = 0;
 
-  function show(id, player, frame, isFlagRunner) {
+  /** Pooled figure of a player, already standing at this frame's position. */
+  function place(id, player) {
     let figure = pool.get(id);
     if (!figure) {
       figure = createFigure();
       pool.set(id, figure);
       group.add(figure.root);
     }
-    figure.seen = frameNo;
+    const pos = player.position || player.pos || player;
+    figure.root.position.set(pos.x, 0, pos.y);
     figure.root.visible = true;
-    updateFigure(figure, player, frame, isFlagRunner);
+    figure.seen = frameNo;
+    figure.player = player;
+    return figure;
+  }
+
+  function distanceSq(a, b) {
+    const dx = a.root.position.x - b.root.position.x;
+    const dz = a.root.position.z - b.root.position.z;
+    return dx * dx + dz * dz;
+  }
+
+  /** Links every tackler with the nearest opponent who is being tackled. */
+  function pairTackles() {
+    for (let i = 0; i < active.length; i++) {
+      const tackler = active[i];
+      if (!tackler.player.is_tackling) continue;
+      let best = null;
+      let bestDistance = TACKLE_RANGE * TACKLE_RANGE;
+      for (let j = 0; j < active.length; j++) {
+        const other = active[j];
+        if (!other.player.is_tackled || other.player.team === tackler.player.team) continue;
+        const d = distanceSq(tackler, other);
+        if (d <= bestDistance) { bestDistance = d; best = other; }
+      }
+      if (!best) continue;
+      tackler.partner = best;
+      best.partner = tackler;
+    }
+  }
+
+  function poseActive(figure, frame) {
+    figure.posed = frameNo;
+    updateFigure(figure, figure.player, frame, false, ctx);
+  }
+
+  function sweep(figure, id) {
+    if (figure.seen === frameNo) return;
+    figure.root.visible = false;
+    if (id === FLAG_RUNNER_ID) return;
+    // Geometries and materials are shared, so there is nothing to dispose.
+    group.remove(figure.root);
+    pool.delete(id);
   }
 
   function update(gs, frame) {
     frameNo++;
+    active.length = 0;
+    ctx.runner = null;
+    ctx.seeker = null;
     if (gs && gs.players) {
       const players = gs.players;
       for (const key in players) {
@@ -465,25 +1086,37 @@ export function createPlayers() {
           if (hidden) {
             hidden.seen = frameNo;
             hidden.root.visible = false;
+            hidden.runnerDist = -1;
           }
           continue;
         }
-        show(id, player, frame, false);
+        active.push(place(id, player));
       }
     }
+    pairTackles();
+
+    // The runner first: the seekers reach for the flag where it is drawn.
     if (gs && gs.flag_runner && gs.flag_runner_on_pitch) {
-      show(FLAG_RUNNER_ID, gs.flag_runner, frame, true);
-    }
-    pool.forEach(function (figure, id) {
-      if (figure.seen === frameNo) return;
-      if (id === FLAG_RUNNER_ID) {
-        figure.root.visible = false;
-        return;
+      const runner = place(FLAG_RUNNER_ID, gs.flag_runner);
+      let bestDistance = Infinity;
+      for (let i = 0; i < active.length; i++) {
+        if (roleName(active[i].player) !== 'seeker' || active[i].player.is_knocked_out) continue;
+        const d = distanceSq(active[i], runner);
+        if (d < bestDistance) { bestDistance = d; ctx.seeker = active[i]; }
       }
-      group.remove(figure.root);
-      disposeFigure(figure);
-      pool.delete(id);
-    });
+      updateFigure(runner, gs.flag_runner, frame, true, ctx);
+      runner.flagPivot.updateWorldMatrix(true, false);
+      ctx.flag.set(0, -FLAG_GRIP, 0).applyMatrix4(runner.flagPivot.matrixWorld);
+      ctx.runner = runner;
+    }
+    // Tackled players before the others: a tackler's hands go to their drawn back.
+    for (let i = 0; i < active.length; i++) {
+      if (active[i].tackled > 0 || active[i].player.is_tackled) poseActive(active[i], frame);
+    }
+    for (let i = 0; i < active.length; i++) {
+      if (active[i].posed !== frameNo) poseActive(active[i], frame);
+    }
+    pool.forEach(sweep);
   }
 
   return { group: group, update: update };

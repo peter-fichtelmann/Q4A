@@ -7,8 +7,13 @@ export const State = {
   // WebGL canvas of the broadcast view, under `canvas`; hidden in the top-down view.
   canvas3d: null,
   // mode: 'topdown' | 'broadcast' - the picture drawn right now (see view.js).
-  // tutorialUnlocked: the tutorial step that teaches the broadcast camera is running.
-  view: { mode: 'topdown', tutorialUnlocked: false },
+  // yaw, elevation: where the user turned the broadcast camera to (rad; elevation null = default).
+  // turning: the pitch position under the mouse while the camera is being turned (steering holds it).
+  // focus: () => {x, y}|null, what the camera follows beside the steered player instead of the
+  // volleyball (tutorial steps about something else).
+  view: { mode: 'topdown', yaw: 0, elevation: null, turning: null, focus: null },
+  // The game state exactly as drawn last (positions predicted and smoothed).
+  renderState: null,
   // The entity we currently steer. Starts as the connection's own player and
   // follows player switches, so rendering, camera and input all track it.
   localPlayerId: null,
@@ -17,7 +22,7 @@ export const State = {
   roomId: null,
   playersOrder: null,
   ballsOrder: null,
-  network: { tickSeconds: 0, lastUpdateAtMs: 0 },
+  network: { tickSeconds: 0, lastUpdateAtMs: 0, updateSeq: 0 },
   // Game paused for everybody (someone has the settings menu open).
   paused: false,
   pausedAtMs: 0,

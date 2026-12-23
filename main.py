@@ -1450,7 +1450,8 @@ async def broadcast_to_room(room: GameRoom, message: dict):
         - float16: game_time
         - uint8 score team 0, uint8 score team 1
         - for each player: float16 x, float16 y, float16 vx, float16 vy, uint8 flags
-            flags bit0 = is_knocked_out, bit1 = has_ball, bit2 = dodgeball_immunity, bit3 = is_claiming
+            flags bit0 = is_knocked_out, bit1 = has_ball, bit2 = dodgeball_immunity, bit3 = is_claiming,
+            bit4 = is tackling an opponent, bit5 = is being tackled (both only for looks)
         - for each ball: float16 x, float16 y, float16 vx, float16 vy, uint8 holder_flag,
             uint8 is_dead, uint8 possession (0=None, 1=team_0, 2=team_1)
         - uint8 delay-of-game bin, uint8 volleyball possession
@@ -1502,6 +1503,10 @@ async def broadcast_to_room(room: GameRoom, message: dict):
         buf += struct.pack('<BB', s0, s1)
 
         # players: x,y,vx,vy + flags
+        # the tackles of this tick, unless the match is held (then no tick clears them)
+        contact_logic = r.game_logic.physical_contact_logic if getattr(r, 'game_logic', None) is not None and gs.is_game_live else None
+        tackling_ids = contact_logic.tackling_ids if contact_logic is not None else ()
+        tackled_ids = contact_logic.tackled_ids if contact_logic is not None else ()
         for p in players: # TODO: send only updates when changed, also in game-client
             px = float(getattr(p.position, 'x', 0.0))
             py = float(getattr(p.position, 'y', 0.0))
@@ -1509,6 +1514,7 @@ async def broadcast_to_room(room: GameRoom, message: dict):
             vy = float(getattr(p.velocity, 'y', 0.0))
             buf += struct.pack('<eeee', px, py, vx, vy)
             flags = (1 if getattr(p, 'is_knocked_out', False) else 0) | ((1 if getattr(p, 'has_ball', False) else 0) << 1) | ((1 if getattr(p, 'dodgeball_immunity', False) else 0) << 2) | ((1 if getattr(p, 'is_claiming', False) else 0) << 3)
+            flags |= ((1 if p.id in tackling_ids else 0) << 4) | ((1 if p.id in tackled_ids else 0) << 5)
             buf += struct.pack('<B', flags)
 
         # balls: x,y,vx,vy + holder_flag + is_dead + possession_team

@@ -6,6 +6,10 @@
 // picks the best free position, and freezes there. It deliberately does not
 // follow moving players/balls — only the highlight ring tracks them. Placement
 // is redone on resize/fullscreen changes, where old coordinates are meaningless.
+//
+// The broadcast camera pans with the play, so there a frozen bubble would soon point at
+// nothing: its arrow follows the anchor, and the bubble moves over (at most every few
+// seconds) once it covers what it talks about or is far away from it.
 
 import { avatarEl, heroImageEl } from './donatella.js';
 
@@ -13,6 +17,11 @@ const MARGIN = 8;           // min distance to viewport edges
 const GAP_LARGE = 16;       // distance between anchor and bubble (leaves room for arrow)
 const GAP_SMALL = 10;
 const SETTLE_MS = 700;      // keep re-placing this long before freezing
+// Moving camera only (see above):
+const FOLLOW_DISTANCE = 240;  // px between bubble and anchor that count as far away
+const FOLLOW_AFTER_MS = 400;  // how long it has to be badly placed before it moves
+const FOLLOW_PAUSE_MS = 2500; // shortest time between two moves
+const POLYGON_SAMPLES = 9;    // spots along a slanted highlight the bubble keeps clear of
 
 // Kept in sync with the small-screen media query in tutorial.css.
 export function isSmallScreen() {
@@ -95,6 +104,38 @@ function centerInside(rect, container) {
 }
 
 /**
+ * A slanted highlight (rect.polygon, see worldBoxRect) fills only a strip of its bounding
+ * rect: small rects along it stand in for it. The first one, in the middle, is the anchor.
+ */
+function polygonRects(polygon) {
+    const center = {
+        x: polygon.reduce((sum, p) => sum + p.x, 0) / polygon.length,
+        y: polygon.reduce((sum, p) => sum + p.y, 0) / polygon.length,
+    };
+    // its long axis: between the middles of the two sides farthest apart
+    const middles = polygon.map((p, i) => {
+        const q = polygon[(i + 1) % polygon.length];
+        return { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 };
+    });
+    let ends = [middles[0], middles[0]];
+    let longest = -1;
+    for (const a of middles) {
+        for (const b of middles) {
+            const length = Math.hypot(a.x - b.x, a.y - b.y);
+            if (length > longest) { longest = length; ends = [a, b]; }
+        }
+    }
+    const half = 14;
+    const at = (x, y) => ({ left: x - half, top: y - half, width: 2 * half, height: 2 * half });
+    const rects = [at(center.x, center.y)];
+    for (let i = 0; i < POLYGON_SAMPLES; i++) {
+        const t = i / (POLYGON_SAMPLES - 1);
+        rects.push(at(ends[0].x + (ends[1].x - ends[0].x) * t, ends[0].y + (ends[1].y - ends[0].y) * t));
+    }
+    return rects;
+}
+
+/**
  * Show a speech bubble.
  *
  * options:
@@ -109,6 +150,7 @@ function centerInside(rect, container) {
  *   getAnchorRect: () => rect|null  (viewport coords; null → centered bubble)
  *   getObstacles: optional () => rect[]  (placement prefers not to cover these)
  *   getCriticalRects: optional () => rect[]  (placement must not cover these, e.g. the player)
+ *   isCameraMoving: optional () => bool  (the picture pans: arrow and bubble follow the anchor)
  *
  * Returns handle {el, setHint(text), setText(lines, quip), close()}.
  */
@@ -172,6 +214,8 @@ export function showBubble(options) {
     let rafId = null;
     let settleDeadline = null;   // set once the anchor first resolves
     let placement = null;        // frozen geometry: {side, left, top, width, height, ax, ay}
+    let badSince = null;         // moving camera: since when the bubble is badly placed
+    let movedAt = 0;
 
     function positionArrow(side, left, top, bw, bh, ax, ay) {
         arrow.style.display = '';
@@ -220,7 +264,9 @@ export function showBubble(options) {
     }
 
     function applyPlacement() {
-        const anchor = options.getAnchorRect ? options.getAnchorRect() : null;
+        let anchor = options.getAnchorRect ? options.getAnchorRect() : null;
+        const alongAnchor = anchor && anchor.polygon ? polygonRects(anchor.polygon) : [];
+        if (alongAnchor.length) anchor = alongAnchor[0];
         const bw = bubble.offsetWidth;
         const bh = bubble.offsetHeight;
         const vw = window.innerWidth;
@@ -277,6 +323,7 @@ export function showBubble(options) {
         // When the bubble points AT the player, the anchor gap already keeps it
         // clear — otherwise the constraint would fight the anchor and saturate.
         const critical = (options.getCriticalRects ? options.getCriticalRects() : [])
+            .concat(alongAnchor.slice(1))
             .filter((rect) => !centerInside(rect, anchor));
         const bubbleArea = Math.max(1, bw * bh);
 
@@ -328,13 +375,48 @@ export function showBubble(options) {
         // re-placing briefly, then freeze so the bubble stops moving.
         if (settleDeadline === null) settleDeadline = performance.now() + SETTLE_MS;
         if (performance.now() < settleDeadline) schedule();
+        else if (options.getAnchorRect && options.isCameraMoving) requestAnimationFrame(follow);
     }
     schedule();
+
+    /** After settling: keep up with a picture that pans (does nothing in a still one). */
+    function follow() {
+        if (closed || rafId !== null || !placement) return; // being placed anew: step() resumes this
+        requestAnimationFrame(follow);
+        if (!options.isCameraMoving()) return;
+        let anchor = options.getAnchorRect();
+        if (!anchor) return;
+        if (anchor.polygon) anchor = polygonRects(anchor.polygon)[0];
+        const { left, top, width, height } = placement;
+        const ax = anchor.left + anchor.width / 2;
+        const ay = anchor.top + anchor.height / 2;
+        const outX = Math.max(left - ax, 0, ax - left - width);
+        const outY = Math.max(top - ay, 0, ay - top - height);
+
+        // Arrow on the edge the anchor is beyond, aimed at where it is now.
+        if (outX === 0 && outY === 0) arrow.style.display = 'none';
+        else {
+            const side = outY >= outX ? (ay > top ? 'top' : 'bottom') : (ax > left ? 'left' : 'right');
+            positionArrow(side, left, top, width, height, ax, ay);
+        }
+
+        const covers = [anchor, ...(options.getCriticalRects ? options.getCriticalRects() : [])]
+            .some((rect) => rectsOverlap(placement, rect));
+        const now = performance.now();
+        if (!covers && Math.hypot(outX, outY) < FOLLOW_DISTANCE) { badSince = null; return; }
+        if (badSince === null) badSince = now;
+        if (now - badSince < FOLLOW_AFTER_MS || now - movedAt < FOLLOW_PAUSE_MS) return;
+        badSince = null;
+        movedAt = now;
+        bubble.classList.add('tut-gliding');
+        applyPlacement();
+    }
 
     // Old coordinates are meaningless after these — re-place (and re-settle).
     function replace() {
         settleDeadline = null;
         placement = null;
+        bubble.classList.remove('tut-gliding');
         schedule();
     }
     window.addEventListener('resize', replace);
@@ -432,7 +514,19 @@ export function showHighlight(getRect) {
 export function showHighlights(getRects) {
     ensureLayer();
     const rings = [];
+    const outlines = []; // for slanted highlights (rect.polygon)
     let closed = false;
+
+    function outlineAt(index) {
+        while (outlines.length <= index) {
+            const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+            svg.setAttribute('class', 'tut-outline');
+            svg.appendChild(document.createElementNS('http://www.w3.org/2000/svg', 'polygon'));
+            layer.appendChild(svg);
+            outlines.push(svg);
+        }
+        return outlines[index];
+    }
 
     function ringAt(index) {
         while (rings.length <= index) {
@@ -446,7 +540,15 @@ export function showHighlights(getRects) {
 
     function place() {
         if (closed) return;
-        const rects = (getRects ? getRects() : null) || [];
+        const all = (getRects ? getRects() : null) || [];
+        const rects = all.filter((rect) => !rect || !rect.polygon);
+        const slanted = all.filter((rect) => rect && rect.polygon);
+        slanted.forEach((rect, i) => {
+            const svg = outlineAt(i);
+            svg.style.display = '';
+            svg.firstChild.setAttribute('points', rect.polygon.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' '));
+        });
+        for (let i = slanted.length; i < outlines.length; i++) outlines[i].style.display = 'none';
         for (let i = 0; i < rects.length; i++) {
             const rect = rects[i];
             const ring = ringAt(i);
@@ -468,7 +570,7 @@ export function showHighlights(getRects) {
     return {
         close() {
             closed = true;
-            for (const ring of rings) ring.remove();
+            for (const el of [...rings, ...outlines]) el.remove();
         },
     };
 }

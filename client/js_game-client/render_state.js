@@ -1,6 +1,6 @@
 // The game state as it is drawn this frame: a copy of the last server state with
-// every moving entity predicted ahead to now. Shared by the top-down and the
-// broadcast renderer, so both show the same positions.
+// every moving entity predicted ahead to now. The broadcast view asks for the copy only
+// and predicts by itself (broadcast/smoothing.js).
 
 import { Config } from './config.js';
 import { State } from './state.js';
@@ -45,13 +45,13 @@ function extrapolateEntities(entityMap, deltaSeconds) {
   }
 }
 
-export function buildRenderableState() {
+export function buildRenderableState({ predict = true } = {}) {
   const baseState = State.gameState;
   if (!baseState) return null;
   const renderState = cloneGameStateForRendering(baseState);
   // Nothing moves while the server holds the match on a flag catch, so predicting
   // ahead there would only drift entities away from where they stopped.
-  const deltaSeconds = baseState.is_game_live === false ? 0 : getPredictionDeltaSeconds();
+  const deltaSeconds = (!predict || baseState.is_game_live === false) ? 0 : getPredictionDeltaSeconds();
   if (deltaSeconds > 0) {
     extrapolateEntities(renderState.players, deltaSeconds);
     extrapolateEntities(renderState.balls, deltaSeconds);

@@ -14,8 +14,9 @@ export function createHoops() {
   const list = [];
   let signature = null;
 
-  const ringMat = new THREE.MeshStandardMaterial({ color: 0xf2f2f2, roughness: 0.45, metalness: 0.1 });
-  const baseMat = new THREE.MeshStandardMaterial({ color: 0xc4c4c4, roughness: 0.7 });
+  // Black like in the top-down view; the slight gloss keeps the tube looking round.
+  const ringMat = new THREE.MeshStandardMaterial({ color: 0x0a0a0a, roughness: 0.4, metalness: 0.1 });
+  const baseMat = new THREE.MeshStandardMaterial({ color: 0x141414, roughness: 0.7 });
   const poleGeo = new THREE.CylinderGeometry(POLE_RADIUS, POLE_RADIUS, 1, 12);
   poleGeo.translate(0, 0.5, 0); // origin at the foot, so scale.y is the pole height
   const baseGeo = new THREE.CylinderGeometry(0.22, 0.28, 0.05, 20);

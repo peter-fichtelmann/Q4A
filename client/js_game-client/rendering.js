@@ -154,7 +154,8 @@ function drawOffScreenBallIndicators(ctx, offScreenBalls, scale) {
 
 // Delay-of-game clock next to the volleyball: an arrow in the direction the team in possession
 // has to advance, through a clock face that fills up with the delay bin.
-function drawDelayClock(ctx, bx, by, delayBin, possessionCode, scale, lineThickness) {
+// `forward`: direction of team_0's attack (+x on the pitch) on screen, a unit vector.
+function drawDelayClock(ctx, bx, by, delayBin, possessionCode, scale, lineThickness, forward) {
   const indicatorRadius = Math.max(3, Config.VOLLEYBALL_RADIUS * scale * 5);
   const baseOffsetX = Math.max(6, Config.VOLLEYBALL_RADIUS * scale * 10);
   // positive offset if team_0 (possession_code=1), negative if team_1 (possession_code=2)
@@ -168,22 +169,25 @@ function drawDelayClock(ctx, bx, by, delayBin, possessionCode, scale, lineThickn
     ctx.globalAlpha = 0.6;
     ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = Math.max(1, 2 * lineThickness);
+    // drawn along the x axis from the ball, turned to where forward points on screen
+    ctx.translate(bx, by);
+    ctx.rotate(Math.atan2(forward.y, forward.x));
     ctx.beginPath();
-    ctx.moveTo(bx, by);
-    ctx.lineTo(bx + dx1, by);
+    ctx.moveTo(0, 0);
+    ctx.lineTo(dx1, 0);
     ctx.stroke();
     // line from clock edge to arrow head
     const dx2 = 2 * offsetX; const dy2 = 0;
-    const startX2 = bx + offsetX + offsetDirection * indicatorRadius;
-    const endX2 = bx + dx2;
+    const startX2 = offsetX + offsetDirection * indicatorRadius;
+    const endX2 = dx2;
     const angle = Math.atan2(dy2, dx2);
     const arrowHead = Math.max(3, 0.8 * indicatorRadius);
     ctx.beginPath();
-    ctx.moveTo(startX2, by);
-    ctx.lineTo(endX2, by);
+    ctx.moveTo(startX2, 0);
+    ctx.lineTo(endX2, 0);
     ctx.stroke();
     // arrow head
-    ctx.translate(endX2 + offsetDirection * arrowHead, by);
+    ctx.translate(endX2 + offsetDirection * arrowHead, 0);
     ctx.rotate(angle);
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
@@ -197,8 +201,8 @@ function drawDelayClock(ctx, bx, by, delayBin, possessionCode, scale, lineThickn
   const endAngle = (Math.PI * 2) * (Math.min(7, delayBin) / 8);
   const startAngle = -Math.PI / 2;
   const fillAngle = startAngle + endAngle;
-  const cx = bx + offsetX;
-  const cy = by;
+  const cx = bx + offsetX * forward.x;
+  const cy = by + offsetX * forward.y;
   // draw faint circle outline of the clock
   ctx.save();
   ctx.globalAlpha = 0.6;
@@ -381,9 +385,6 @@ function drawTopDownWorld(ctx, gs) {
   }
 }
 
-// Height above the grass (m) at which a name floats in the broadcast view: over the head.
-const NAME_LABEL_HEIGHT = 2.0;
-
 /**
  * Everything drawn over the picture of the pitch, in either view: names, the volleyball's
  * delay clock and stalled countdown, referee calls, arrows to off-screen balls, the throw
@@ -407,7 +408,7 @@ function drawHud(ctx, gs) {
       const pos = player.position || player.pos || player;
       const local = View.pxPerMeterAt(pos.x, pos.y);
       // Above the circle in the top-down view, above the head in the broadcast view.
-      const anchor = View.worldToScreen(pos.x, pos.y, NAME_LABEL_HEIGHT);
+      const anchor = View.worldToScreen(pos.x, pos.y, View.nameHeight(player));
       if (!onScreen(anchor, (player.id === State.localPlayerId) ? 10 : 2)) continue;
       const bottom = broadcast ? anchor.y - 3 : anchor.y - Math.max(2, Config.PLAYER_RADIUS * local) - 3;
       ctx.save(); ctx.globalAlpha = player.is_knocked_out ? 0.3 : 0.55; ctx.fillStyle = '#cccccc';
@@ -435,7 +436,12 @@ function drawHud(ctx, gs) {
       const anchor = broadcast ? View.worldToScreen(bpos.x, bpos.y, View.ballHeight(ball.id)) : ground;
       const local = View.pxPerMeterAt(bpos.x, bpos.y);
       // render delay-of-game indicator near volleyball when bin > 0
-      if (delayBin > 0) drawDelayClock(ctx, anchor.x, anchor.y, delayBin, possessionCode, local, lineThickness);
+      if (delayBin > 0) {
+        const ahead = View.worldToScreen(bpos.x + 1, bpos.y);
+        const length = Math.hypot(ahead.x - ground.x, ahead.y - ground.y) || 1;
+        const forward = { x: (ahead.x - ground.x) / length, y: (ahead.y - ground.y) / length };
+        drawDelayClock(ctx, anchor.x, anchor.y, delayBin, possessionCode, local, lineThickness, forward);
+      }
       // stalled volleyball: count down the last seconds above the ball of a tackled carrier
       if (stalledCountdown > 0) drawStalledCountdown(ctx, anchor.x, anchor.y, stalledCountdown, local);
     }
@@ -466,18 +472,21 @@ function drawHud(ctx, gs) {
   }
 }
 
-export function renderGame() {
-  const ctx = State.ctx; const gs = buildRenderableState();
+/** Draw one frame; `nowMs` is the frame's time (requestAnimationFrame), evener than the clock. */
+export function renderGame(nowMs = performance.now()) {
+  const broadcast = View.isBroadcast();
+  const ctx = State.ctx; const gs = buildRenderableState({ predict: !broadcast });
   if (!ctx) { console.log('No canvas context available'); return; }
   if (!gs) { if (State.debug.enabled) console.log('No game state available'); return; }
 
-  if (View.isBroadcast()) {
+  if (broadcast) {
     // The pitch is drawn in 3D on the canvas underneath; this one only carries the HUD.
     ctx.clearRect(0, 0, Config.CANVAS_WIDTH, Config.CANVAS_HEIGHT);
-    View.renderBroadcast(gs);
+    View.renderBroadcast(gs, nowMs);
   } else {
     updateViewport(gs);
     drawTopDownWorld(ctx, gs);
   }
+  State.renderState = gs;
   drawHud(ctx, gs);
 }
