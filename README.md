@@ -195,6 +195,7 @@ The message types are listed in the docstrings of the two WebSocket handlers in 
 		- `broadcast/` — 3D broadcast camera view (three.js)
 		- `audio.js` — crowd sounds, referee voice, volume
 		- `penalty_announcements.js`, `match_popups.js` — referee calls, flag catch and game over boxes
+		- `catch_replay.js` — slow motion replay of a flag catch in its box
 		- `claim.js`, `player_switch.js`, `settings.js`, `fullscreen.js` — buttons and the settings menu
 		- `config.js`, `palette.js`, `viewport.js`, `utils.js` — sizes, colors, canvas size, helpers
 	- `tutorial/` — client side of the tutorial (Donatella, speech bubbles, steps)

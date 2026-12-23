@@ -47,7 +47,7 @@ function positionOf(entity) {
  * Which player holds which ball. Full states name the holder, binary state updates only
  * flag the ball as held (holder_id === true): then it is the nearest player with a ball.
  */
-function resolveHolders(gs, holders) {
+export function resolveHolders(gs, holders) {
   holders.clear();
   if (!gs.balls || !gs.players) return;
   for (const ball of Object.values(gs.balls)) {
@@ -89,7 +89,8 @@ export function render(gs, nowMs = performance.now()) {
   const { base, hoops, players, balls, groundMarks, rig, smoother, holders } = world;
 
   // Follow the size view.js / viewport.js gave the canvases.
-  if (world.width !== Config.CANVAS_WIDTH || world.height !== Config.CANVAS_HEIGHT) {
+  const resized = world.width !== Config.CANVAS_WIDTH || world.height !== Config.CANVAS_HEIGHT;
+  if (resized) {
     world.width = Config.CANVAS_WIDTH;
     world.height = Config.CANVAS_HEIGHT;
     base.resize(world.width, world.height);
@@ -122,5 +123,7 @@ export function render(gs, nowMs = performance.now()) {
   players.update(gs, frame);
   groundMarks.update(gs, frame);
   rig.update(gs, dt, world.width / Math.max(1, world.height));
-  base.draw(rig.camera, dt);
+  // The match stands still while the catch replay plays: the last picture stays on the canvas
+  // and the graphics power goes to the replay.
+  if (!State.view.replaying || resized) base.draw(rig.camera, dt);
 }

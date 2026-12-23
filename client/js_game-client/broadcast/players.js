@@ -65,6 +65,7 @@ const STAND_GRAB_TIME = 0.55;
 const JUMP_GRAB_TIME = 0.7;
 const CLOSE_JUMP_CHANCE = 0.35; // share of jumps among the attempts from close range
 const CLOSING_SPEED = 0.2; // m/s real, approach needed for a jump from further out
+const CATCH_GRAB_LEAD = 0.6 * STAND_GRAB_TIME; // the hand is at the flag this long after the grab began
 const GRAB_COOLDOWN = 0.5;
 const GRAB_COOLDOWN_SPREAD = 0.5;
 const JUMP_HEIGHT = 0.35;
@@ -564,8 +565,12 @@ function updateTackleState(figure, player, dt) {
   if (figure.tackling === 0 && figure.tackled === 0) figure.partner = null;
 }
 
-/** Starts and advances a seeker's attempts to catch the flag. */
-function updateAttempt(figure, player, ctx, dt) {
+/**
+ * Starts and advances a seeker's attempts to catch the flag. In a replay `grab` ({ playerId,
+ * inSeconds, side }) says who catches it and when, so that the hand is at the flag at that moment;
+ * side 1 or -1: the way round the runner, as attemptSide.
+ */
+function updateAttempt(figure, player, ctx, dt, grab) {
   const runner = ctx && ctx.runner;
   figure.cooldown = Math.max(0, figure.cooldown - dt);
   let dist = -1;
@@ -589,6 +594,15 @@ function updateAttempt(figure, player, ctx, dt) {
   }
   figure.runnerDist = dist;
 
+  const catchIn = grab && dist >= 0 && grab.playerId === player.id ? grab.inSeconds : Infinity;
+  if (catchIn <= CATCH_GRAB_LEAD) {
+    if (!figure.attempt) {
+      startAttempt(figure, ctx, 1, dx, dz, dist);
+      figure.attemptSide = grab.side;
+    }
+    figure.attemptTime = CATCH_GRAB_LEAD - catchIn;
+    return;
+  }
   if (figure.attempt) {
     figure.attemptTime += dt;
     if (figure.attemptTime >= (figure.attempt === 2 ? JUMP_GRAB_TIME : STAND_GRAB_TIME)) {
@@ -597,11 +611,16 @@ function updateAttempt(figure, player, ctx, dt) {
     }
     return;
   }
+  if (catchIn < CATCH_GRAB_LEAD + JUMP_GRAB_TIME + 0.1) return; // no time for another one before it
   if (dist < 0 || dt === 0 || figure.cooldown > 0 || player.is_knocked_out || figure.tackling > 0) return;
   let kind = 0;
   if (dist <= STAND_GRAB_RANGE) kind = nextRandom(figure) < CLOSE_JUMP_CHANCE ? 2 : 1;
   else if (dist <= JUMP_GRAB_RANGE && figure.closing > CLOSING_SPEED) kind = 2;
-  if (!kind) return;
+  if (kind) startAttempt(figure, ctx, kind, dx, dz, dist);
+}
+
+/** (dx, dz): from the seeker to the runner, `dist` m long. */
+function startAttempt(figure, ctx, kind, dx, dz, dist) {
   figure.attempt = kind;
   figure.attemptTime = 0;
   // Go round the side on which the flag is nearer; behind the runner either side will do.
@@ -929,7 +948,7 @@ export function updateFigure(figure, player, frame, isFlagRunner, ctx) {
 
   const isSeeker = !isFlagRunner && roleName(player) === 'seeker';
   updateTackleState(figure, player, dt);
-  if (isSeeker) updateAttempt(figure, player, ctx, dt);
+  if (isSeeker) updateAttempt(figure, player, ctx, dt, frame.grab);
   updateHeading(figure, player, frame, ctx, dt, timeRatio);
   const sinYaw = Math.sin(figure.yaw);
   const cosYaw = Math.cos(figure.yaw);
