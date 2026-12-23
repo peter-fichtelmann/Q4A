@@ -105,6 +105,8 @@ class BoundaryLogic:
         - Players in contact with a clamped player are moved by the same vector
         - Special handling for volleyball: Triggers inbounding procedure if out of bounds
         - Special handling for held volleyball: Drops ball and triggers inbounding
+        - A keeper who just made the volleyball alive is stopped at the boundary and keeps it
+          (GameState.boundary_protected_until)
         
         This is called after all position updates to ensure physics doesn't
         push entities out of the play area.
@@ -129,7 +131,15 @@ class BoundaryLogic:
                     # player
                     if moving_entity.has_ball:
                         ball = self.state.get_ball(moving_entity.has_ball)
-                        if ball.ball_type == BallType.VOLLEYBALL:
+                        if ball.ball_type == BallType.VOLLEYBALL and self.state.game_time < self.state.boundary_protected_until.get(moving_entity.id, float('-inf')):
+                            # stop at the boundary like at a wall and take the held volleyball along
+                            ball.position.x += new_position_x - moving_entity.position.x
+                            ball.position.y += new_position_y - moving_entity.position.y
+                            if new_position_x != moving_entity.position.x:
+                                moving_entity.velocity.x = 0
+                            if new_position_y != moving_entity.position.y:
+                                moving_entity.velocity.y = 0
+                        elif ball.ball_type == BallType.VOLLEYBALL:
                             # volleyball going out of bounds
                             self.logger.info("Volleyball going out of bounds at position where player out of bounds")
                             # Copy position values, don't share the same Vector2 object
