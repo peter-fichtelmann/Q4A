@@ -14,7 +14,8 @@ export const State = {
   // turning: the pitch position under the mouse while the camera is being turned (steering holds it).
   // focus: () => {x, y}|null, what the camera follows beside the steered player instead of the
   // volleyball (tutorial steps about something else).
-  view: { mode: 'topdown', yaw: 0, elevation: null, turning: null, focus: null },
+  // replaying: the slow motion replay of a flag catch is playing (catch_replay.js).
+  view: { mode: 'topdown', yaw: 0, elevation: null, turning: null, focus: null, replaying: false },
   // The game state exactly as drawn last (positions predicted and smoothed).
   renderState: null,
   // The entity we currently steer. Starts as the connection's own player and

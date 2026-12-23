@@ -64,7 +64,8 @@ export async function setBroadcast(enabled, { remember = true } = {}) {
   if (!enabled) { applyMode('topdown'); return false; }
   try {
     if (!broadcast) {
-      // Loaded on first use only, so players who stay top-down never download three.js.
+      // Loaded on first use only, so players who stay top-down do not download three.js
+      // before the flag runner is on (then the catch replay needs it, see catch_replay.js).
       const module = await import('./broadcast/index.js');
       if (!broadcast) { module.init(State.canvas3d); broadcast = module; }
     }

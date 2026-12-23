@@ -13,6 +13,7 @@ import { ensureSettingsButton, applyPauseState, sendThrowAssist } from './settin
 import { handlePenaltyTurnover, handleInbounding, handleReset } from './penalty_announcements.js';
 import { applySavedViewMode } from './view.js';
 import { ensureViewButtons } from './view_buttons.js';
+import { recordState } from './catch_replay.js';
 
 function getNowMs() {
   return (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
@@ -240,6 +241,7 @@ export function handleMessage(message) {
     // Right after the merge, before the hooks below: if one of them throws, a stale
     // time would make the renderer extrapolate the fresh positions further and further.
     rememberServerUpdateTime();
+    recordState();
     // Cheers for a volleyball goal and for a caught flag runner; both show up here
     // as a score increase.
     Audio.noteScore(State.gameState && State.gameState.score);

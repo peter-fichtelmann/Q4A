@@ -112,7 +112,7 @@ class Config:
     FLAG_RUNNER_BOUNDARY_EPSILON = 1e-5  # prevents division by zero in boundary avoidance
     FLAG_RUNNER_INTERACTION_TIME_THRESHOLD = 2.0  # game seconds of unbroken contact with the flag runner a seeker needs for one catch attempt
     FLAG_RUNNER_CATCH_PROBABILITY = 1 / 20 # probability that a catch attempt succeeds; after a failed one the contact time starts again at 0
-    FLAG_CATCH_CONTINUE_TIMER_REAL_SECONDS = 20.0  # real seconds the game pauses after a flag catch before it continues (overtime) or ends, to show an information message
+    FLAG_CATCH_CONTINUE_TIMER_REAL_SECONDS = 20.0  # real seconds the game pauses after a flag catch before it continues (overtime) or ends, to show an information message; the first half also has to fit the 9 s slow motion replay (client/js_game-client/catch_replay.js)
     FLAG_CATCH_CONTINUE_TIMER = FLAG_CATCH_CONTINUE_TIMER_REAL_SECONDS * GAME_TIME_TO_REAL_TIME_RATIO
     # Tutorial only, restored when the next scenario starts. The elastic collision
     # pushes seeker and runner apart on contact, so holding the live 2 s of unbroken

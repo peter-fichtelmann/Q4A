@@ -6,7 +6,8 @@
 // counts `flag_catch_continue_timer` down to zero. This module reads that countdown
 // out of the state and stages the message off it:
 //
-//   full .. half   "was it a good catch?"
+//   full .. half   "was it a good catch?" with the slow motion replay (catch_replay.js); the
+//                  verdict waits for the end of the replay, should that take longer
 //   half .. zero   the verdict, then either a real-seconds "get ready" countdown to
 //                  the overtime resume, or the final score
 //   zero           `is_game_over` puts the game over box up instead, or overtime resumes
@@ -25,6 +26,7 @@ import { State } from './state.js';
 import { returnToLobby } from './network.js';
 import { onActivate } from './utils.js';
 import { speak } from './audio.js';
+import { runReplay, closeReplay, isReplayPlaying } from './catch_replay.js';
 
 let reviewBox = null;
 let gameOverBox = null;
@@ -33,15 +35,19 @@ let verdictSpoken = false;
 // Game over is spoken once, either with the catch verdict or when the game over box comes up.
 let gameOverSpoken = false;
 
+const BOX_MAX_WIDTH = 'min(560px, 80vw)';
 // Slightly transparent white, centred over the pitch. It only ever shows while
 // play is stopped, so covering the middle costs nothing.
 const BOX_STYLE = 'position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); '
-  + 'z-index: 1100; max-width: min(560px, 80vw); padding: 18px 26px; '
+  + 'z-index: 1100; max-width: ' + BOX_MAX_WIDTH + '; padding: 18px 26px; '
   + 'background: rgba(255,255,255,0.82); color: #14181f; '
   + 'border: 1px solid rgba(255,255,255,0.9); border-radius: 12px; '
   + 'box-shadow: 0 6px 24px rgba(0,0,0,0.35); '
   + 'font-family: sans-serif; font-size: 18px; line-height: 1.45; text-align: center; '
   + 'pointer-events: none; user-select: none;';
+
+// Width of the review box while it shows the replay: as large as text and picture fit the window.
+const REPLAY_BOX_WIDTH = 'min(720px, 86vw, 100vh)';
 
 // Dark on the white box, and the one thing in either popup that takes clicks back
 // (the boxes themselves let them through to the pitch).
@@ -71,7 +77,7 @@ function lobbyButton() {
 
 // The text sits in its own child so `setLines` can rebuild it without taking the
 // return-to-lobby button or the countdown (siblings) with it.
-function ensureBox(existing, id, { withLobbyButton = false, withCountdown = false } = {}) {
+function ensureBox(existing, id, { withLobbyButton = false, withCountdown = false, withReplay = false } = {}) {
   if (existing) return existing;
   const box = document.createElement('div');
   box.id = id;
@@ -80,6 +86,11 @@ function ensureBox(existing, id, { withLobbyButton = false, withCountdown = fals
   const lines = document.createElement('div');
   lines.className = 'popup-lines';
   box.appendChild(lines);
+  if (withReplay) {
+    const slot = document.createElement('div');
+    slot.className = 'popup-replay';
+    box.appendChild(slot);
+  }
   if (withCountdown) {
     const label = document.createElement('div');
     label.className = 'popup-countdown-label';
@@ -132,13 +143,14 @@ function scoreLine(gameState) {
 
 /** Stage both boxes for the current state. Safe to call on every frame. */
 export function updateMatchPopups(gameState) {
-  reviewBox = ensureBox(reviewBox, 'flagCatchReviewBox', { withCountdown: true });
+  reviewBox = ensureBox(reviewBox, 'flagCatchReviewBox', { withCountdown: true, withReplay: true });
   gameOverBox = ensureBox(gameOverBox, 'gameOverBox', { withLobbyButton: true });
   if (!gameState) return;
 
   const caughtTeam = gameState.flag_catched_team;
   const hasCatch = caughtTeam === 0 || caughtTeam === 1;
-  const isGameOver = gameState.is_game_over === true;
+  // A replay that is late (slow device) is still shown to its end.
+  const isGameOver = gameState.is_game_over === true && !isReplayPlaying();
 
   if (isGameOver) {
     if (!gameOverSpoken) {
@@ -158,18 +170,29 @@ export function updateMatchPopups(gameState) {
   if (!hasCatch || gameState.is_game_live !== false || isGameOver) {
     reviewBox.hidden = true;
     verdictSpoken = false;
+    closeReplay();
     return;
   }
 
   const total = Number(gameState.flag_catch_continue_timer_total) || 0;
   const remaining = Math.max(0, Number(gameState.flag_catch_continue_timer) || 0);
   const half = total / 2;
+  const ratio = Number(Config.GAME_TIME_TO_REAL_TIME_RATIO) || 1;
 
   const lines = [`The flag was caught by ${State.teamNames[caughtTeam]}, but was it a good catch?`];
+  reviewBox.hidden = false; // the replay measures its canvas
+  const replayRunning = runReplay(reviewBox.querySelector('.popup-replay'), remaining / ratio);
+  const isVerdict = total > 0 && remaining <= half && !replayRunning;
+  // The verdict needs the room, above all on a phone.
+  if (isVerdict) closeReplay();
+  const hasReplay = reviewBox.querySelector('.popup-replay').childElementCount > 0;
+  reviewBox.style.width = hasReplay ? REPLAY_BOX_WIDTH : '';
+  reviewBox.style.maxWidth = hasReplay ? 'none' : BOX_MAX_WIDTH;
+
   // Real seconds left until play resumes, so it counts down one whole number per
   // real second regardless of how fast the game clock itself runs.
   let countdownSeconds = null;
-  if (total > 0 && remaining <= half) {
+  if (isVerdict) {
     lines.push('The catch is good!');
     if (!verdictSpoken) {
       verdictSpoken = true;
@@ -185,7 +208,6 @@ export function updateMatchPopups(gameState) {
         ? '-' : gameState.set_score;
       lines.push(`Continuing to overtime. Set score is ${setScore}. `
         + `Current score is ${scoreLine(gameState)}.`);
-      const ratio = Number(Config.GAME_TIME_TO_REAL_TIME_RATIO) || 1;
       countdownSeconds = Math.max(1, Math.ceil(remaining / ratio));
     } else {
       lines.push(`Game over! The final score is ${scoreLine(gameState)}.`);
@@ -201,5 +223,4 @@ export function updateMatchPopups(gameState) {
     countdownNumber.hidden = !showCountdown;
     if (showCountdown) countdownNumber.textContent = String(countdownSeconds);
   }
-  reviewBox.hidden = false;
 }
