@@ -4,8 +4,6 @@ import * as THREE from './three.js';
 import { Config } from '../config.js';
 import { isDodgeball, isHeld, dodgeballTeam } from '../palette.js';
 
-const SIZE_SCALE = 1.3; // bigger than life: a real ball is ~6 px from the broadcast camera
-const MIN_DRAWN_RADIUS = 0.15;
 const HAND_HEIGHT = 1.15;
 const WINDUP_HEIGHT = 1.9; // local player's held ball at full charge
 const FLIGHT_HEIGHT = 1.3;
@@ -162,7 +160,7 @@ export function createBalls() {
         const pos = ball.position || ball.pos || ball;
         const px = pos.x; const py = pos.y;
         const realR = dodge ? Config.DODGEBALL_RADIUS : Config.VOLLEYBALL_RADIUS;
-        const r = Math.max(MIN_DRAWN_RADIUS, SIZE_SCALE * (realR || 0.14));
+        const r = realR || 0.14; // the size of the top-down view
 
         // Map keys are type-strict; ids may arrive as numbers or as the object's string keys.
         let holderId;

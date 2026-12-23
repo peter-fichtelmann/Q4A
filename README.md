@@ -119,7 +119,8 @@ Press `Ctrl+C` in the terminal where the server is running to stop it.
 		- `rendering.js` — top-down pitch, players and balls, and the HUD shared by both views
 		- `view.js` — which view is on screen (top-down or broadcast) and pitch ↔ screen mapping for it
 		- `render_state.js`, `palette.js` — predicted state to draw and colors, shared by both views
-		- `broadcast/` — 3D broadcast camera view (three.js): scene, hoops, player figures, balls, camera
+		- `broadcast/` — 3D broadcast camera view (three.js): scene, hoops, player figures, balls, turnable camera, motion smoothing
+		- `view_buttons.js` — buttons to switch and turn the camera
 		- `audio.js` — pitch atmosphere and event sounds
 		- `claim.js` — third-dodgeball claim button
 		- `player_switch.js` — switching the controlled player
@@ -146,7 +147,7 @@ Press `Ctrl+C` in the terminal where the server is running to stop it.
 - Browser client:
 	- main lobby to create, join or browse rooms by ID, and a room lobby to set up teams and roles
 	- 2D canvas rendering of the game with HUD, match popups and pitch sounds
-	- optional 3D broadcast camera view of the same 2D game (settings menu or key `V`)
+	- optional 3D broadcast camera view of the same 2D game (🎥 button, settings menu or key `V`); turn it by holding the right mouse button or dragging the ↻ button
 	- mouse/keyboard controls on PC and joystick/touch controls on mobile devices
 	- fullscreen and viewport for better visibility
 

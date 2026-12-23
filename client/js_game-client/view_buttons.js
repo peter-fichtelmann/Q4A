@@ -1,0 +1,83 @@
+// Two floating buttons for the picture: one switches between the bird's eye view and the
+// broadcast camera, one turns the broadcast camera (drag on it; a tap or click turns it back).
+// They continue the button column of player_switch.js, audio.js and settings.js, or stand
+// next to it on screens too low for the whole column.
+
+import { State } from './state.js';
+import { onActivate } from './utils.js';
+import { buttonStyle } from './player_switch.js';
+import * as View from './view.js';
+
+const TOGGLE_TOP = 250;
+const TURN_TOP = 298;
+const LOW_SCREEN = 480;      // px; below this height the buttons get a second column
+const TAP_DISTANCE = 6;      // px a press may move and still count as a tap
+
+let toggleButton = null;
+let turnButton = null;
+
+function placeButtons() {
+  const low = window.innerHeight < LOW_SCREEN;
+  toggleButton.style.top = low ? '10px' : `${TOGGLE_TOP}px`;
+  turnButton.style.top = low ? '58px' : `${TURN_TOP}px`;
+  toggleButton.style.right = turnButton.style.right = low ? '62px' : '10px';
+}
+
+function updateButtons() {
+  const on = View.isBroadcast();
+  toggleButton.style.borderColor = on ? '#ffd740' : 'rgba(255,255,255,0.3)';
+  turnButton.style.display = on ? 'flex' : 'none';
+}
+
+function makeButton(id, glyph, title, top) {
+  const btn = document.createElement('button');
+  btn.id = id;
+  btn.textContent = glyph;
+  btn.title = title;
+  btn.setAttribute('aria-label', title);
+  btn.style.cssText = buttonStyle(top);
+  document.body.appendChild(btn);
+  return btn;
+}
+
+/** Turn the camera by dragging on the button; pointer events, so it works beside a joystick finger. */
+function enableTurning(btn) {
+  btn.style.touchAction = 'none';
+  let drag = null;
+  btn.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || drag) return;
+    e.preventDefault();
+    try { btn.setPointerCapture(e.pointerId); } catch (err) {}
+    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: 0 };
+  });
+  btn.addEventListener('pointermove', (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const dx = e.clientX - drag.x; const dy = e.clientY - drag.y;
+    drag.moved += Math.hypot(dx, dy);
+    drag.x = e.clientX; drag.y = e.clientY;
+    if (drag.moved > TAP_DISTANCE) View.turnCamera(dx, dy);
+  });
+  const end = (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const tapped = e.type === 'pointerup' && drag.moved <= TAP_DISTANCE;
+    drag = null;
+    if (tapped) View.resetCamera(); else View.endTurn();
+  };
+  btn.addEventListener('pointerup', end);
+  btn.addEventListener('pointercancel', end);
+}
+
+export function ensureViewButtons() {
+  if (toggleButton) return;
+  toggleButton = makeButton('viewToggleButton', '🎥',
+    State.isTouchDevice ? 'Switch the camera' : 'Switch the camera (V)', TOGGLE_TOP);
+  onActivate(toggleButton, () => View.toggleBroadcast());
+  turnButton = makeButton('viewTurnButton', '↻',
+    State.isTouchDevice ? 'Drag to turn the camera, tap to reset it'
+      : 'Drag here, or hold the right mouse button anywhere, to turn the camera. Click to reset it.', TURN_TOP);
+  enableTurning(turnButton);
+  placeButtons();
+  updateButtons();
+  window.addEventListener('resize', placeButtons);
+  document.addEventListener('view-changed', updateButtons);
+}

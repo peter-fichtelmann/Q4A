@@ -1,7 +1,7 @@
 import { State } from './state.js';
 import { sendPlayerInput, sendThrowStart, sendThrowEnd } from './network.js';
 import { canClaim, sendClaim } from './claim.js';
-import { screenToWorld } from './view.js';
+import { screenToWorld, screenToPitchDirection } from './view.js';
 
 export const keys = {};
 
@@ -41,14 +41,15 @@ export function update() {
     if (dist > State.joystick.deadZone) {
       const nx = dx / State.joystick.maxRadius;
       const ny = dy / State.joystick.maxRadius;
-      dirX = nx * 3; dirY = ny * 3;
+      ({ x: dirX, y: dirY } = screenToPitchDirection(nx * 3, ny * 3));
       sendPlayerInput(dirX, dirY);
       actualDirX = dirX; actualDirY = dirY;
     }
   } else if (dirX === 0 && dirY === 0 && !State.isTouchDevice && State.mousePos && State.gameState && State.localPlayerId && State.gameState.players && State.gameState.players[State.localPlayerId]) {
     try {
-      // The spot on the pitch under the cursor, in whichever view is on screen.
-      const { x: mx, y: my } = screenToWorld(State.mousePos.x, State.mousePos.y);
+      // The spot on the pitch under the cursor, in whichever view is on screen. While the right
+      // button turns the camera it is the spot from before the drag, so the player keeps going there.
+      const { x: mx, y: my } = State.view.turning || screenToWorld(State.mousePos.x, State.mousePos.y);
       const p = State.gameState.players[State.localPlayerId];
       const pp = p.position || p.pos || p;
       // A thrown ball leaves from where it is held (around the player radius off-centre), so aim from there:
@@ -70,6 +71,7 @@ export function update() {
       actualDirX = dx; actualDirY = dy;
     } catch (err) { if (State.debug.enabled) console.warn('mouse input compute error', err); }
   } else if (dirX !== 0 || dirY !== 0) {
+    ({ x: dirX, y: dirY } = screenToPitchDirection(dirX, dirY));
     sendPlayerInput(dirX, dirY);
     actualDirX = dirX; actualDirY = dirY;
   }

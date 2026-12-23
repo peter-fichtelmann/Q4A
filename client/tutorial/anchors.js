@@ -12,9 +12,21 @@ export function gameReady() {
     return Boolean(gc && gc.State && gc.State.gameState && gc.State.canvas);
 }
 
-// Middle of a standing player's body, in meters above the pitch. Only the broadcast
-// camera sees height; in the top-down view a rect sits on the pitch position either way.
-const BODY_CENTER_HEIGHT = 0.9;
+// Head height of a standing player, in meters above the pitch. Only the broadcast camera
+// sees height; in the top-down view everything sits on its pitch position.
+const HEAD_HEIGHT = 1.8;
+
+/**
+ * An entity where it is drawn right now: the renderer predicts and smooths positions, and
+ * boxes placed from the raw server state would trail behind the picture.
+ */
+function drawn(group, id) {
+    const { State } = GC();
+    const shown = State.renderState && State.renderState[group];
+    const received = State.gameState[group];
+    if (id === undefined) return shown || received || null;
+    return (shown && shown[id]) || (received && received[id]) || null;
+}
 
 /** Viewport pixel of a world point, `height` meters above the pitch. */
 function toViewport(wx, wy, height = 0) {
@@ -32,16 +44,63 @@ export function worldRect(wx, wy, radiusMeters = 1, height = 0) {
     return { left: x - r, top: y - r, width: r * 2, height: r * 2 };
 }
 
-/** Rect spanning a world-coordinate box (x0,y0)..(x1,y1). */
+/** Smallest rect around viewport points, `margin` pixels wider on every side. */
+function rectAround(points, margin = 0) {
+    const xs = points.map((p) => p.x);
+    const ys = points.map((p) => p.y);
+    const left = Math.min(...xs) - margin;
+    const top = Math.min(...ys) - margin;
+    return { left, top, width: Math.max(...xs) + margin - left, height: Math.max(...ys) + margin - top };
+}
+
+/** The part of a convex polygon inside a rect (viewport points); empty when it is all outside. */
+function clipPolygon(points, rect) {
+    const edges = [
+        { inside: (p) => p.x - rect.left },
+        { inside: (p) => rect.left + rect.width - p.x },
+        { inside: (p) => p.y - rect.top },
+        { inside: (p) => rect.top + rect.height - p.y },
+    ];
+    let result = points;
+    for (const { inside } of edges) {
+        const kept = [];
+        result.forEach((p, i) => {
+            const q = result[(i + 1) % result.length];
+            const a = inside(p);
+            const b = inside(q);
+            if (a >= 0) kept.push(p);
+            if ((a >= 0) !== (b >= 0)) kept.push({ x: p.x + (q.x - p.x) * a / (a - b), y: p.y + (q.y - p.y) * a / (a - b) });
+        });
+        result = kept;
+    }
+    return result;
+}
+
+/**
+ * Rect spanning a world-coordinate box (x0,y0)..(x1,y1).
+ * Through the broadcast camera a box on the grass is a slanted quad: then the rect carries its
+ * visible outline as `polygon`, which the highlight draws and the bubble keeps clear of.
+ */
 export function worldBoxRect(x0, y0, x1, y1) {
     if (!gameReady()) return null;
-    // All four corners: seen through the broadcast camera the box is not a rectangle.
-    const corners = [toViewport(x0, y0), toViewport(x1, y0), toViewport(x0, y1), toViewport(x1, y1)];
-    const xs = corners.map((c) => c.x);
-    const ys = corners.map((c) => c.y);
-    const left = Math.min(...xs);
-    const top = Math.min(...ys);
-    return { left, top, width: Math.max(...xs) - left, height: Math.max(...ys) - top };
+    const corners = [toViewport(x0, y0), toViewport(x1, y0), toViewport(x1, y1), toViewport(x0, y1)];
+    if (!GC().View.isBroadcast()) return rectAround(corners);
+    const canvas = GC().State.canvas.getBoundingClientRect();
+    const visible = clipPolygon(corners, canvas);
+    if (visible.length < 3) return rectAround(corners);
+    return { ...rectAround(visible), polygon: visible };
+}
+
+/** Rect around somebody standing at a world point, from the feet to `top` meters. */
+function bodyRect(position, padMeters, top = HEAD_HEIGHT) {
+    const { View } = GC();
+    if (!View.isBroadcast()) return worldRect(position.x, position.y, padMeters);
+    const scale = View.pxPerMeterAt(position.x, position.y);
+    const rect = rectAround([toViewport(position.x, position.y), toViewport(position.x, position.y, top)]);
+    // The pads are meant for the circles of the top-down view (radius 0.4 m).
+    const side = Math.max(12, 0.6 * padMeters * scale);
+    const margin = Math.max(4, 0.25 * padMeters * scale);
+    return { left: rect.left - side, top: rect.top - margin, width: rect.width + 2 * side, height: rect.height + 2 * margin };
 }
 
 export function config() {
@@ -82,9 +141,11 @@ export function findPlayers(predicate) {
 }
 
 export function playerRect(playerId, padMeters = 1.0) {
-    const player = getPlayer(playerId);
+    if (!gameReady() || !playerId) return null;
+    const player = drawn('players', playerId);
     if (!player || !player.position) return null;
-    return worldRect(player.position.x, player.position.y, padMeters, BODY_CENTER_HEIGHT);
+    // an immune player's shield icon floats over the head
+    return bodyRect(player.position, padMeters, player.dodgeball_immunity ? GC().View.nameHeight(player) : HEAD_HEIGHT);
 }
 
 export function getBall(ballId) {
@@ -93,9 +154,22 @@ export function getBall(ballId) {
 }
 
 export function ballRect(ballId, padMeters = 0.8) {
-    const ball = getBall(ballId);
+    if (!gameReady()) return null;
+    const ball = drawn('balls', ballId);
     if (!ball || !ball.position) return null;
     return worldRect(ball.position.x, ball.position.y, padMeters, GC().View.ballHeight(ballId));
+}
+
+/** Pitch position {x, y} at which a ball / the flag runner is drawn, or null. */
+export function ballPosition(ballId) {
+    const ball = gameReady() ? drawn('balls', ballId) : null;
+    return (ball && ball.position) || null;
+}
+
+export function flagRunnerPosition() {
+    if (!gameReady() || !GC().State.gameState.flag_runner_on_pitch) return null;
+    const runner = drawn('flag_runner');
+    return (runner && runner.position) || null;
 }
 
 export function findBall(predicate) {
@@ -111,6 +185,16 @@ export function hoopRect(hoopId, padMeters = 1.4) {
     if (!gameReady()) return null;
     const hoop = GC().State.gameState.hoops[hoopId];
     if (!hoop || !hoop.position) return null;
+    const shape = GC().View.hoopShape(hoopId);
+    if (shape) {
+        // the whole hoop of the broadcast view, from its foot to the top of the ring
+        const { x, y, radius, centerHeight } = shape;
+        return rectAround([
+            toViewport(x, y),
+            toViewport(x, y - radius, centerHeight), toViewport(x, y + radius, centerHeight),
+            toViewport(x, y, centerHeight - radius), toViewport(x, y, centerHeight + radius),
+        ], Math.max(6, 0.2 * padMeters * GC().View.pxPerMeterAt(x, y)));
+    }
     return worldRect(hoop.position.x, hoop.position.y, padMeters);
 }
 
@@ -122,9 +206,9 @@ export function flagRunner() {
 /** Null while the flag seeker phase is off — the flag runner is not on the pitch then. */
 export function flagRunnerRect(padMeters = 1.2) {
     if (!gameReady() || !GC().State.gameState.flag_runner_on_pitch) return null;
-    const runner = flagRunner();
+    const runner = drawn('flag_runner');
     if (!runner || !runner.position) return null;
-    return worldRect(runner.position.x, runner.position.y, padMeters, BODY_CENTER_HEIGHT);
+    return bodyRect(runner.position, padMeters);
 }
 
 export function findBalls(predicate) {
@@ -146,7 +230,7 @@ export function domRect(selector) {
     return { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
 }
 
-/** Rects of all players, balls, and the scorebug — for bubble placement avoidance. */
+/** Rects of all players, balls, the scorebug and the camera buttons — for bubble placement avoidance. */
 export function obstacleRects() {
     const rects = [];
     if (gameReady()) {
@@ -164,5 +248,9 @@ export function obstacleRects() {
     }
     const scorebug = domRect('.game-ui .scorebug');
     if (scorebug) rects.push(scorebug);
+    for (const selector of ['#viewToggleButton', '#viewTurnButton']) {
+        const rect = domRect(selector);
+        if (rect && rect.width > 0) rects.push(rect);
+    }
     return rects;
 }

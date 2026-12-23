@@ -23,14 +23,22 @@ class PhysicalContactLogic:
         """
         self.state = game_state
         self.logger = logger or BASE_LOGGER
+        # Tackles of the last tick, for the clients' tackle animation: ids of the players tackling
+        # and of the ball carriers being tackled. The players' own lists are cleared every tick.
+        self.tackling_ids: set[str] = set()
+        self.tackled_ids: set[str] = set()
 
     def _enforce_tackle(self) -> None:
         """
         Enforce tackling effects on players: no movement when tackling or being tackled.
         """
         # TODO add player dependent tackle strength -> probability for enforcing tackle and stealing ball if close enough to steal
+        self.tackling_ids.clear()
+        self.tackled_ids.clear()
         for player in self.state.players.values():
             if len(player.tackling_player_ids) > 0:
+                # only a player without a ball tackles, and only a ball carrier is tackled
+                (self.tackled_ids if player.has_ball else self.tackling_ids).add(player.id)
                 player.direction = Vector2(0, 0) # stop movement when being tackled or tackling
                 player.velocity = Vector2(0, 0) # stop movement when being tackled or tackling
                 player.tackling_player_ids = []

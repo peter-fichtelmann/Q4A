@@ -9,6 +9,7 @@ import * as Audio from './audio.js';
 import { ensureSettingsButton, applyPauseState, sendThrowAssist } from './settings.js';
 import { handlePenaltyTurnover, handleInbounding, handleReset } from './penalty_announcements.js';
 import { applySavedViewMode } from './view.js';
+import { ensureViewButtons } from './view_buttons.js';
 
 function getNowMs() {
   return (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
@@ -16,6 +17,7 @@ function getNowMs() {
 
 function rememberServerUpdateTime() {
   State.network.lastUpdateAtMs = getNowMs();
+  State.network.updateSeq += 1;
 }
 
 function mergeBallVelocityFallbacks(gameState, ballVelocities) {
@@ -115,13 +117,13 @@ export function handleMessage(message) {
     State.humanNames = message.human_names || {};
     rememberServerUpdateTime();
     try { resizeCanvasToFit(); } catch (e) {}
-    // after isTutorial is known: the tutorial always stays top-down
     applySavedViewMode();
     showPrompt();
     ensureButtons();
     ensureClaimButton();
     Audio.ensureMuteButton();
     ensureSettingsButton();
+    ensureViewButtons();
     if (message.paused) applyPauseState(message.paused);
     // Baseline only, so joining a running game does not replay its goals.
     Audio.noteScore(State.gameState && State.gameState.score);
@@ -159,6 +161,8 @@ export function handleMessage(message) {
           if (pdata.has_ball !== undefined) existing.has_ball = pdata.has_ball;
           if (pdata.dodgeball_immunity !== undefined) existing.dodgeball_immunity = pdata.dodgeball_immunity;
           if (pdata.is_claiming !== undefined) existing.is_claiming = pdata.is_claiming;
+          if (pdata.is_tackling !== undefined) existing.is_tackling = pdata.is_tackling;
+          if (pdata.is_tackled !== undefined) existing.is_tackled = pdata.is_tackled;
           existing.id = id;
           if (!existing.direction) existing.direction = { x: 0, y: 0 };
           State.gameState.players[id] = existing;
@@ -315,8 +319,10 @@ export function parseBinaryState(arrayBuffer) {
       const has_ball = !!(flags & 2);
       const dodgeball_immunity = !!(flags & 4);
       const is_claiming = !!(flags & 8);
+      const is_tackling = !!(flags & 16);
+      const is_tackled = !!(flags & 32);
       let id = (State.playersOrder && State.playersOrder[i]) ? State.playersOrder[i] : `p_${i}`;
-      players[id] = { id, position: { x, y }, velocity: { x: vx, y: vy }, is_knocked_out, has_ball, dodgeball_immunity, is_claiming };
+      players[id] = { id, position: { x, y }, velocity: { x: vx, y: vy }, is_knocked_out, has_ball, dodgeball_immunity, is_claiming, is_tackling, is_tackled };
     }
 
     const balls = {};

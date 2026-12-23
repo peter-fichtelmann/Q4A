@@ -14,6 +14,11 @@ import { resizeCanvasToFit } from './viewport.js';
 // 'broadcast' or 'topdown' (default); kept across games.
 const VIEW_MODE_STORAGE_KEY = 'q4a_view_mode';
 
+// Turning the broadcast camera by dragging.
+const TURN_PER_PIXEL = 0.006;           // rad
+const MIN_ELEVATION = 18 * Math.PI / 180;
+const MAX_ELEVATION = 70 * Math.PI / 180;
+
 let broadcast = null;        // broadcast/index.js, once it is loaded and has a WebGL context
 let wantBroadcast = false;   // what the player asked for last; State.view.mode is what is drawn
 
@@ -35,10 +40,16 @@ function showNotice(text) {
   setTimeout(() => note.remove(), 4000);
 }
 
+/** Tells the buttons and the tutorial that things are elsewhere on screen now. */
+function announce() {
+  document.dispatchEvent(new CustomEvent('view-changed'));
+}
+
 function applyMode(mode) {
   State.view.mode = mode;
   if (State.canvas3d) State.canvas3d.style.display = mode === 'broadcast' ? 'block' : 'none';
   resizeCanvasToFit();
+  announce();
 }
 
 /**
@@ -70,27 +81,53 @@ export async function setBroadcast(enabled, { remember = true } = {}) {
   return true;
 }
 
-/**
- * The tutorial explains what the top-down picture shows, so it stays in that one, except
- * in the steps that teach the broadcast camera (they set State.view.tutorialUnlocked).
- * Trying the camera there is not a choice for later games, so it is not remembered.
- */
 export function toggleBroadcast() {
-  if (State.isTutorial && !State.view.tutorialUnlocked) return Promise.resolve(isBroadcast());
-  return setBroadcast(!wantBroadcast, { remember: !State.isTutorial });
+  return setBroadcast(!wantBroadcast);
+}
+
+/** Turn the broadcast camera around the pitch by a drag of (dx, dy) pixels: the pitch follows the drag. */
+export function turnCamera(dx, dy) {
+  if (!isBroadcast()) return;
+  const view = State.view;
+  const elevation = view.elevation === null ? broadcast.defaultElevation() : view.elevation;
+  view.yaw -= dx * TURN_PER_PIXEL;
+  view.elevation = Math.max(MIN_ELEVATION, Math.min(MAX_ELEVATION, elevation + dy * TURN_PER_PIXEL));
+}
+
+/** Call when a drag of turnCamera() is over. */
+export function endTurn() {
+  State.view.turning = null;
+  announce();
+}
+
+/** Back behind the near sideline, the short way round. */
+export function resetCamera() {
+  State.view.yaw = Math.round(State.view.yaw / (2 * Math.PI)) * 2 * Math.PI;
+  State.view.elevation = null;
+  endTurn();
+}
+
+/** Pitch direction of a direction on screen (y down), for keys and the joystick. */
+export function screenToPitchDirection(dx, dy) {
+  if (!isBroadcast()) return { x: dx, y: dy };
+  const yaw = broadcast.projection.yaw();
+  const sin = Math.sin(yaw); const cos = Math.cos(yaw);
+  return { x: dx * cos + dy * sin, y: -dx * sin + dy * cos };
 }
 
 /** Bring up the view the player chose in an earlier game. Call once the initial state is in. */
 export function applySavedViewMode() {
-  if (State.isTutorial) return;
   let saved = null;
   try { saved = localStorage.getItem(VIEW_MODE_STORAGE_KEY); } catch (e) {}
   if (saved === 'broadcast' && !wantBroadcast) setBroadcast(true, { remember: false });
 }
 
-/** Draw the 3D picture of this state. Only while isBroadcast(). */
-export function renderBroadcast(gs) {
-  broadcast.render(gs);
+/**
+ * Draw the 3D picture of this state. Only while isBroadcast(). `gs` is the state as received;
+ * its positions are replaced by the smoothed ones that are drawn.
+ */
+export function renderBroadcast(gs, nowMs) {
+  broadcast.render(gs, nowMs);
 }
 
 /** Scale and offset of the top-down picture (rendering.js draws with exactly these). */
@@ -129,6 +166,16 @@ export function pxPerMeterAt(x, y) {
 /** Height (m) a ball is drawn at; the top-down view has no height. */
 export function ballHeight(ballId) {
   return isBroadcast() ? broadcast.ballHeight(ballId) : 0;
+}
+
+/** The 3D hoop of the broadcast view: {x, y, radius, centerHeight} in m, or null (also in the top-down view). */
+export function hoopShape(hoopId) {
+  return isBroadcast() ? broadcast.hoopShape(hoopId) : null;
+}
+
+/** Height (m) at which a player's name floats; the top-down view has no height. */
+export function nameHeight(player) {
+  return isBroadcast() ? broadcast.nameHeight(player) : 0;
 }
 
 /** One pixels-per-metre figure for the whole picture, for HUD sizes that must not depend on where something is. */

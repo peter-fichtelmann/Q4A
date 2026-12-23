@@ -25,6 +25,12 @@ const context = {
         const rect = A.playerRect(A.traineeId(), 2.0);
         return rect ? [rect] : [];
     },
+    // The broadcast camera pans with the play; the bird's eye view stands still.
+    isCameraMoving: () => broadcastOn(),
+    setCameraTarget(getPosition) {
+        const state = A.state();
+        if (state) state.view.focus = getPosition;
+    },
     sendScenario(name) {
         const state = A.state();
         if (state) state.claimDisabled = !CLAIM_SCENARIOS.has(name);
@@ -141,6 +147,10 @@ function thirdDodgeballRect(ctx) {
     return ctx.thirdDodgeballId ? A.ballRect(ctx.thirdDodgeballId, 1.0) : null;
 }
 
+function thirdDodgeballPosition(ctx) {
+    return ctx.thirdDodgeballId ? A.ballPosition(ctx.thirdDodgeballId) : null;
+}
+
 // The claim button only exists on screen while claiming is possible; until then
 // point at the free dodgeball it would claim.
 function claimButtonRect(ctx) {
@@ -163,7 +173,7 @@ function midlineRect() {
     return A.worldBoxRect(midlineX() - 0.5, 0, midlineX() + 0.5, config.PITCH_WIDTH);
 }
 
-// Strip of the near touchline, introduced by the out-of-bounds step.
+// Strip of the touchline closest to the trainee there, introduced by the out-of-bounds step.
 function boundaryRect() {
     const config = A.config();
     if (!config) return null;
@@ -206,25 +216,18 @@ function ownKeeperLineRect() {
     return A.worldBoxRect(zoneX - 0.5, 0, zoneX + 0.5, config.PITCH_WIDTH);
 }
 
-// ---- broadcast camera steps ----
-// The rest of the tutorial describes the top-down picture, so the camera can only be
-// switched while these steps run, and leaving them always lands back in the top view.
+// ---- broadcast camera ----
+// The whole tutorial works in either view and the trainee may switch at any time; texts that
+// describe the picture ask broadcastOn(). These steps introduce the second camera.
 
 function broadcastOn() {
     const view = A.view();
     return Boolean(view && view.isBroadcast());
 }
 
-function unlockCamera() {
+function cameraTurn() {
     const state = A.state();
-    if (state) state.view.tutorialUnlocked = true;
-}
-
-function lockCameraTopDown() {
-    const state = A.state();
-    if (state) state.view.tutorialUnlocked = false;
-    const view = A.view();
-    if (view) view.setBroadcast(false, { remember: false });
+    return state ? state.view.yaw : 0;
 }
 
 // Anchor for the pass step: the ball until the trainee holds it, then the receiver.
@@ -401,6 +404,7 @@ const sections = [
                 id: 'claim',
                 scenario: 'claim_practice',
                 anchor: (ctx) => claimButtonRect(ctx),
+                cameraTarget: thirdDodgeballPosition,
                 extraHighlight: (ctx) => thirdDodgeballRect(ctx),
                 quip: QUIPS.betting,
                 text: (ctx) => ctx.isTouch
@@ -442,43 +446,41 @@ const sections = [
             {
                 // Keyboard: the trainee switches the camera with V themselves.
                 id: 'broadcast_camera',
-                when: (ctx) => !ctx.isTouch,
+                when: (ctx) => !ctx.isTouch && !broadcastOn(),
                 scenario: 'camera_demo',
                 anchor: () => traineeRect(1.2),
                 quip: QUIPS.surroundings,
-                text: ['There is a second camera, trainee.', 'Press V to watch from the sideline!'],
+                text: ['There is a second camera, trainee.', 'Press V (or 🎥) to watch from the sideline!'],
                 interaction: 'client',
-                onEnter: unlockCamera,
+                onEnter: (ctx) => { ctx.cameraDemo = true; },
                 check: () => broadcastOn(),
                 hint: { afterMs: 12000, text: 'No 3D on your device? Just skip this step.' },
                 success: {
                     text: ['The broadcast camera! Same pitch, same game,', 'now seen from a seat in the stands.'],
                     quip: QUIPS.meow,
                 },
-                // Going on leads into the next step, which is still about this camera.
-                onLeave: (ctx, result) => { if (result !== 'done') lockCameraTopDown(); },
             },
             {
-                // Touch: no V key, and the settings menu is closed in the tutorial, so a button switches.
+                // Touch: no V key, so the bubble brings a button.
                 id: 'broadcast_camera_touch',
-                when: (ctx) => ctx.isTouch,
+                when: (ctx) => ctx.isTouch && !broadcastOn(),
                 scenario: 'camera_demo',
                 anchor: () => traineeRect(1.2),
                 quip: QUIPS.surroundings,
                 text: ['There is a second camera, trainee:', 'the broadcast view from the sideline.'],
                 interaction: 'buttons',
-                onEnter: unlockCamera,
+                onEnter: (ctx) => { ctx.cameraDemo = true; },
                 buttons: (ctx, finish) => [{
                     label: '🎥 Show me',
                     // Without WebGL the view stays as it is: skip, the next step is hidden then.
-                    onClick: () => A.view().setBroadcast(true, { remember: false })
+                    onClick: () => A.view().setBroadcast(true)
                         .then((on) => finish(on ? 'done' : 'skip-step')),
                 }],
+                check: () => broadcastOn(),
                 success: {
                     text: ['The broadcast camera! Same pitch, same game,', 'now seen from a seat in the stands.'],
                     quip: QUIPS.meow,
                 },
-                onLeave: (ctx, result) => { if (result !== 'done') lockCameraTopDown(); },
             },
             {
                 // Only while the broadcast camera is on (skipped steps and devices without 3D pass by).
@@ -488,12 +490,19 @@ const sections = [
                 quip: QUIPS.moving,
                 text: ['Up is still up, right is still right:', 'you steer exactly as before. Take a few steps!'],
                 interaction: 'client',
-                onEnter: (ctx) => { unlockCamera(); ctx.moveAccum = 0; ctx.lastPos = null; },
+                onEnter: (ctx) => {
+                    ctx.moveAccum = 0;
+                    ctx.lastPos = null;
+                    // whoever came here with the camera already on skipped the step that sets the scene
+                    if (!ctx.cameraDemo) ctx.sendScenario('camera_demo');
+                },
+                onLeave: (ctx) => { ctx.cameraDemo = false; },
                 check: (ctx) => {
                     const me = trainee();
                     if (!me || !me.position) return false;
                     if (ctx.lastPos) {
-                        ctx.moveAccum += Math.hypot(me.position.x - ctx.lastPos.x, me.position.y - ctx.lastPos.y);
+                        const moved = Math.hypot(me.position.x - ctx.lastPos.x, me.position.y - ctx.lastPos.y);
+                        if (moved < 2) ctx.moveAccum += moved; // more is being placed for the scene
                     }
                     ctx.lastPos = { x: me.position.x, y: me.position.y };
                     return ctx.moveAccum > 6;
@@ -502,11 +511,29 @@ const sections = [
                     ? 'Touch the left side for the joystick, as before.'
                     : 'Your player still follows the mouse or WASD/arrows.') },
                 success: {
-                    text: (ctx) => (ctx.isTouch
-                        ? ['In a match, the ⚙ menu switches cameras.', 'Now back up: lessons are easier from above.']
-                        : ['In a match, V or the ⚙ menu switches cameras.', 'Now back up: lessons are easier from above.']),
+                    text: ['Told you. Up on the screen is always up,', 'no matter where the camera stands.'],
                 },
-                onLeave: lockCameraTopDown,
+            },
+            {
+                id: 'broadcast_turn',
+                when: () => broadcastOn(),
+                anchor: () => A.domRect('#viewTurnButton'),
+                quip: QUIPS.sneaky,
+                text: (ctx) => ctx.isTouch
+                    ? ['Drag the ↻ button to turn the camera', 'all the way around the pitch.']
+                    : ['Hold the right mouse button and drag', 'to turn the camera around the pitch.'],
+                interaction: 'client',
+                onEnter: (ctx) => { ctx.turnStart = cameraTurn(); },
+                check: (ctx) => Math.abs(cameraTurn() - ctx.turnStart) > 0.6,
+                hint: { afterMs: 12000, text: (ctx) => (ctx.isTouch
+                    ? 'Put a finger on ↻ and slide it sideways.'
+                    : 'No right button? Drag the ↻ button instead.') },
+                success: {
+                    text: (ctx) => (ctx.isTouch
+                        ? ['Tap ↻ to turn it back. 🎥 switches cameras', 'whenever you like, also in this training.']
+                        : ['Click ↻ to turn it back. V or 🎥 switches', 'cameras whenever you like, also in this training.']),
+                    quip: QUIPS.meow,
+                },
             },
             {
                 // Switching is refused everywhere else in the tutorial (the forbidden
@@ -544,7 +571,9 @@ const sections = [
                     lineupPlayerRect('seeker'),
                 ].filter(Boolean),
                 quip: QUIPS.stepByStep,
-                text: ['Now you see the small rectangular headbands.', 'Each position has one color.'],
+                text: () => (broadcastOn()
+                    ? ['See the colored headbands around their heads?', 'Each position has one color.']
+                    : ['Now you see the small rectangular headbands.', 'Each position has one color.']),
                 interaction: 'next',
             },
             {
@@ -669,6 +698,7 @@ const sections = [
                 id: 'seekers',
                 // Puts the flag seeker phase on pitch and hands the trainee the seeker.
                 scenario: 'flag_catch_practice',
+                cameraTarget: A.flagRunnerPosition,
                 anchor: () => traineeRect(1.2),
                 quip: QUIPS.stepByStep,
                 text: ['The last band is yellow: the seeker — you.', 'Seekers only join late in the match.'],
@@ -677,13 +707,17 @@ const sections = [
             {
                 id: 'flag_runner',
                 anchor: () => A.flagRunnerRect(1.4),
+                cameraTarget: A.flagRunnerPosition,
                 quip: QUIPS.surroundings,
-                text: ['That yellow circle is the flag runner —', 'a referee running with the flag.'],
+                text: () => (broadcastOn()
+                    ? ['The one in yellow is the flag runner: a referee', 'with the flag, a sock hanging at the back.']
+                    : ['That yellow circle is the flag runner —', 'a referee running with the flag.']),
                 interaction: 'next',
             },
             {
                 id: 'flag_catch',
                 anchor: () => A.flagRunnerRect(1.4),
+                cameraTarget: A.flagRunnerPosition,
                 quip: QUIPS.betting,
                 text: ['Touch the runner and stay glued to them.', 'Hang on long enough and luck does the rest.'],
                 interaction: 'server',
@@ -738,7 +772,7 @@ const sections = [
                 scenario: 'oob_demo',
                 anchor: () => boundaryRect(),
                 extraHighlight: () => volleyballRect(),
-                text: ['The dark red frame is the boundary.', 'Mischief: throw the ball over the near line!'],
+                text: ['The dark red frame is the boundary.', 'Mischief: throw the ball over the closest line!'],
                 interaction: 'server',
                 hint: { afterMs: 15000, text: 'Face the closest red line and throw.' },
                 success: {
@@ -748,6 +782,7 @@ const sections = [
             {
                 id: 'third_dodgeball',
                 scenario: 'third_dodgeball_demo',
+                cameraTarget: thirdDodgeballPosition,
                 anchor: (ctx) => thirdDodgeballRect(ctx),
                 quip: QUIPS.must,
                 text: ['You are a beater. They hold both dodgeballs,', 'so the free one is ours. Watch them anyway…'],
@@ -767,6 +802,7 @@ const sections = [
             {
                 id: 'claim_rules',
                 scenario: 'claim_rules_demo',
+                cameraTarget: thirdDodgeballPosition,
                 anchor: (ctx) => thirdDodgeballRect(ctx),
                 quip: QUIPS.must,
                 text: ['A claiming beater cannot be beaten, and', 'other beaters must make way. Claim it!'],
@@ -796,8 +832,6 @@ const sections = [
                     {
                         label: '🐾 Free play',
                         onClick: () => {
-                            // nothing left to explain: either camera is fine from here on
-                            unlockCamera();
                             ctx.sendScenario('free_play');
                             finish('done');
                         },

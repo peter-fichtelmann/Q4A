@@ -10,10 +10,15 @@ import { State } from '../state.js';
 import { getColors, isHeld } from '../palette.js';
 import { createScene } from './scene.js';
 import { createHoops } from './hoops.js';
-import { createPlayers } from './players.js';
+import { createPlayers, SHIELD_ICON_TOP } from './players.js';
 import { createBalls } from './balls.js';
 import { createGroundMarks } from './ground_marks.js';
-import { createCameraRig } from './camera.js';
+import { createCameraRig, defaultElevation } from './camera.js';
+import { createSmoother } from './smoothing.js';
+
+export { defaultElevation };
+
+const NAME_HEIGHT = 2.0; // m above the grass at which a name floats: over the head
 
 let world = null;
 
@@ -31,7 +36,7 @@ export function init(canvas) {
   base.scene.add(hoops.group, groundMarks.group, balls.group, players.group);
   const rig = createCameraRig();
   projection = rig.projection;
-  world = { base, hoops, players, balls, groundMarks, rig, width: 0, height: 0, lastMs: null, holders: new Map() };
+  world = { base, hoops, players, balls, groundMarks, rig, smoother: createSmoother(), width: 0, height: 0, lastMs: null, holders: new Map() };
 }
 
 function positionOf(entity) {
@@ -60,14 +65,28 @@ function resolveHolders(gs, holders) {
   }
 }
 
+/** Where a hoop stands and how high its ring is: {x, y, radius, centerHeight} in m, or null. */
+export function hoopShape(hoopId) {
+  return (world && world.hoops.list.find((hoop) => String(hoop.id) === String(hoopId))) || null;
+}
+
+/** Height (m) of a player's name: over the head, or over the shield icon there. */
+export function nameHeight(player) {
+  return player.dodgeball_immunity ? SHIELD_ICON_TOP + 0.05 : NAME_HEIGHT;
+}
+
 /** Height (m) at which a ball is drawn right now: the HUD puts the ball's labels there. */
 export function ballHeight(ballId) {
   return world ? world.balls.heightOf(ballId) : 0;
 }
 
-export function render(gs) {
+/**
+ * Draw one frame. `gs` is a copy of the server state at its last update; the positions in it
+ * are replaced by the smoothed ones that are drawn, so the HUD on top uses the same.
+ */
+export function render(gs, nowMs = performance.now()) {
   if (!world) return;
-  const { base, hoops, players, balls, groundMarks, rig, holders } = world;
+  const { base, hoops, players, balls, groundMarks, rig, smoother, holders } = world;
 
   // Follow the size view.js / viewport.js gave the canvases.
   if (world.width !== Config.CANVAS_WIDTH || world.height !== Config.CANVAS_HEIGHT) {
@@ -76,21 +95,22 @@ export function render(gs) {
     base.resize(world.width, world.height);
   }
 
-  const nowMs = performance.now();
   // Animations stand still while the game is paused, and a tab coming back from the
   // background must not replay the time it was away in one step.
   const dt = (world.lastMs === null || State.paused) ? 0 : Math.min(0.1, Math.max(0, (nowMs - world.lastMs) / 1000));
   world.lastMs = nowMs;
 
+  // velocity (m per game second) * timeRatio = m per real second
+  const timeRatio = Number(Config.GAME_TIME_TO_REAL_TIME_RATIO) || 1;
   resolveHolders(gs, holders);
+  smoother.apply(gs, nowMs, dt, timeRatio, holders);
   const charge = State.throwCharge;
   const frame = {
     dt,
     nowMs,
     colors: getColors(),
     localPlayerId: State.localPlayerId,
-    // velocity (m per game second) * timeRatio = m per real second
-    timeRatio: Number(Config.GAME_TIME_TO_REAL_TIME_RATIO) || 1,
+    timeRatio,
     holders,
     hoops: hoops.list,
     held: balls.held,
@@ -102,5 +122,5 @@ export function render(gs) {
   players.update(gs, frame);
   groundMarks.update(gs, frame);
   rig.update(gs, dt, world.width / Math.max(1, world.height));
-  base.renderer.render(base.scene, rig.camera);
+  base.draw(rig.camera, dt);
 }
