@@ -345,7 +345,7 @@
 }
 
 /* ---- small screens: compact bubbles and smaller text ----
-   Breakpoint kept in sync with isSmallScreen() in bubble_engine.js. */
+   isSmallScreen() in bubble_engine.js has a smaller limit of its own (700 x 520 px). */
 
 @media (max-width: 800px), (max-height: 620px) {
     .tut-bubble {

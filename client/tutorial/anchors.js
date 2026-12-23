@@ -230,7 +230,7 @@ export function domRect(selector) {
     return { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
 }
 
-/** Rects of all players, balls, the scorebug and the camera buttons — for bubble placement avoidance. */
+/** Rects of all players, balls, the flag runner, the scorebug and the camera buttons — for bubble placement avoidance. */
 export function obstacleRects() {
     const rects = [];
     if (gameReady()) {

@@ -383,6 +383,7 @@ function setSlot(figure, slot, colour, ghost) {
   for (let i = 0; i < list.length; i++) list[i].material = mat;
 }
 
+/** Colours of a figure; touches the materials only when something about its look changed. */
 function applyLook(figure, player, frame, isFlagRunner) {
   const colors = frame.colors;
   const ghost = !!player.is_knocked_out;
@@ -544,6 +545,7 @@ function blendWeight(weight, active, dt, timeIn, timeOut) {
   return active ? Math.min(1, weight + dt / timeIn) : Math.max(0, weight - dt / timeOut);
 }
 
+/** Blends the tackling and tackled poses in and out, and drops the partner once both are over. */
 function updateTackleState(figure, player, dt) {
   const partner = figure.partner;
   figure.tacklingTimer = player.is_tackling && partner ? TACKLE_HOLD : Math.max(0, figure.tacklingTimer - dt);
@@ -756,6 +758,10 @@ function plantedFraction(phase, i) {
   return clamp(2 * (turns - Math.floor(turns)), 0, 1);
 }
 
+/**
+ * Poses hips and legs for running at `speed` (m/s real) in the direction (moveF forward, moveS
+ * to the left). Returns the length of half a stride in m, which sets the cadence.
+ */
 function poseLegs(figure, speed, moveF, moveS, squat) {
   const stepping = Math.min(1, speed / STRIDE_RAMP_SPEED);
   const half = Math.min(MAX_HALF_STRIDE, 0.2 + 0.08 * speed) * stepping * (1 - 0.3 * squat);
@@ -800,6 +806,7 @@ function poseLegs(figure, speed, moveF, moveS, squat) {
   return Math.sqrt(stepF * stepF + stepS * stepS);
 }
 
+/** Arms: running swing, blended over by guard, wrap, grab and holding a ball (`held`: its position, or null). */
 function poseArms(figure, held, run, moveF) {
   const s = Math.sin(figure.phase);
   const still = 1 - run;
@@ -881,6 +888,7 @@ function poseArms(figure, held, run, moveF) {
   if (figure.hold === 0) figure.holdValid = false;
 }
 
+/** The ring of the steered player and the immunity shield (ground ring, dome, icon). */
 function updateMarkers(figure, player, frame, dt) {
   const colors = frame.colors;
   const selected = player.id !== undefined && player.id === frame.localPlayerId;
@@ -1006,6 +1014,7 @@ export function updateFigure(figure, player, frame, isFlagRunner, ctx) {
   updateMarkers(figure, player, frame, dt);
 }
 
+/** All figures of the match: { group, update(gs, frame) }, update once per drawn frame. */
 export function createPlayers() {
   const group = new THREE.Group();
   group.name = 'players';

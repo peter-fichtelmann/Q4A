@@ -1,3 +1,4 @@
+"""Physical contact between players: body collisions and the effect of tackles on movement."""
 from enum import Flag
 import logging
 from core.game_logic.utility_logic import UtilityLogic
@@ -8,10 +9,13 @@ BASE_LOGGER = logging.getLogger('quadball.game_logic')
 
 class PhysicalContactLogic:
     """
-    Resolves player-to-player collision physics.
+    Resolves player-to-player collisions and stops the players of a tackle.
 
     Attributes:
         state: Shared GameState instance for player access.
+        logger: Logger for contact events.
+        tackling_ids: Ids of the players that tackled in the last tick.
+        tackled_ids: Ids of the ball carriers that were tackled in the last tick.
     """
 
     def __init__(self, game_state: GameState, logger: logging.Logger | None = None):
@@ -20,6 +24,7 @@ class PhysicalContactLogic:
 
         Args:
             game_state: The active GameState instance.
+            logger: Logger to use; None for the default game logic logger.
         """
         self.state = game_state
         self.logger = logger or BASE_LOGGER
@@ -31,6 +36,10 @@ class PhysicalContactLogic:
     def _enforce_tackle(self) -> None:
         """
         Enforce tackling effects on players: no movement when tackling or being tackled.
+
+        Refills `tackling_ids` and `tackled_ids` and clears every player's
+        `tackling_player_ids`, so it has to run after everything that reads the
+        tackles of this tick (e.g. the stalled volleyball check).
         """
         # TODO add player dependent tackle strength -> probability for enforcing tackle and stealing ball if close enough to steal
         self.tackling_ids.clear()
@@ -47,15 +56,16 @@ class PhysicalContactLogic:
         """
         Detect and resolve collisions between players.
 
-        Models as elastic collisions where players absorb their momentums along their axis.
-        
-        When two active (non-knocked-out) players of similar positions collide:
+        When two active (non-knocked-out) players of any role overlap:
         - Separates their velocity components along and perpendicular to collision normal
-        - Averages the velocity component along the collision line
+        - Gives both the average of their velocity components along the collision line
         - Preserves each player's perpendicular (tangential) velocity
-        
-        This creates realistic elastic collisions where players don't stick together
-        but bounce off each other naturally.
+
+        So they push each other instead of bouncing off. Velocities stay unchanged
+        when the two move apart or the one behind is the slower one.
+
+        Also refills `in_contact_player_ids` of all players. Uses the squared
+        distances stored in the game state, not freshly computed ones.
         """
         # TODO punish or prevent contact from behind (when enough velocity)
         # TODO prevent any contact with protected keeper

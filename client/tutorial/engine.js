@@ -62,7 +62,8 @@ function onViewChanged(bubble, refresh) {
 
 /**
  * Run one step. Resolves with
- * 'done' | 'skip-step' | 'skip-section' | 'prev' | 'prev-section' | 'exit'.
+ * 'done' | 'skip-step' | 'skip-section' | 'prev' | 'prev-section' | 'exit',
+ * or 'done-silent' when `when` hides the step.
  *
  * Step fields:
  *   id, hero?: bool
@@ -77,8 +78,8 @@ function onViewChanged(bubble, refresh) {
  *   check?: (ctx) => bool                 (client interaction predicate, polled; also ends a 'buttons' step)
  *   hint?: {afterMs, text: string | fn}
  *   dynamicHint?: (ctx) => string|null    (polled; overrides static hint)
- *   progressUpdates?: {detail: {text, quip?, anchor?}}  (server progress events)
- *   success?: {text: string[] | fn, quip?: string}      (congratulation bubble)
+ *   progressUpdates?: {detail: {text?, quip?, hint?, anchor?}}  (server progress events; quip only with text)
+ *   success?: {text: string[] | fn, quip?: string | fn}  (congratulation bubble)
  *   buttons?: (ctx, finish) => button[]   (interaction 'buttons'; finish(result))
  *   onEnter?, onSkip?: (ctx) => void
  *   onLeave?: (ctx, result) => void       (step is over, whichever way it ended; after its success bubble)

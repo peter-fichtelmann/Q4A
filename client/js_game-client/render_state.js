@@ -45,6 +45,10 @@ function extrapolateEntities(entityMap, deltaSeconds) {
   }
 }
 
+/**
+ * The state to draw this frame, or null before the first one arrived. Safe to change: it is a copy.
+ * predict: false leaves the positions as received (broadcast view).
+ */
 export function buildRenderableState({ predict = true } = {}) {
   const baseState = State.gameState;
   if (!baseState) return null;

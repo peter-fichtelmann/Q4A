@@ -23,7 +23,8 @@ const FOLLOW_AFTER_MS = 400;  // how long it has to be badly placed before it mo
 const FOLLOW_PAUSE_MS = 2500; // shortest time between two moves
 const POLYGON_SAMPLES = 9;    // spots along a slanted highlight the bubble keeps clear of
 
-// Kept in sync with the small-screen media query in tutorial.css.
+// For the bubble gap and the progress label. The small-screen media query in tutorial.css
+// starts at larger windows (800 px wide, 620 px high).
 export function isSmallScreen() {
     return window.innerWidth <= 700 || window.innerHeight <= 520;
 }
@@ -141,18 +142,19 @@ function polygonRects(polygon) {
  * options:
  *   text: string[] (<= 2 short lines)
  *   quip: optional string
- *   hint: optional string (shown below text, updatable)
  *   buttons: [{label, kind: 'primary'|'secondary', onClick}]
  *   progress: optional string ("Section 2/4 · Step 1/5")
  *   onSkipStep / onSkipSection / onExit: optional callbacks (footer icon actions)
  *   showPrevStep / showPrevSection: render the ‹ / ‹‹ controls
  *   onPrevStep / onPrevSection: their callbacks (null → control renders disabled)
- *   getAnchorRect: () => rect|null  (viewport coords; null → centered bubble)
+ *   getAnchorRect: optional () => rect|null  (viewport coords; without it the bubble is centered,
+ *     while it returns null the bubble waits to be placed)
  *   getObstacles: optional () => rect[]  (placement prefers not to cover these)
  *   getCriticalRects: optional () => rect[]  (placement must not cover these, e.g. the player)
  *   isCameraMoving: optional () => bool  (the picture pans: arrow and bubble follow the anchor)
  *
- * Returns handle {el, setHint(text), setText(lines, quip), close()}.
+ * Returns handle {el, setHint(text), setText(lines, quip), reposition(), close()}; the hint is a
+ * line below the text, hidden while empty.
  */
 export function showBubble(options) {
     ensureLayer();
@@ -453,7 +455,8 @@ export function showBubble(options) {
 
 /**
  * Show a centered hero card (intro / graduation).
- * options: {text, quip, buttons, progress, onSkipStep, onSkipSection, onExit}
+ * options: {text, quip, buttons} and the footer options, all as in showBubble.
+ * Returns handle {el, close()}: the text of a hero card cannot be changed.
  */
 export function showHero(options) {
     ensureLayer();
