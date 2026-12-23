@@ -1,6 +1,6 @@
 // Game-page tutorial: Section 3 (controls) + Section 4 (rules).
 // Talks to the server's TutorialDirector via {type:'tutorial_step'} messages
-// and listens for tutorial_event messages (success / progress / role_change).
+// and listens for tutorial_event messages (success / progress / role_change / ball_added / ball_removed).
 
 import { runSections, clearState, saveState } from './engine.js';
 import { clearAll } from './bubble_engine.js';
@@ -33,6 +33,7 @@ const context = {
     },
     sendScenario(name) {
         const state = A.state();
+        context.scenario = name;
         if (state) state.claimDisabled = !CLAIM_SCENARIOS.has(name);
         if (state && state.gameSocket && state.gameSocket.readyState === WebSocket.OPEN) {
             state.gameSocket.send(JSON.stringify({ type: 'tutorial_step', step: name }));
@@ -73,6 +74,19 @@ function handleSocketMessage(event) {
         // Roles are otherwise static after initial_state; keep headband colors correct.
         const player = A.getPlayer(message.player_id);
         if (player) player.role = message.role;
+        return;
+    }
+    if (message.event === 'ball_added') {
+        // An extra dodgeball: binary updates send it after the balls known so far.
+        const state = A.state();
+        state.ballsOrder.push(message.ball.id);
+        state.gameState.balls[message.ball.id] = message.ball;
+        return;
+    }
+    if (message.event === 'ball_removed') {
+        const state = A.state();
+        state.ballsOrder = state.ballsOrder.filter((id) => id !== message.ball_id);
+        delete state.gameState.balls[message.ball_id];
         return;
     }
     for (const handler of [...eventListeners]) handler(message);
@@ -306,13 +320,21 @@ const sections = [
                 id: 'pass',
                 scenario: 'pass_practice',
                 anchor: () => passAnchor(),
+                // the bars only show while a throw charges: point at their place once there is a ball to throw
+                extraHighlight: () => {
+                    const me = trainee();
+                    return me && me.has_ball ? A.throwBarRect() : null;
+                },
                 quip: QUIPS.paws,
-                text: (ctx) => ctx.isTouch
-                    ? ['Walk into the ball to grab it. Face your', 'teammate and tap the right side to throw.']
-                    : ['Walk into the ball to grab it. Face your', 'teammate and click (or Space) to throw.'],
+                text: ['See the ball? Walk into it to grab it.', 'Then you will pass it to your teammate.'],
                 interaction: 'server',
-                hint: { afterMs: 20000, text: 'Hold to charge: the longer, the harder the throw (bars at the bottom).' },
                 progressUpdates: {
+                    ball_in_hand: {
+                        text: (ctx) => ctx.isTouch
+                            ? ['Face your teammate, hold the right side, let go to', 'throw. The longer you hold, the harder the throw!']
+                            : ['Face your teammate, hold click (or Space), let go to', 'throw. The longer you hold, the harder the throw!'],
+                        hint: 'The blue bar at the bottom shows the power. Once it is full, the throw happens by itself.',
+                    },
                     retry: { hint: 'Out of bounds! Try again.' },
                     scored: { hint: "Nice goal trainee, but let's pass first." },
                     own_goal: { hint: 'Oops not in your own hoops. Pass to your team mate!' },
@@ -327,7 +349,7 @@ const sections = [
                 anchor: () => A.hoopRect(enemyCenterHoopId(), 2.0),
                 text: ['Throw or carry the ball through a hoop!', 'Any of the three counts.'],
                 interaction: 'server',
-                hint: { afterMs: 20000, text: 'Get close and run straight through — or throw it in.' },
+                hint: { afterMs: 1500, text: 'Hold longer for a harder throw. A full blue bar throws by itself.' },
                 progressUpdates: {
                     retry: { hint: 'Out of bounds! Try again.' },
                 },
@@ -622,7 +644,15 @@ const sections = [
                 quip: QUIPS.paws,
                 text: ['Fair is fair: their beater hunts YOU now.', 'Try to dodge!'],
                 interaction: 'server',
+                // One more beater joins every 8 seconds of dodging (DODGE_WAVE_SECONDS_REAL in
+                // tutorial_director.py), until all six opponents are after the trainee.
                 progressUpdates: {
+                    dodged_1: { text: ['Nice dodging, trainee! Too easy for you?', 'Here comes a second beater.'], quip: QUIPS.meow },
+                    dodged_2: { text: ['Still standing? You move like a lynx!', 'Beater number three wants a try.'], quip: QUIPS.moving },
+                    dodged_3: { text: ['Incredible reflexes, trainee!', 'Even their chasers grab dodgeballs now: four!'], quip: QUIPS.meow },
+                    dodged_4: { text: ['Are you made of smoke? I am so proud!', 'Five of them are after you now.'], quip: QUIPS.moving },
+                    dodged_5: { text: ['A dodging legend! Now their whole team', 'hunts you: six dodgeballs!'], quip: QUIPS.meow },
+                    dodged_all: { text: ['Nobody can touch you! I have no one left to', 'send. You may let them hit you, legend.'], quip: QUIPS.meow },
                     knocked_out: {
                         text: ['Beaten! You drop everything you hold.', 'You auto-jog to your center hoop to recover.'],
                         anchor: () => A.hoopRect(ownCenterHoopId(), 2.0),
@@ -696,8 +726,9 @@ const sections = [
             },
             {
                 id: 'seekers',
-                // Puts the flag seeker phase on pitch and hands the trainee the seeker.
-                scenario: 'flag_catch_practice',
+                // Puts the flag seeker phase on pitch and hands the trainee the seeker. The flag
+                // cannot be caught before the flag_catch step asks for it.
+                scenario: 'flag_catch_intro',
                 cameraTarget: A.flagRunnerPosition,
                 anchor: () => traineeRect(1.2),
                 quip: QUIPS.stepByStep,
@@ -706,6 +737,8 @@ const sections = [
             },
             {
                 id: 'flag_runner',
+                // Same scene as the step before; staged again only when coming back from the catch (or a reload).
+                onEnter: (ctx) => { if (ctx.scenario !== 'flag_catch_intro') ctx.sendScenario('flag_catch_intro'); },
                 anchor: () => A.flagRunnerRect(1.4),
                 cameraTarget: A.flagRunnerPosition,
                 quip: QUIPS.surroundings,
@@ -716,6 +749,8 @@ const sections = [
             },
             {
                 id: 'flag_catch',
+                // Stages the scene anew, now with a flag that can be caught.
+                scenario: 'flag_catch_practice',
                 anchor: () => A.flagRunnerRect(1.4),
                 cameraTarget: A.flagRunnerPosition,
                 quip: QUIPS.betting,
