@@ -1281,7 +1281,9 @@ async def websocket_game(websocket: WebSocket, room_id: str, player_id: str):
     is_spectator = room.players.get(player_id, {}).get("role") == "spectator"
     if home_id in room.game_state.players and not is_spectator:
         room.controlled_player_by_player.setdefault(player_id, home_id)
-        player_switch.apply_human_tuning(room.game_state.players[room.controlled_player_by_player[player_id]])
+        steered_player = room.game_state.players[room.controlled_player_by_player[player_id]]
+        player_switch.apply_human_tuning(steered_player)
+        steered_player.is_holding_tackle = False # the CPU may have steered it until now
 
     try:
         # Send initial game state. This is the one broadcast carrying full player
@@ -1363,6 +1365,10 @@ async def websocket_game(websocket: WebSocket, room_id: str, player_id: str):
                         room.throw_assist_off_by.add(player_id)
                     continue
 
+                if message_type == "throw_end":
+                    # also while paused, so a tackle let go during the pause does not stay held
+                    room.game_logic.process_action_logic.stop_holding_tackle(controlled_player_id)
+
                 if room.paused and message_type in ("player_input", "throw_start", "throw_end", "claim", "switch_player"):
                     continue
 
@@ -1385,12 +1391,12 @@ async def websocket_game(websocket: WebSocket, room_id: str, player_id: str):
                         player.direction.y = float(direction_y)
 
                 elif message_type == "throw_start":
-                    # the throw (= tackle) action is pressed: tackle right away, and with a ball start charging
+                    # the throw (= tackle) action is pressed: tackle until throw_end, and with a ball start charging
                     # the throw, which leaves on throw_end or once full (see ProcessActionLogic.process_throw_charges)
                     process_action_logic = room.game_logic.process_action_logic
                     process_action_logic.cancel_throw_charge(controlled_player_id)
                     process_action_logic.start_throw_charge(controlled_player_id)
-                    process_action_logic.process_tackle_action(controlled_player_id)
+                    process_action_logic.start_holding_tackle(controlled_player_id)
 
                 elif message_type == "throw_end":
                     room.game_logic.process_action_logic.release_throw_charge(controlled_player_id)
@@ -1464,6 +1470,7 @@ def _drop_game_client(room: GameRoom, client_id: str) -> None:
     if connection_player_id is not None:
         room.settings_open_by.discard(connection_player_id)
         room.throw_assist_off_by.discard(connection_player_id)
+        room.game_logic.process_action_logic.stop_holding_tackle(room.get_controlled_player_id(connection_player_id))
         player_switch.release_to_connection_player(room, connection_player_id)
 
 async def broadcast_to_room(room: GameRoom, message: dict):

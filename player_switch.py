@@ -44,13 +44,14 @@ def apply_cpu_tuning(player: Player) -> None:
 
 
 def stop(player: Player) -> None:
-    """Zero a player's steering input in place.
+    """Zero a player's steering input in place and let go of a held tackle.
 
     Mutating rather than rebinding keeps the same Vector2 the websocket handler
     and the CPU write into.
     """
     player.direction.x = 0.0
     player.direction.y = 0.0
+    player.is_holding_tackle = False
 
 
 def apply_switch(room, connection_player_id: str, old_player_id: str, new_player_id: str) -> None:
