@@ -89,7 +89,7 @@ Press `Ctrl+C` in the terminal where the server is running to stop it.
 | Mute | `🔊` | `🔊` |
 | Settings (pauses the game for everybody) | `Esc` or `⚙` | `⚙` |
 
-Through a player's eyes the camera turns with your steering: run to the left and it turns left, run backwards (`S`) and it stays. Move the mouse cursor to the lower edge to stop; `↻` turns you to the volleyball. Spectators look through the player who was closest to the volleyball when they switched to this camera, and go on to others with `Q` / `⇆` (same position, both teams) and `E` / `⇅` (next position). This camera is not available in the tutorial.
+Through a player's eyes the camera turns with your steering: run to the left and it turns left, run backwards (`S`) and it stays. Move the mouse cursor to the lower edge to stop; `↻` turns you to the volleyball. Spectators look through the player who was closest to the volleyball when they switched to this camera, and go on to others with `Q` / `⇆` (same position, both teams) and `E` / `⇅` (next position). In the tutorial this camera is only available while the cameras are explained.
 
 A throw reaches full strength after 0.4 seconds and then leaves by itself; releasing earlier gives a weaker throw. The aim is fixed when you start to charge.
 

@@ -18,6 +18,9 @@ CLAIM_SCENARIOS = ('claim_practice', 'claim_rules_demo', 'free_play')
 # Real seconds the trainee has to dodge in get_beaten until one more opponent beater joins the hunt.
 DODGE_WAVE_SECONDS_REAL = 8.0
 
+# Real seconds until the trainee gets the ball back after a throw in throw_strength_practice.
+THROW_RETURN_SECONDS_REAL = 1.5
+
 
 class TutorialDirector:
     """
@@ -575,7 +578,7 @@ class TutorialDirector:
         return events
 
     def _setup_camera_demo(self):
-        """Controls: something to look at while the client shows the broadcast camera.
+        """Controls: something to look at while the client explains the cameras.
 
         The same gathering as the switch demo (own line-up around the trainee near the
         midline), but switching stays off: `start_scenario` only enables it by scenario
@@ -667,6 +670,61 @@ class TutorialDirector:
         if self._phase == 0 and trainee is not None and volleyball is not None and volleyball.holder_id == trainee.id:
             self._phase = 1
             return [self._progress('ball_in_hand')]
+        return []
+
+    def _setup_throw_strength_practice(self):
+        """The trainee holds the volleyball at the midline, away from the hoops, nobody around: free to throw anywhere."""
+        trainee = self.trainee
+        events = self._swap_trainee_role(PlayerRole.CHASER)
+        self._strip_all_balls()
+        self._park_others()
+        self._teleport(trainee, self.state.midline_x, self.state.boundaries_y[1] / 3)
+        self._give_ball(trainee, self.state.volleyball)
+        self._set_ai('idle')
+        return events
+
+    def _check_throw_strength_practice(self):
+        """
+        First a soft throw (at most half of the bar), then one with a full bar, which completes the step.
+        After every other throw the trainee gets the volleyball back. A throw takes the steering along: whoever
+        stands still only drops the ball, which shows no strength and does not count.
+        """
+        trainee = self.trainee
+        volleyball = self.state.volleyball
+        if trainee is None or volleyball is None:
+            return []
+        if self._volleyball_out_of_play() or volleyball.is_dead:
+            # Out of bounds or through a hoop: back to the midline, still at the same kind of throw.
+            phase = self._phase
+            already_judged = self._baseline.get('ticks_since_throw') is not None
+            events = self._retry()
+            self._phase = phase
+            # The hint about a throw that rolled out stays; only running out with the ball needs one.
+            return events[:-1] if already_judged else events
+        if volleyball.holder_id == trainee.id:
+            # The charge object keeps its final ticks after the throw removed it from the game state.
+            self._baseline['charge'] = self.state.throw_charges.get(trainee.id)
+            self._baseline['ticks_since_throw'] = None
+            return []
+
+        if self._baseline.get('ticks_since_throw') is None: # just thrown
+            self._baseline['ticks_since_throw'] = 0
+            charge = self._baseline.get('charge')
+            ticks = charge.ticks if charge is not None else 0 # None: pressed and released within one tick
+            direction = charge.direction if charge is not None else trainee.direction
+            if direction.x ** 2 + direction.y ** 2 < 0.25:
+                return [self._progress('dropped')]
+            full_ticks = self.state.throw_charge_full_ticks
+            if self._phase == 0:
+                if ticks * 2 > full_ticks:
+                    return [self._progress('too_hard')]
+                self._phase = 1
+                return [self._progress('soft_done')]
+            return self._success() if ticks >= full_ticks else [self._progress('too_soft')]
+
+        self._baseline['ticks_since_throw'] += 1
+        if self._baseline['ticks_since_throw'] >= THROW_RETURN_SECONDS_REAL * Config.FPS:
+            self._give_ball(trainee, volleyball)
         return []
 
     def _setup_scoring_practice(self):
