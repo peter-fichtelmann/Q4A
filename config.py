@@ -34,13 +34,15 @@ class Config:
     DODGEBALL_RADIUS = 1.33 * 0.70 / 2 / 3.14 # larger than in rulebook for better accessibility (rulebook: 68 centimeters and 70 centimeters in circumference (approximately 0.111 m))
     PLAYER_RADIUS = 0.4
 
-    PLAYER_MAX_SPEED_REAL = 4 # m per real second
+    PLAYER_MAX_SPEED_REAL = 5 # m per real second
     PLAYER_MIN_SPEED_REAL = 1 # m per real second, slower than this without stick input, the player stops at once (computer players: COMPUTER_PLAYER_MIN_SPEED)
-    PLAYER_THROW_VELOCITY_REAL = 11 # m per real second, throw with full strength
-    PLAYER_ACCELERATION_REAL = 3.5 # speed in m per real second gained per GAME second at full stick input (without the deacceleration)
+    PLAYER_THROW_VELOCITY_REAL = 12 # m per real second, throw with full strength
+    PLAYER_MIN_THROW_VELOCITY_REAL = PLAYER_MAX_SPEED_REAL + 1 # m per real second, uncharged throw (instant tap); charging raises it linearly up to PLAYER_THROW_VELOCITY_REAL
+    PLAYER_ACCELERATION_REAL = 4 # speed in m per real second gained per GAME second at full stick input (without the deacceleration)
     PLAYER_MAX_SPEED = PLAYER_MAX_SPEED_REAL / GAME_TIME_TO_REAL_TIME_RATIO
     PLAYER_MIN_SPEED = PLAYER_MIN_SPEED_REAL / GAME_TIME_TO_REAL_TIME_RATIO
     PLAYER_THROW_VELOCITY = PLAYER_THROW_VELOCITY_REAL / GAME_TIME_TO_REAL_TIME_RATIO
+    PLAYER_MIN_THROW_VELOCITY = PLAYER_MIN_THROW_VELOCITY_REAL / GAME_TIME_TO_REAL_TIME_RATIO
     PLAYER_ACCELERATION = PLAYER_ACCELERATION_REAL / GAME_TIME_TO_REAL_TIME_RATIO
     # Motion model for player physics and computer player trajectory estimation:
     # "analytic": deacceleration rate = acceleration / max speed, so max speed is the terminal velocity
@@ -57,7 +59,8 @@ class Config:
     THROW_CATCH_MARGIN_FACTOR = 0.9 # analytic throws: ball has to reach within this fraction of the catch distance (receiver radius + ball radius)
     PLAYER_MIN_DIR = 0.6 # of 1, dead zone: a smaller stick input counts as none (computer players: COMPUTER_PLAYER_MIN_DIR)
 
-    BALL_DEACCELERATION_RATE = 0.15 # ratio of speed lost per game second
+    BALL_DEACCELERATION_RATE_REAL = 0.5 # ratio of speed lost per real second
+    BALL_DEACCELERATION_RATE = BALL_DEACCELERATION_RATE_REAL / GAME_TIME_TO_REAL_TIME_RATIO # ratio of speed lost per game second
     BALL_REFLECT_VELOCITY_LOSS = 0.4 # ratio of velocity lost when a dodgeball is reflected by a player
 
     DODGEBALL_DEAD_VELOCITY_THRESHOLD_REAL = 4 # velocity m/s real when dodgeball becomes dead

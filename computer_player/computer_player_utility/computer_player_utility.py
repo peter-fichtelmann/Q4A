@@ -20,7 +20,7 @@ class ChargedThrow:
     """
     Throws take time: a throw is charged for one tick per strength step (ProcessActionLogic.start_throw_charge)
     and only then leaves, `throw_charge_full_ticks` ticks for full strength (an uncharged throw leaves at the
-    player's max speed). The computer players throw at full
+    player's min throw velocity). The computer players throw at full
     strength, except very short passes, which arrive earlier with a shorter, weaker charge, and dodgeballs
     put down at a point (BeaterThrowDecider.throw_to_point).
 
