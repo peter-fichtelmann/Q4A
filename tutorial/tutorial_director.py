@@ -7,13 +7,16 @@ from typing import List, Optional
 
 import player_switch
 from config import Config
-from core.entities import Player, Ball, VolleyBall, VolleyballDrive, Vector2, PlayerRole
+from core.entities import Player, Ball, DodgeBall, VolleyBall, VolleyballDrive, Vector2, PlayerRole
 from core.game_logic.process_action_logic import ProcessActionLogic
 
 logger = logging.getLogger('quadball.tutorial')
 
 # Scenarios in which the trainee may claim the third dodgeball.
 CLAIM_SCENARIOS = ('claim_practice', 'claim_rules_demo', 'free_play')
+
+# Real seconds the trainee has to dodge in get_beaten until one more opponent beater joins the hunt.
+DODGE_WAVE_SECONDS_REAL = 8.0
 
 
 class TutorialDirector:
@@ -36,12 +39,16 @@ class TutorialDirector:
         self.scenario: Optional[str] = None
         self._phase = 0
         self._baseline = {}
+        # What the dodging waves of get_beaten added, undone by the next scenario:
+        # original roles of the opponents turned into beaters, and ids of the extra dodgeballs.
+        self._wave_roles = {}
+        self._wave_dodgeball_ids: List[str] = []
         # Zero the delay-of-game timer every tick (no penalty, no clock icon)
         # except while the delay rule itself is being demonstrated / in free play.
         self.suppress_delay_of_game = True
         # Forces flag_runner_on_pitch / seeker_on_pitch every tick:
         #   False -> keep them off (most of the tutorial)
-        #   True  -> keep them on (the four-headband line-up and the flag catch practice)
+        #   True  -> keep them on (the four-headband line-up, the flag catch intro and practice)
         #   None  -> leave them to the game clock (free play)
         self.flag_seeker_phase_override: Optional[bool] = False
 
@@ -213,10 +220,14 @@ class TutorialDirector:
         self.state.flag_catch_continue_timer = self.state.flag_catch_continue_timer_total
 
     def _restore_flag_runner_tuning(self):
-        """Put the live catch odds back after the catch demo eased them."""
+        """
+        Put the live catch odds back after the catch demo eased them. They only count in free play: in the
+        other scenarios the flag cannot be caught, except in flag_catch_practice, which sets its own odds.
+        """
         flag_runner = self.state.flag_runner
         if flag_runner is not None:
-            flag_runner.catch_probability = Config.FLAG_RUNNER_CATCH_PROBABILITY
+            in_free_play = self.flag_seeker_phase_override is None
+            flag_runner.catch_probability = Config.FLAG_RUNNER_CATCH_PROBABILITY if in_free_play else 0.0
             flag_runner.interaction_time_threshold = Config.FLAG_RUNNER_INTERACTION_TIME_THRESHOLD
 
     def _reset_flag_seeker_positions(self):
@@ -305,6 +316,79 @@ class TutorialDirector:
                     target_role.value, cpu.id, old_trainee_role.value)
         return [self._role_change_event(trainee), self._role_change_event(cpu)]
 
+    # ---- dodging waves ----
+
+    def _add_dodge_wave(self) -> Optional[List[dict]]:
+        """
+        One more opponent beater with a dodgeball joins the hunt in get_beaten.
+
+        The second real beater comes first, then other opponents change their position. There are only three
+        dodgeballs, so later beaters bring an extra one. Returns the events, None once all opponents are hunting.
+        """
+        trainee = self.trainee
+        opponent_team = 1 - trainee.team
+        hunters = self._baseline['hunter_ids']
+        events = []
+        hunter = None
+        for role in (PlayerRole.BEATER, PlayerRole.CHASER, PlayerRole.KEEPER):
+            hunter = self._cpu(opponent_team, role, exclude=hunters)
+            if hunter is not None:
+                break
+        if hunter is None:
+            return None
+        if hunter.role != PlayerRole.BEATER:
+            self._wave_roles[hunter.id] = hunter.role
+            self._set_role(hunter, PlayerRole.BEATER)
+            hunter.dodgeball_immunity = False # nobody would take it from a former keeper
+            events.append(self._role_change_event(hunter))
+        hunters.append(hunter.id) # the computer player steers everybody in this list
+
+        dodgeball = self.state.get_ball(hunter.has_ball) if hunter.has_ball else None
+        if dodgeball is None and len(self.state.dodgeballs) >= len(hunters):
+            # Not one in flight: it would vanish in front of the trainee.
+            dodgeball = next((ball for ball in self.state.dodgeballs
+                              if ball.holder_id is None and ball.possession_team is None), None)
+        if dodgeball is None:
+            dodgeball = self._create_extra_dodgeball()
+            events.append({"type": "tutorial_event", "event": "ball_added", "ball": dodgeball.serialize()})
+
+        # Enter where the trainee is far away, so there is time to see them coming.
+        pitch_width = self.state.boundaries_y[1]
+        entries = [(52, pitch_width / 2), (52, 2), (52, pitch_width - 2), (30, 2), (30, pitch_width - 2)]
+        entry = max(entries, key=lambda spot: (spot[0] - trainee.position.x) ** 2 + (spot[1] - trainee.position.y) ** 2)
+        self._teleport(hunter, *entry)
+        self._give_ball(hunter, dodgeball)
+        return events
+
+    def _create_extra_dodgeball(self) -> DodgeBall:
+        """
+        Add a dodgeball beyond the three of a match, to be handed to a player at once.
+        It comes last in `balls`, so the clients' ball order stays valid.
+        """
+        dodgeball = self.state.dodgeballs[0].copy()
+        dodgeball.id = f"tutorial_dodgeball_{len(self._wave_dodgeball_ids)}"
+        self.state.add_dodgeball(dodgeball)
+        self._wave_dodgeball_ids.append(dodgeball.id)
+        return dodgeball
+
+    def _undo_dodge_waves(self) -> List[dict]:
+        """Take the extra dodgeballs away and give the opponents their positions back. Returns the events."""
+        events = []
+        for ball_id in self._wave_dodgeball_ids:
+            ball = self.state.balls.pop(ball_id)
+            self._strip_ball(ball)
+            self.state.dodgeballs.remove(ball)
+            events.append({"type": "tutorial_event", "event": "ball_removed", "ball_id": ball_id})
+        for player_id, role in self._wave_roles.items():
+            player = self.state.get_player(player_id)
+            if player.has_ball: # only beaters hold dodgeballs
+                self._strip_ball(self.state.get_ball(player.has_ball))
+            self._set_role(player, role)
+            events.append(self._role_change_event(player))
+        self._wave_dodgeball_ids = []
+        self._wave_roles = {}
+        return events
+
     # ---- scenario lifecycle ----
 
     def _restore_trainee_control(self):
@@ -332,6 +416,7 @@ class TutorialDirector:
         if setup is None:
             logger.warning("Unknown tutorial scenario requested: %s", name)
             return []
+        undo_events = self._undo_dodge_waves()
         self.scenario = name
         self._phase = 0
         self._baseline = {}
@@ -342,7 +427,7 @@ class TutorialDirector:
         # Same for claiming: elsewhere a claim would spoil the staging (e.g. the
         # trainee auto-running onto the ball in the third-dodgeball foul demo).
         self.room.claiming_enabled = name in CLAIM_SCENARIOS
-        if name in ('lineup_all_positions', 'flag_catch_practice'):
+        if name in ('lineup_all_positions', 'flag_catch_intro', 'flag_catch_practice'):
             self.flag_seeker_phase_override = True
         elif name == 'free_play':
             self.flag_seeker_phase_override = None
@@ -350,7 +435,7 @@ class TutorialDirector:
             self.flag_seeker_phase_override = False
         self._apply_flag_seeker_phase()
         self._common_reset()
-        events = setup() or []
+        events = undo_events + (setup() or [])
         logger.info("Tutorial scenario started: %s (room=%s)", name, self.room.room_id)
         return events
 
@@ -560,7 +645,10 @@ class TutorialDirector:
         return events
 
     def _check_pass_practice(self):
-        """Success once the receiver holds the volleyball; retried after a goal, an own goal or a ball out of play."""
+        """
+        Progress when the trainee has the volleyball in hand, success once the receiver holds it; retried
+        after a goal, an own goal or a ball out of play.
+        """
         receiver_id = self._baseline.get('receiver_id')
         volleyball = self.state.volleyball
         if receiver_id is not None and volleyball is not None and volleyball.holder_id == receiver_id:
@@ -576,6 +664,9 @@ class TutorialDirector:
                 return self._retry('own_goal')
         if self._volleyball_out_of_play():
             return self._retry()
+        if self._phase == 0 and trainee is not None and volleyball is not None and volleyball.holder_id == trainee.id:
+            self._phase = 1
+            return [self._progress('ball_in_hand')]
         return []
 
     def _setup_scoring_practice(self):
@@ -743,7 +834,7 @@ class TutorialDirector:
         return []
 
     def _setup_get_beaten(self):
-        """An opponent beater comes for the trainee chaser with a dodgeball."""
+        """An opponent beater comes for the trainee chaser with a dodgeball, more follow while the trainee dodges."""
         events = self._swap_trainee_role(PlayerRole.CHASER)
         trainee = self.trainee
         self._strip_all_balls()
@@ -755,19 +846,33 @@ class TutorialDirector:
             if self.state.dodgeballs:
                 self._give_ball(beater, self.state.dodgeballs[0])
             # Hold fire until the trainee is within 3 m.
-            self._set_ai('throw_at_trainee', beater_id=beater.id, trainee_id=trainee.id, throw_range=3.0)
+            self._baseline['hunter_ids'] = [beater.id]
+            self._set_ai('throw_at_trainee', beater_ids=self._baseline['hunter_ids'], trainee_id=trainee.id, throw_range=3.0)
         return events
 
     def _check_get_beaten(self):
-        """Progress when the trainee is knocked out, success once they are back in play (touched their hoops)."""
+        """
+        Progress for every DODGE_WAVE_SECONDS_REAL of dodging, with one more beater each time, and when the
+        trainee is knocked out. Success once they are back in play (touched their hoops).
+        """
         trainee = self.trainee
-        if trainee is None:
+        if trainee is None or 'hunter_ids' not in self._baseline:
             return []
         if self._phase == 0:
+            # The hunters may hold more than their two dodgeballs here and fetch any of them.
+            self.state.third_dodgeball = None
+            self.state.third_dodgeball_team = None
             if trainee.is_knocked_out:
                 self._phase = 1
                 self._set_ai('idle')
                 return [self._progress('knocked_out')]
+            # one check per game tick, none while the game is paused
+            ticks = self._baseline['dodge_ticks'] = self._baseline.get('dodge_ticks', 0) + 1
+            wave_ticks = round(DODGE_WAVE_SECONDS_REAL * Config.FPS)
+            if ticks % wave_ticks == 0:
+                events = self._add_dodge_wave()
+                detail = f'dodged_{ticks // wave_ticks}' if events is not None else 'dodged_all'
+                return (events or []) + [self._progress(detail)]
         elif not trainee.is_knocked_out:
             return self._success()
         return []
@@ -873,6 +978,13 @@ class TutorialDirector:
             return [self._progress('tackle_blocked')]
         return []
 
+    def _setup_flag_catch_intro(self):
+        """The scene of the flag catch practice while it is explained: the flag cannot be caught yet. No check, the client moves on."""
+        events = self._setup_flag_catch_practice()
+        if self.state.flag_runner is not None:
+            self.state.flag_runner.catch_probability = 0.0
+        return events
+
     def _setup_flag_catch_practice(self):
         """Hand the trainee their own seeker and let them run the flag runner down.
 
@@ -881,7 +993,7 @@ class TutorialDirector:
         the ex-seeker as a stray chaser that `_park_others` never benches again.
 
         `start_scenario` forces the flag seeker phase on for this scenario, and
-        `_common_reset` has just restored the live catch odds — they are raised to
+        `_common_reset` has just made the flag uncatchable — the odds are raised to
         the tutorial value below so the demo resolves in a few attempts.
         """
         trainee = self.trainee

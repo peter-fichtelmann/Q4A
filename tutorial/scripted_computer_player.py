@@ -3,7 +3,7 @@ import logging
 from typing import List, Optional
 
 from core.game_logic.game_logic import GameLogic
-from core.entities import Vector2, BallType
+from core.entities import Vector2
 from computer_player.computer_player import ComputerPlayer
 from computer_player.computer_player_orchestrator import ComputerPlayerOrchestrator
 from config import Config
@@ -184,37 +184,42 @@ class ScriptedComputerPlayer(ComputerPlayer):
             self.mode_kwargs['_index'] = (index + 1) % len(waypoints)
 
     def _mode_throw_at_trainee(self, dt: float):
-        """One enemy beater hunts the trainee with a dodgeball until the trainee is beaten."""
-        beater_id = self.mode_kwargs.get('beater_id')
-        trainee_id = self.mode_kwargs.get('trainee_id')
+        """
+        Enemy beaters hunt the trainee with dodgeballs until the trainee is beaten.
+
+        The TutorialDirector adds further beaters to `beater_ids` while the trainee keeps dodging.
+        """
+        beater_ids = self.mode_kwargs.get('beater_ids', [])
+        trainee = self._get_player(self.mode_kwargs.get('trainee_id'))
         throw_range = self.mode_kwargs.get('throw_range', 3.0)
-        self._stop_all_except({beater_id})
-        beater = self._get_player(beater_id)
-        trainee = self._get_player(trainee_id)
-        if beater is None or trainee is None or beater.is_knocked_out:
+        self._stop_all_except(set(beater_ids))
+        if trainee is None:
             return
-        if trainee.is_knocked_out:
-            self._stop(beater)
-            return
-        if beater.has_ball:
-            dx = trainee.position.x - beater.position.x
-            dy = trainee.position.y - beater.position.y
-            if (dx * dx + dy * dy) <= throw_range * throw_range:
+        beaters = [beater for beater in map(self._get_player, beater_ids)
+                   if beater is not None and not beater.is_knocked_out]
+        fetched_ids = set() # everybody without a dodgeball fetches another one
+        for beater in beaters:
+            if trainee.is_knocked_out:
                 self._stop(beater)
-                self.logic.process_action_logic.process_throw_action(beater.id, Vector2(dx, dy))
-            else:
-                self._steer(beater, trainee.position.x, trainee.position.y, stop_distance=throw_range * 0.8)
-        else:
-            # Fetch a free dodgeball (the first one, not the nearest) and try again.
-            free_dodgeball = None
-            for dodgeball in self.logic.state.dodgeballs:
-                if dodgeball.ball_type == BallType.DODGEBALL and dodgeball.holder_id is None:
-                    free_dodgeball = dodgeball
-                    break
-            if free_dodgeball is not None:
-                self._steer(beater, free_dodgeball.position.x, free_dodgeball.position.y, stop_distance=0.1)
-            else:
+                continue
+            if beater.has_ball:
+                dx = trainee.position.x - beater.position.x
+                dy = trainee.position.y - beater.position.y
+                if (dx * dx + dy * dy) <= throw_range * throw_range:
+                    self._stop(beater)
+                    self.logic.process_action_logic.process_throw_action(beater.id, Vector2(dx, dy))
+                else:
+                    self._steer(beater, trainee.position.x, trainee.position.y, stop_distance=throw_range * 0.8)
+                continue
+            free_dodgeballs = [dodgeball for dodgeball in self.logic.state.dodgeballs
+                               if dodgeball.holder_id is None and dodgeball.id not in fetched_ids]
+            if not free_dodgeballs:
                 self._stop(beater)
+                continue
+            nearest = min(free_dodgeballs, key=lambda ball: (ball.position.x - beater.position.x) ** 2
+                          + (ball.position.y - beater.position.y) ** 2)
+            fetched_ids.add(nearest.id)
+            self._steer(beater, nearest.position.x, nearest.position.y, stop_distance=0.1)
 
     def _arm(self, player, ball) -> bool:
         """

@@ -223,6 +223,15 @@ export function findHoops(predicate) {
     return Object.keys(hoops).map((id) => hoops[id]).filter(predicate);
 }
 
+/** The strip along the bottom of the pitch in which the bars of a charging throw appear (drawThrowChargeBars). */
+export function throwBarRect() {
+    if (!gameReady()) return null;
+    const rect = GC().State.canvas.getBoundingClientRect();
+    const height = 26;
+    // inset, so the highlight around it stays on screen
+    return { left: rect.left + 6, top: rect.top + rect.height - height - 4, width: rect.width - 12, height };
+}
+
 export function domRect(selector) {
     const el = document.querySelector(selector);
     if (!el) return null;
