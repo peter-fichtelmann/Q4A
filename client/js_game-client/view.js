@@ -101,14 +101,12 @@ export async function setView(mode, { remember = true } = {}) {
   return State.view.mode;
 }
 
-/** Switch the broadcast view on or off (tutorial). Resolves to whether it is on afterwards. */
-export async function setBroadcast(enabled) {
-  return await setView(enabled ? 'broadcast' : 'topdown') === 'broadcast';
-}
-
-/** On to the next view. The tutorial explains only the first two; its boxes need the pitch in sight. */
+/**
+ * On to the next view. The tutorial has the player camera only while it explains the cameras
+ * (State.view.allInTutorial); its boxes need the pitch in sight.
+ */
 export function nextView() {
-  const modes = State.isTutorial ? VIEW_MODES.filter((mode) => mode !== 'player') : VIEW_MODES;
+  const modes = State.isTutorial && !State.view.allInTutorial ? VIEW_MODES.filter((mode) => mode !== 'player') : VIEW_MODES;
   return setView(modes[(modes.indexOf(wantMode) + 1) % modes.length]);
 }
 

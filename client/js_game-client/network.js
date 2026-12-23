@@ -232,8 +232,10 @@ export function handleMessage(message) {
     if (incoming.throw_charge_ticks !== undefined) {
       const charge = State.throwCharge;
       if (charge.ticks > 0 && incoming.throw_charge_ticks === 0) {
-        // the charge ended (thrown): keep showing its bars for a while
-        charge.endedTicks = charge.ticks;
+        // the charge ended (thrown): keep showing its bars for a while. A full throw leaves in the
+        // tick of its last bar, which is never received: the throw action is still held down then.
+        const full = charge.pressed && charge.ticks === charge.fullTicks - 1;
+        charge.endedTicks = full ? charge.fullTicks : charge.ticks;
         charge.endedAt = performance.now();
       }
       charge.ticks = incoming.throw_charge_ticks;

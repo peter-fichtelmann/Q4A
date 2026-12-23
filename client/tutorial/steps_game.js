@@ -25,8 +25,18 @@ const context = {
         const rect = A.playerRect(A.traineeId(), 2.0);
         return rect ? [rect] : [];
     },
-    // The broadcast camera pans with the play; the bird's eye view stands still.
-    isCameraMoving: () => broadcastOn(),
+    // The 3D cameras move with the play; the bird's eye view stands still.
+    isCameraMoving: () => cameraMode() !== 'topdown',
+    // The view through the player's eyes ends with the camera tour, however the trainee left it.
+    onStepEnter(step) {
+        const state = A.state();
+        if (!state) return;
+        state.view.allInTutorial = Boolean(step.allCameras);
+        if (!step.allCameras && A.view().wantedView() === 'player') {
+            const start = context.cameraTour ? context.cameraTour.start : 'topdown';
+            A.view().setView(start === 'player' ? 'topdown' : start);
+        }
+    },
     setCameraTarget(getPosition) {
         const state = A.state();
         if (state) state.view.focus = getPosition;
@@ -230,19 +240,231 @@ function ownKeeperLineRect() {
     return A.worldBoxRect(zoneX - 0.5, 0, zoneX + 0.5, config.PITCH_WIDTH);
 }
 
-// ---- broadcast camera ----
-// The whole tutorial works in either view and the trainee may switch at any time; texts that
-// describe the picture ask broadcastOn(). These steps introduce the second camera.
+// ---- cameras ----
+// The whole tutorial works from above and with the broadcast camera, and the trainee may switch
+// between those two at any time; texts that describe the picture ask broadcastOn(). The third
+// camera, through the player's eyes, is only allowed in the camera tour (steps with allCameras):
+// elsewhere what a bubble points at would often be out of sight.
 
 function broadcastOn() {
     const view = A.view();
     return Boolean(view && view.isBroadcast());
 }
 
-function cameraTurn() {
+/** 'topdown' | 'broadcast' | 'player': the picture on screen right now. */
+function cameraMode() {
     const state = A.state();
-    return state ? state.view.yaw : 0;
+    return state ? state.view.mode : 'topdown';
 }
+
+/** Direction the 3D camera looks in (rad), whichever of the two it is. */
+function cameraYaw() {
+    const view = A.view();
+    if (!view || !view.is3d()) return 0;
+    const ahead = view.screenToPitchDirection(0, -1);
+    return Math.atan2(-ahead.x, -ahead.y);
+}
+
+function angleBetween(a, b) {
+    return Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+}
+
+/**
+ * The camera tour: starts with the camera that is on, then the trainee switches through the others
+ * and back. start: that first camera; seen: those explained so far; skipped: the trainee
+ * skipped a switch (or has no 3D), which hides the rest of the tour.
+ */
+function cameraTour(ctx) {
+    // made here if the page was reloaded in the middle of the tour
+    if (!ctx.cameraTour) ctx.cameraTour = { start: cameraMode(), seen: new Set([cameraMode()]), skipped: false };
+    return ctx.cameraTour;
+}
+
+/** Stage the scene of the tour unless it is there already. */
+function stageCameraTour(ctx) {
+    if (ctx.scenario !== 'camera_demo') ctx.sendScenario('camera_demo');
+}
+
+/** Through the player's own eyes there is no trainee to point at: then the camera button. */
+function cameraAnchor() {
+    return cameraMode() === 'player' ? A.domRect('#viewToggleButton') : traineeRect(1.2);
+}
+
+/** What the camera that is on right now shows. */
+const CAMERA_TEXTS = {
+    topdown: ['The bird\'s eye view: the game from above,', 'with the best overview.'],
+    broadcast: ['The broadcast camera! Same pitch, same game,', 'now seen from a seat in the stands.'],
+    player: ['Through your player\'s eyes! Down here', 'you only see what is in front of you.'],
+};
+
+/** Try out steering and turning; only in a 3D camera, and only once it has been explained. */
+function trying3dCamera(ctx) {
+    const tour = cameraTour(ctx);
+    return !tour.skipped && cameraMode() !== 'topdown' && tour.seen.has(cameraMode());
+}
+
+const cameraSteerStep = {
+    when: trying3dCamera,
+    allCameras: true,
+    anchor: () => cameraAnchor(),
+    quip: QUIPS.moving,
+    text: () => (cameraMode() === 'player'
+        ? ['Steer to the left or right and the camera turns', 'with you. Run a curve!']
+        : ['Up is still up, right is still right:', 'you steer exactly as before. Take a few steps!']),
+    interaction: 'client',
+    onEnter: (ctx) => {
+        stageCameraTour(ctx);
+        ctx.triedCamera = cameraMode();
+        ctx.moveAccum = 0;
+        ctx.lastPos = null;
+        ctx.turnAccum = 0;
+        ctx.lastYaw = cameraYaw();
+    },
+    cancel: (ctx) => cameraMode() !== ctx.triedCamera,
+    check: (ctx) => {
+        const me = trainee();
+        if (!me || !me.position) return false;
+        if (ctx.lastPos) {
+            const moved = Math.hypot(me.position.x - ctx.lastPos.x, me.position.y - ctx.lastPos.y);
+            if (moved < 2) ctx.moveAccum += moved; // more is being placed for the scene
+        }
+        ctx.lastPos = { x: me.position.x, y: me.position.y };
+        const yaw = cameraYaw();
+        ctx.turnAccum += angleBetween(yaw, ctx.lastYaw);
+        ctx.lastYaw = yaw;
+        return ctx.moveAccum > 6 && (cameraMode() !== 'player' || ctx.turnAccum > 0.8);
+    },
+    hint: { afterMs: 12000, text: (ctx) => {
+        if (cameraMode() === 'player') {
+            return ctx.isTouch ? 'Push the joystick to the left or right.' : 'Move the mouse to the left or right, or press A or D.';
+        }
+        return ctx.isTouch ? 'Touch the left side for the joystick, as before.'
+            : 'Your player still follows the mouse or WASD/arrows.';
+    } },
+    success: {
+        text: (ctx) => {
+            if (cameraMode() !== 'player') return ['Told you. Up on the screen is always up,', 'no matter where the camera stands.'];
+            return ctx.isTouch
+                ? ['Pull the joystick straight down to run', 'backwards: then the camera does not turn.']
+                : ['S runs backwards without turning. To stop,', 'move the mouse to the lower edge.'];
+        },
+    },
+};
+
+const cameraTurnStep = {
+    when: trying3dCamera,
+    allCameras: true,
+    anchor: () => A.domRect('#viewTurnButton'),
+    quip: QUIPS.sneaky,
+    text: (ctx) => {
+        if (cameraMode() === 'player') {
+            return ctx.isTouch
+                ? ['Lost the ball? Tap ↻ and you turn to it.', 'Drag ↻ to look around.']
+                : ['Lost the ball? Click ↻ and you turn to it.', 'Drag with the right button to look around.'];
+        }
+        return ctx.isTouch
+            ? ['Drag the ↻ button to turn the camera', 'all the way around the pitch.']
+            : ['Hold the right mouse button and drag', 'to turn the camera around the pitch.'];
+    },
+    interaction: 'client',
+    onEnter: (ctx) => {
+        stageCameraTour(ctx);
+        ctx.triedCamera = cameraMode();
+        ctx.turnStart = A.state().view.yaw;
+        // The player camera also turns by steering: there count the uses of ↻ and the right button,
+        // which the view announces without a change of the camera.
+        ctx.turnUsed = false;
+        ctx.onTurnUsed = () => { ctx.turnUsed = true; };
+        document.addEventListener('view-changed', ctx.onTurnUsed);
+    },
+    onLeave: (ctx) => document.removeEventListener('view-changed', ctx.onTurnUsed),
+    cancel: (ctx) => cameraMode() !== ctx.triedCamera,
+    check: (ctx) => (cameraMode() === 'player'
+        ? ctx.turnUsed
+        : Math.abs(A.state().view.yaw - ctx.turnStart) > 0.6),
+    hint: { afterMs: 12000, text: (ctx) => {
+        if (cameraMode() === 'player') return 'The ↻ button is on the right, below 🎥.';
+        return ctx.isTouch ? 'Put a finger on ↻ and slide it sideways.' : 'No right button? Drag the ↻ button instead.';
+    } },
+    success: {
+        text: (ctx) => {
+            if (cameraMode() === 'player') return ['Eyes on the ball, trainee!', 'That is half of quadball.'];
+            return ctx.isTouch ? ['Tap ↻ to turn it back.'] : ['Click ↻ to turn it back.'];
+        },
+        quip: QUIPS.meow,
+    },
+};
+
+/** The trainee switches on to a camera they have not seen yet, and then reads about it. */
+const cameraSwitchStep = {
+    allCameras: true,
+    anchor: () => A.domRect('#viewToggleButton'),
+    quip: QUIPS.surroundings,
+    text: (ctx) => [
+        cameraTour(ctx).seen.size === 2 ? 'There is one more camera.' : 'Let us look through the next one.',
+        ctx.isTouch ? 'Tap 🎥 to switch!' : 'Press V (or click 🎥) to switch!',
+    ],
+    interaction: 'client',
+    onEnter: (ctx) => {
+        stageCameraTour(ctx);
+        cameraTour(ctx).skipped = false;
+        ctx.switchedFrom = cameraMode();
+    },
+    check: (ctx) => {
+        const { seen } = cameraTour(ctx);
+        // all seen: the trainee came back to this step
+        const isNew = seen.size < 3 ? !seen.has(cameraMode()) : cameraMode() !== ctx.switchedFrom;
+        if (isNew) seen.add(cameraMode());
+        return isNew;
+    },
+    onLeave: (ctx, result) => {
+        if (result === 'done') cameraTour(ctx).seen.add(cameraMode()); // switched on while reading
+        else if (result === 'skip-step') cameraTour(ctx).skipped = true;
+    },
+    hint: { afterMs: 12000, text: 'No 3D on your device? Just skip this step.' },
+    success: { text: () => CAMERA_TEXTS[cameraMode()], quip: QUIPS.meow },
+};
+
+const cameraTourSteps = [
+    {
+        id: 'camera_current',
+        scenario: 'camera_demo',
+        allCameras: true,
+        anchor: () => cameraAnchor(),
+        quip: QUIPS.surroundings,
+        text: () => ({
+            topdown: ['There are three cameras. This is the bird\'s', 'eye view: the game from above.'],
+            broadcast: ['There are three cameras. This is the broadcast', 'camera: the game from a seat in the stands.'],
+            player: ['There are three cameras. This one looks', 'through your player\'s eyes.'],
+        }[cameraMode()]),
+        interaction: 'next',
+        onEnter: (ctx) => { ctx.cameraTour = null; cameraTour(ctx); },
+        onLeave: (ctx) => { ctx.cameraTour = null; cameraTour(ctx); }, // maybe switched while reading
+    },
+    { ...cameraSteerStep, id: 'camera_steer_1' },
+    { ...cameraTurnStep, id: 'camera_turn_1' },
+    { ...cameraSwitchStep, id: 'camera_switch_1' },
+    { ...cameraSteerStep, id: 'camera_steer_2' },
+    { ...cameraTurnStep, id: 'camera_turn_2' },
+    { ...cameraSwitchStep, id: 'camera_switch_2', when: (ctx) => !cameraTour(ctx).skipped && cameraTour(ctx).seen.size < 3 },
+    { ...cameraSteerStep, id: 'camera_steer_3' },
+    { ...cameraTurnStep, id: 'camera_turn_3' },
+    {
+        id: 'camera_back',
+        when: (ctx) => !cameraTour(ctx).skipped && cameraMode() !== cameraTour(ctx).start,
+        allCameras: true,
+        anchor: () => A.domRect('#viewToggleButton'),
+        text: (ctx) => ['Those are all three. Switch once more', `with ${ctx.isTouch ? '🎥' : 'V or 🎥'} and you are back at the first.`],
+        interaction: 'client',
+        onEnter: stageCameraTour,
+        check: (ctx) => cameraMode() === cameraTour(ctx).start,
+        success: {
+            text: (ctx) => [`${ctx.isTouch ? '🎥 switches' : 'V or 🎥 switches'} whenever you like. Only the`,
+                'view through your eyes waits for real matches.'],
+            quip: QUIPS.meow,
+        },
+    },
+];
 
 // Anchor for the pass step: the ball until the trainee holds it, then the receiver.
 function passAnchor() {
@@ -341,6 +563,31 @@ const sections = [
                 },
                 success: {
                     text: ['Caught! Teamwork makes the wild work.'],
+                },
+            },
+            {
+                id: 'throw_strength',
+                scenario: 'throw_strength_practice',
+                // the blue bar only shows while a throw charges: point at its place
+                anchor: () => A.throwBarRect(),
+                quip: QUIPS.paws,
+                text: (ctx) => ['This blue bar shows your throw strength.',
+                    ctx.isTouch ? 'Run, then tap the right side: a soft throw!' : 'Run, then click (or tap Space): a soft throw!'],
+                interaction: 'server',
+                progressUpdates: {
+                    retry: { hint: 'Out of bounds! Stay on the pitch and try again.' },
+                    dropped: { hint: 'Dropped! The ball flies where you run, so keep moving as you throw.' },
+                    too_hard: { hint: 'That was a hard one. Let go sooner, before the bar is half full.' },
+                    soft_done: {
+                        text: (ctx) => ['Soft: only a bit of blue. Now hold',
+                            `${ctx.isTouch ? 'the right side' : 'click (or Space)'} until the bar is full!`],
+                        hint: 'You get the ball back in a moment. A full bar throws by itself.',
+                    },
+                    too_soft: { hint: 'Not full yet. Keep holding until the ball leaves by itself.' },
+                },
+                success: {
+                    text: ['Full power! Soft for near, hard for far.', 'You aim when you press, not on release.'],
+                    quip: QUIPS.meow,
                 },
             },
             {
@@ -465,98 +712,7 @@ const sections = [
                     text: ['Big pitch, big dreams.'],
                 },
             },
-            {
-                // Keyboard: the trainee switches the camera with V themselves.
-                id: 'broadcast_camera',
-                when: (ctx) => !ctx.isTouch && !broadcastOn(),
-                scenario: 'camera_demo',
-                anchor: () => traineeRect(1.2),
-                quip: QUIPS.surroundings,
-                text: ['There is a second camera, trainee.', 'Press V (or 🎥) to watch from the sideline!'],
-                interaction: 'client',
-                onEnter: (ctx) => { ctx.cameraDemo = true; },
-                check: () => broadcastOn(),
-                hint: { afterMs: 12000, text: 'No 3D on your device? Just skip this step.' },
-                success: {
-                    text: ['The broadcast camera! Same pitch, same game,', 'now seen from a seat in the stands.'],
-                    quip: QUIPS.meow,
-                },
-            },
-            {
-                // Touch: no V key, so the bubble brings a button.
-                id: 'broadcast_camera_touch',
-                when: (ctx) => ctx.isTouch && !broadcastOn(),
-                scenario: 'camera_demo',
-                anchor: () => traineeRect(1.2),
-                quip: QUIPS.surroundings,
-                text: ['There is a second camera, trainee:', 'the broadcast view from the sideline.'],
-                interaction: 'buttons',
-                onEnter: (ctx) => { ctx.cameraDemo = true; },
-                buttons: (ctx, finish) => [{
-                    label: '🎥 Show me',
-                    // Without WebGL the view stays as it is: skip, the next step is hidden then.
-                    onClick: () => A.view().setBroadcast(true)
-                        .then((on) => finish(on ? 'done' : 'skip-step')),
-                }],
-                check: () => broadcastOn(),
-                success: {
-                    text: ['The broadcast camera! Same pitch, same game,', 'now seen from a seat in the stands.'],
-                    quip: QUIPS.meow,
-                },
-            },
-            {
-                // Only while the broadcast camera is on (skipped steps and devices without 3D pass by).
-                id: 'broadcast_move',
-                when: () => broadcastOn(),
-                anchor: () => traineeRect(1.2),
-                quip: QUIPS.moving,
-                text: ['Up is still up, right is still right:', 'you steer exactly as before. Take a few steps!'],
-                interaction: 'client',
-                onEnter: (ctx) => {
-                    ctx.moveAccum = 0;
-                    ctx.lastPos = null;
-                    // whoever came here with the camera already on skipped the step that sets the scene
-                    if (!ctx.cameraDemo) ctx.sendScenario('camera_demo');
-                },
-                onLeave: (ctx) => { ctx.cameraDemo = false; },
-                check: (ctx) => {
-                    const me = trainee();
-                    if (!me || !me.position) return false;
-                    if (ctx.lastPos) {
-                        const moved = Math.hypot(me.position.x - ctx.lastPos.x, me.position.y - ctx.lastPos.y);
-                        if (moved < 2) ctx.moveAccum += moved; // more is being placed for the scene
-                    }
-                    ctx.lastPos = { x: me.position.x, y: me.position.y };
-                    return ctx.moveAccum > 6;
-                },
-                hint: { afterMs: 12000, text: (ctx) => (ctx.isTouch
-                    ? 'Touch the left side for the joystick, as before.'
-                    : 'Your player still follows the mouse or WASD/arrows.') },
-                success: {
-                    text: ['Told you. Up on the screen is always up,', 'no matter where the camera stands.'],
-                },
-            },
-            {
-                id: 'broadcast_turn',
-                when: () => broadcastOn(),
-                anchor: () => A.domRect('#viewTurnButton'),
-                quip: QUIPS.sneaky,
-                text: (ctx) => ctx.isTouch
-                    ? ['Drag the ↻ button to turn the camera', 'all the way around the pitch.']
-                    : ['Hold the right mouse button and drag', 'to turn the camera around the pitch.'],
-                interaction: 'client',
-                onEnter: (ctx) => { ctx.turnStart = cameraTurn(); },
-                check: (ctx) => Math.abs(cameraTurn() - ctx.turnStart) > 0.6,
-                hint: { afterMs: 12000, text: (ctx) => (ctx.isTouch
-                    ? 'Put a finger on ↻ and slide it sideways.'
-                    : 'No right button? Drag the ↻ button instead.') },
-                success: {
-                    text: (ctx) => (ctx.isTouch
-                        ? ['Tap ↻ to turn it back. 🎥 switches cameras', 'whenever you like, also in this training.']
-                        : ['Click ↻ to turn it back. V or 🎥 switches', 'cameras whenever you like, also in this training.']),
-                    quip: QUIPS.meow,
-                },
-            },
+            ...cameraTourSteps,
             {
                 // Switching is refused in all other steps (the forbidden sign shows on
                 // the buttons); only this scenario and free play unlock it.

@@ -76,6 +76,8 @@ function onViewChanged(bubble, refresh) {
  *   scenario?: string                     (sent via ctx.sendScenario on enter)
  *   interaction: 'next' | 'client' | 'server' | 'buttons'
  *   check?: (ctx) => bool                 (client interaction predicate, polled; also ends a 'buttons' step)
+ *   cancel?: (ctx) => bool                (client interaction, polled: true skips the step without its success bubble)
+ *   allCameras?: bool                     (the camera through the player's eyes is allowed, see context.onStepEnter)
  *   hint?: {afterMs, text: string | fn}
  *   dynamicHint?: (ctx) => string|null    (polled; overrides static hint)
  *   progressUpdates?: {detail: {text?, quip?, hint?, anchor?}}  (server progress events; quip only with text)
@@ -91,6 +93,7 @@ function runStep(step, context, progress) {
             return;
         }
         context.outcome = 'default';
+        if (context.onStepEnter) context.onStepEnter(step);
         if (step.onEnter) step.onEnter(context);
         if (context.setCameraTarget) context.setCameraTarget(step.cameraTarget ? () => step.cameraTarget(context) : null);
         if (step.scenario && context.sendScenario) context.sendScenario(step.scenario);
@@ -208,6 +211,7 @@ function runStep(step, context, progress) {
             let staticHint = null;
             pollTimer = setInterval(() => {
                 if (finished) return;
+                if (step.cancel && step.cancel(context)) { finish('skip-step'); return; }
                 if (step.dynamicHint && bubble.setHint) {
                     bubble.setHint(step.dynamicHint(context) || staticHint);
                 }

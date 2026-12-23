@@ -17,8 +17,9 @@ export const State = {
   // lookYaw, lookTilt: where the user turned the player camera to, off its own direction (rad).
   // faceBall: asks the player camera once to turn to the volleyball.
   // followId: the player whose eyes the player camera looks through (followed_player.js).
+  // allInTutorial: the tutorial explains the cameras, so the player camera is available there too.
   // replaying: the slow motion replay of a flag catch is playing (catch_replay.js).
-  view: { mode: 'topdown', yaw: 0, elevation: null, turning: null, focus: null, lookYaw: 0, lookTilt: 0, faceBall: false, followId: null, replaying: false },
+  view: { mode: 'topdown', yaw: 0, elevation: null, turning: null, focus: null, lookYaw: 0, lookTilt: 0, faceBall: false, followId: null, allInTutorial: false, replaying: false },
   // The game state exactly as drawn last (positions predicted and smoothed).
   renderState: null,
   // The entity we currently steer. Starts as the connection's own player and

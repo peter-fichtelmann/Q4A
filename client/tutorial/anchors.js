@@ -1,6 +1,6 @@
 // Anchor resolvers for the game page: convert world coordinates (meters) to
 // viewport pixel rects using the same transform as the game renderer
-// (GameClient.View: the top-down picture or the broadcast camera).
+// (GameClient.View: the top-down picture or one of the 3D cameras).
 // All functions return null when the required state is unavailable.
 
 function GC() {
@@ -12,8 +12,8 @@ export function gameReady() {
     return Boolean(gc && gc.State && gc.State.gameState && gc.State.canvas);
 }
 
-// Head height of a standing player, in meters above the pitch. Only the broadcast camera
-// sees height; in the top-down view everything sits on its pitch position.
+// Head height of a standing player, in meters above the pitch. Only the 3D cameras
+// see height; in the top-down view everything sits on its pitch position.
 const HEAD_HEIGHT = 1.8;
 
 /**
@@ -78,13 +78,13 @@ function clipPolygon(points, rect) {
 
 /**
  * Rect spanning a world-coordinate box (x0,y0)..(x1,y1).
- * Through the broadcast camera a box on the grass is a slanted quad: then the rect carries its
+ * Through a 3D camera a box on the grass is a slanted quad: then the rect carries its
  * visible outline as `polygon`, which the highlight draws and the bubble keeps clear of.
  */
 export function worldBoxRect(x0, y0, x1, y1) {
     if (!gameReady()) return null;
     const corners = [toViewport(x0, y0), toViewport(x1, y0), toViewport(x1, y1), toViewport(x0, y1)];
-    if (!GC().View.isBroadcast()) return rectAround(corners);
+    if (!GC().View.is3d()) return rectAround(corners);
     const canvas = GC().State.canvas.getBoundingClientRect();
     const visible = clipPolygon(corners, canvas);
     if (visible.length < 3) return rectAround(corners);
@@ -94,7 +94,7 @@ export function worldBoxRect(x0, y0, x1, y1) {
 /** Rect around somebody standing at a world point, from the feet to `top` meters. */
 function bodyRect(position, padMeters, top = HEAD_HEIGHT) {
     const { View } = GC();
-    if (!View.isBroadcast()) return worldRect(position.x, position.y, padMeters);
+    if (!View.is3d()) return worldRect(position.x, position.y, padMeters);
     const scale = View.pxPerMeterAt(position.x, position.y);
     const rect = rectAround([toViewport(position.x, position.y), toViewport(position.x, position.y, top)]);
     // The pads are meant for the circles of the top-down view (radius 0.4 m).
@@ -111,7 +111,7 @@ export function state() {
     return gameReady() ? GC().State : null;
 }
 
-/** The view module: which picture is on screen (top-down or broadcast) and how to switch it. */
+/** The view module: which picture is on screen (one of its VIEW_MODES) and how to switch it. */
 export function view() {
     return gameReady() ? GC().View : null;
 }
@@ -140,8 +140,11 @@ export function findPlayers(predicate) {
     return Object.values(players).filter(predicate);
 }
 
+/** Null for the player through whose eyes the camera looks: they are not in the picture. */
 export function playerRect(playerId, padMeters = 1.0) {
     if (!gameReady() || !playerId) return null;
+    const { view: shown } = GC().State;
+    if (shown.mode === 'player' && shown.followId === playerId) return null;
     const player = drawn('players', playerId);
     if (!player || !player.position) return null;
     // an immune player's shield icon floats over the head
