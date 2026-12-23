@@ -8,9 +8,16 @@ const HAND_HEIGHT = 1.15;
 const WINDUP_HEIGHT = 1.9; // local player's held ball at full charge
 const WINDUP_HEIGHT_OWN_EYES = 1.4; // the same seen by that player, clear of what they aim at
 const FLIGHT_HEIGHT = 1.3;
-const REST_SPEED = 1.5; // m/s real: below this a free ball rolls on the grass
+const REST_SPEED = 1.5; // m/s real: below this a free volleyball rolls on the grass
 const FLIGHT_SPEED = 5.0; // m/s real: above this it flies at FLIGHT_HEIGHT
 const HEIGHT_TAU = 0.15; // s, easing of the drawn height
+// A free dodgeball stays in the air as long as it can beat somebody and lies or bounces on the
+// grass once it cannot: a player can tell the two apart by the height alone.
+const GRAVITY = 9.81; // m/s^2
+const BOUNCE = 0.45; // share of the vertical speed kept when a dodgeball hits the grass
+const MIN_BOUNCE_SPEED = 0.8; // m/s: a slower bounce ends in rolling
+const RISE_SECONDS = 0.3; // a falling ball flies on if it stays dangerous this much longer than it falls
+const GAP_MS = 500; // after a longer time without a picture heights start afresh
 const HOOP_REACH_X = 3.0; // m before/after a hoop's x where shots are lifted into the ring
 const HOOP_MARGIN_Y = 0.25; // m beyond the inner radius over which the lift fades out
 const SHADOW_Y = 0.03;
@@ -61,6 +68,23 @@ function makeShadowTexture() {
   return tex;
 }
 
+/** Real seconds a ball with height `h` (m) and vertical speed `vh` (m/s, up) needs to the grass. */
+function fallSeconds(h, vh, r) {
+  return (vh + Math.sqrt(vh * vh + 2 * GRAVITY * Math.max(0, h - r))) / GRAVITY;
+}
+
+/**
+ * Real seconds until a free dodgeball of this speed (m/s real) can no longer beat anybody: 0 if it
+ * cannot now. Friction slows it down until the server takes it from its team (BasicLogic.update_ball_velocities).
+ */
+function dangerousSeconds(ball, speed, timeRatio) {
+  if (ball.possession_team === null || ball.possession_team === undefined || ball.is_in_turnover) return 0;
+  const threshold = Config.DODGEBALL_DEAD_VELOCITY_THRESHOLD * timeRatio;
+  const slowdown = Config.BALL_DEACCELERATION_RATE * timeRatio;
+  if (!(threshold > 0) || !(slowdown > 0)) return Infinity;
+  return speed > threshold ? Math.log(speed / threshold) / slowdown : 0;
+}
+
 export function createBalls() {
   const group = new THREE.Group();
   group.name = 'balls';
@@ -83,6 +107,7 @@ export function createBalls() {
   const qDelta = new THREE.Quaternion();
   const axis = new THREE.Vector3();
   let frameId = 0;
+  let lastMs = null;
 
   function createEntry(dodge) {
     const ballMat = new THREE.MeshStandardMaterial({
@@ -111,7 +136,10 @@ export function createBalls() {
     group.add(mesh, shadow, ring);
     return {
       dodge, mesh, shadow, ring, ballMat, shadowMat, ringMat,
-      h: -1, seen: 0, dead: null, ballColor: '', ringColor: '',
+      h: -1, // height without the hoop lift; -1 = not drawn yet
+      vh: 0, falling: false, // dodgeballs: vertical speed (m/s, up), falling or on the grass
+      lift: 1, // share of the hoop lift that applies
+      seen: 0, dead: null, ballColor: '', ringColor: '',
       heldInfo: { x: 0, y: 0, height: 0 },
     };
   }
@@ -138,6 +166,34 @@ export function createBalls() {
   }
   const blend = { w: 0, h: 0 };
 
+  /** Height of a free dodgeball: in the air while it can beat somebody, then down to the grass. */
+  function moveFreeDodgeball(e, ball, speed, r, dt, ease, timeRatio) {
+    const dangerous = dangerousSeconds(ball, speed, timeRatio);
+    if (e.h < 0) {
+      e.falling = dangerous <= 0;
+      e.h = e.falling ? r : FLIGHT_HEIGHT;
+      e.vh = 0; e.lift = e.falling ? 0 : 1;
+    } else if (!e.falling) {
+      // Let go just early enough to hit the grass when it stops being dangerous.
+      const drawn = e.mesh.position.y; // with the hoop lift, which ends here
+      if (dangerous <= fallSeconds(drawn, 0, r)) { e.falling = true; e.h = drawn; e.vh = 0; e.lift = 0; }
+    } else if (dangerous > fallSeconds(e.h, e.vh, r) + RISE_SECONDS) {
+      e.falling = false; // sped up by another ball
+    }
+    if (!e.falling) {
+      e.h += (FLIGHT_HEIGHT - e.h) * ease;
+      e.lift += (1 - e.lift) * ease;
+      return;
+    }
+    e.h += e.vh * dt - GRAVITY * dt * dt / 2;
+    e.vh -= GRAVITY * dt;
+    if (e.h <= r && e.vh <= 0) {
+      e.h = r;
+      e.vh = -e.vh * BOUNCE;
+      if (e.vh < MIN_BOUNCE_SPEED) e.vh = 0;
+    }
+  }
+
   function update(gs, frame) {
     frameId++;
     held.clear();
@@ -147,6 +203,8 @@ export function createBalls() {
     const ease = 1 - Math.exp(-dt / HEIGHT_TAU);
     const timeRatio = frame.timeRatio || 1;
     const holders = frame.holders;
+    if (lastMs !== null && frame.nowMs - lastMs > GAP_MS) for (const e of pool.values()) e.h = -1;
+    lastMs = frame.nowMs;
 
     if (balls) {
       for (const id in balls) {
@@ -175,23 +233,29 @@ export function createBalls() {
         const vel = ball.velocity;
         const speed = (!holding && vel) ? Math.hypot(vel.x || 0, vel.y || 0) * timeRatio : 0;
 
-        let target;
-        if (holding) {
-          target = HAND_HEIGHT;
-          if (isLocal) {
-            const c = Math.min(1, Math.max(0, frame.chargeFraction || 0));
-            const top = frame.viewerId === frame.localPlayerId ? WINDUP_HEIGHT_OWN_EYES : WINDUP_HEIGHT;
-            target = HAND_HEIGHT + (top - HAND_HEIGHT) * c;
-          }
+        if (!holding && dodge) {
+          moveFreeDodgeball(e, ball, speed, r, dt, ease, timeRatio);
         } else {
-          target = r + (FLIGHT_HEIGHT - r) * smoothstep(REST_SPEED, FLIGHT_SPEED, speed);
+          let target;
+          if (holding) {
+            target = HAND_HEIGHT;
+            if (isLocal) {
+              const c = Math.min(1, Math.max(0, frame.chargeFraction || 0));
+              const top = frame.viewerId === frame.localPlayerId ? WINDUP_HEIGHT_OWN_EYES : WINDUP_HEIGHT;
+              target = HAND_HEIGHT + (top - HAND_HEIGHT) * c;
+            }
+          } else {
+            target = r + (FLIGHT_HEIGHT - r) * smoothstep(REST_SPEED, FLIGHT_SPEED, speed);
+          }
+          if (e.h < 0) e.h = target; else e.h += (target - e.h) * ease;
+          e.lift += (1 - e.lift) * ease;
+          e.falling = false; e.vh = 0;
         }
-        if (e.h < 0) e.h = target; else e.h += (target - e.h) * ease;
 
         // The hoop lift is applied after easing: it depends only on position, so it is continuous
         // and a fast shot is exactly at ring height when it crosses the hoop's x.
         hoopBlend(px, py, frame.hoops, blend);
-        const h = e.h + (blend.h - e.h) * blend.w;
+        const h = e.h + (blend.h - e.h) * blend.w * e.lift;
 
         e.mesh.position.set(px, h, py);
         e.mesh.scale.setScalar(r);

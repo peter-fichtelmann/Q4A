@@ -119,6 +119,8 @@ export function handleMessage(message) {
       if (cfg.player_radius !== undefined) Config.PLAYER_RADIUS = cfg.player_radius;
       if (cfg.volleyball_radius !== undefined) Config.VOLLEYBALL_RADIUS = cfg.volleyball_radius;
       if (cfg.dodgeball_radius !== undefined) Config.DODGEBALL_RADIUS = cfg.dodgeball_radius;
+      if (cfg.dodgeball_dead_velocity_threshold !== undefined) Config.DODGEBALL_DEAD_VELOCITY_THRESHOLD = cfg.dodgeball_dead_velocity_threshold;
+      if (cfg.ball_deacceleration_rate !== undefined) Config.BALL_DEACCELERATION_RATE = cfg.ball_deacceleration_rate;
       if (cfg.flag_runner_radius !== undefined) Config.FLAG_RUNNER_RADIUS = cfg.flag_runner_radius;
       if (cfg.game_time_to_real_time_ratio !== undefined) Config.GAME_TIME_TO_REAL_TIME_RATIO = cfg.game_time_to_real_time_ratio;
     }
@@ -191,6 +193,7 @@ export function handleMessage(message) {
           if (bdata.possession_team !== undefined) existing.possession_team = bdata.possession_team;
           existing.id = id;
           if (bdata.is_dead !== undefined) existing.is_dead = bdata.is_dead;
+          if (bdata.is_in_turnover !== undefined) existing.is_in_turnover = bdata.is_in_turnover;
           State.gameState.balls[id] = existing;
         }
       }
@@ -359,7 +362,7 @@ export function parseBinaryState(arrayBuffer) {
       const vx = halfToFloat(vxh);
       const vy = halfToFloat(vyh);
       const holder_flag = dv.getUint8(off, true); off += 1;
-      const is_dead_flag = dv.getUint8(off, true); off += 1;
+      const state_flags = dv.getUint8(off, true); off += 1;
       let possession_team = null;
       if (version >= 3) {
         const poss_code = dv.getUint8(off, true); off += 1;
@@ -368,7 +371,7 @@ export function parseBinaryState(arrayBuffer) {
         else possession_team = null;
       }
       let id = (State.ballsOrder && State.ballsOrder[i]) ? State.ballsOrder[i] : `b_${i}`;
-      balls[id] = { id, position: { x, y }, velocity: { x: vx, y: vy }, holder_id: holder_flag ? true : null, is_dead: is_dead_flag ? true : null, possession_team };
+      balls[id] = { id, position: { x, y }, velocity: { x: vx, y: vy }, holder_id: holder_flag ? true : null, is_dead: (state_flags & 1) ? true : null, is_in_turnover: !!(state_flags & 2), possession_team };
     }
     let delay_bin;
     let possession_code = 0;

@@ -1316,6 +1316,8 @@ async def websocket_game(websocket: WebSocket, room_id: str, player_id: str):
                 "player_radius": Config.PLAYER_RADIUS,
                 "volleyball_radius": Config.VOLLEYBALL_RADIUS,
                 "dodgeball_radius": Config.DODGEBALL_RADIUS,
+                "dodgeball_dead_velocity_threshold": Config.DODGEBALL_DEAD_VELOCITY_THRESHOLD,
+                "ball_deacceleration_rate": Config.BALL_DEACCELERATION_RATE,
                 "flag_runner_radius": Config.FLAG_RUNNER_RADIUS,
                 # lets the client turn game-time timers (e.g. flag_catch_continue_timer)
                 # into real seconds for on-screen countdowns
@@ -1525,7 +1527,8 @@ async def broadcast_to_room(room: GameRoom, message: dict):
             flags bit0 = is_knocked_out, bit1 = has_ball, bit2 = dodgeball_immunity, bit3 = is_claiming,
             bit4 = is tackling an opponent, bit5 = is being tackled (both only for looks)
         - for each ball: float16 x, float16 y, float16 vx, float16 vy, uint8 holder_flag,
-            uint8 is_dead, uint8 possession (0=None, 1=team_0, 2=team_1)
+            uint8 state flags, uint8 possession (0=None, 1=team_0, 2=team_1)
+            state flags bit0 = is_dead, bit1 = in turnover (flies to its receiver, cannot beat; only for looks)
         - uint8 delay-of-game bin, uint8 volleyball possession
         - uint8 flag seeker phase flags
             flags bit0 = flag_runner_on_pitch, bit1 = seeker_on_pitch
@@ -1589,7 +1592,7 @@ async def broadcast_to_room(room: GameRoom, message: dict):
             flags |= ((1 if p.id in tackling_ids else 0) << 4) | ((1 if p.id in tackled_ids else 0) << 5)
             buf += struct.pack('<B', flags)
 
-        # balls: x,y,vx,vy + holder_flag + is_dead + possession_team
+        # balls: x,y,vx,vy + holder_flag + state flags + possession_team
         for b in balls:
             bx = float(getattr(b.position, 'x', 0.0))
             by = float(getattr(b.position, 'y', 0.0))
@@ -1597,7 +1600,7 @@ async def broadcast_to_room(room: GameRoom, message: dict):
             bvy = float(getattr(b.velocity, 'y', 0.0))
             buf += struct.pack('<eeee', bx, by, bvx, bvy)
             buf += struct.pack('<B', 1 if getattr(b, 'holder_id', None) else 0)
-            buf += struct.pack('<B', 1 if getattr(b, 'is_dead', None) else 0)
+            buf += struct.pack('<B', (1 if getattr(b, 'is_dead', None) else 0) | ((1 if getattr(b, 'turnover_to_player', None) is not None else 0) << 1))
             # encode possession team: 0=None, 1=team_0, 2=team_1
             poss_code = 0
             try:
