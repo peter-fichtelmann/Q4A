@@ -181,7 +181,8 @@ class PenaltyLogic:
         One reset per drive is legal and announced, the next one is an illegal reset:
         volleyball turnover. A single move across both lines is two resets.
 
-        No resets are counted while the volleyball is dead, inbounded or in turnover, while
+        No resets are counted while the volleyball is dead (including the midline crossing that
+        makes it alive, see VolleyballLogic.make_volleyball_alive), inbounded or in turnover, while
         it is loose after a defender deflected or beat it loose, and right after the start of
         a drive, while only its initiator had the volleyball (`reset_drive_start_grace`).
         """
