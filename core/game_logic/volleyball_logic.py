@@ -273,6 +273,7 @@ class VolleyballLogic:
         - It is held by the keeper of the team that possesses it (was scored against) in their own half
 
         The keeper cannot carry it out of bounds for `alive_keeper_boundary_protection_time` game seconds.
+        Carrying it over the midline into their half to make it alive is no reset.
         """
         volleyball = self.state.volleyball
         if volleyball is None:
@@ -295,6 +296,8 @@ class VolleyballLogic:
             
             # Keeper is in own half, ball becomes alive
             volleyball.is_dead = False
+            # alive once the keeper's center is over the midline: the rest of this crossing is no reset
+            volleyball.drive.line_sides['midline'] = -1
             self.state.grant_boundary_protection(player.id)
 
 
