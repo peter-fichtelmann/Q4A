@@ -16,7 +16,7 @@ export const Config = {
   // m per game second: a slower free dodgeball cannot beat anybody
   DODGEBALL_DEAD_VELOCITY_THRESHOLD: 4 / 3,
   // share of its speed a free ball loses per game second
-  BALL_DEACCELERATION_RATE: 0.5 / 3,
+  BALL_DEACCELERATION_RATE: 0.45 / 3,
   FLAG_RUNNER_RADIUS: 0.4,
   // Game seconds per real second. This default matches config.py's
   // GAME_TIME_TO_REAL_TIME_RATIO in case a client ever renders before initial_state arrives.
