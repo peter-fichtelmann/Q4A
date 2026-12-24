@@ -46,14 +46,28 @@ const CATCH_MISS = 0.8; // m, balls passing further away are left alone
 const CATCH_HOLD = 0.45; // s both hands stay at a ball just caught
 const HANDS_APART = 0.15; // m from the ball's centre to each of two hands
 
-// Running. Speeds in m/s real.
+// Walking and running. Speeds in m/s real.
 const GAIT_TAU = 0.12; // s, smooths the 20 Hz velocity steps that drive the legs
 const HEADING_TAU = 0.1; // s, long enough that one flipped tick does not turn the figure
 const RUN_FULL_SPEED = 3; // where lean and arm swing reach full amplitude
 const STRIDE_RAMP_SPEED = 0.8; // below this the steps shrink to nothing
 const MAX_HALF_STRIDE = 0.44; // m, foot travel in front of the hip
 const MAX_SIDE_STEP = 0.24; // m, side shuffle
-const STRIDES_PER_CYCLE = 4; // half strides per cycle; 4 = planted feet stand still on the grass
+// Above RUN_ON_SPEED the walk turns into a run: each foot is on the grass for less than half of the
+// time, so that both are in the air between two steps, the heels kick up and the elbows bend.
+const RUN_ON_SPEED = 2;
+const RUN_OFF_SPEED = 1.8;
+const RUN_BLEND_TIME = 0.2; // s
+const SPRINT_SPEED = 5; // the values below go from the first at RUN_ON_SPEED to the second here
+const RUN_DUTY = [0.4, 0.3]; // share of a cycle a foot is planted; walking 0.5
+const RUN_STANCE = [0.56, 0.8]; // m the planted foot travels back under the body
+const RUN_LAND_AHEAD = 0.35; // share of that in front of the hip
+const RUN_HEEL_LIFT = [0.24, 0.42]; // m
+const RUN_HIP_DROP = 0.08; // m, the knees stay bent
+const WALK_HIP_DROP = 0.035; // m, softens the dip when the front foot lands
+const RUN_BOUNCE = 0.035; // m up and down
+const RUN_LEAN = 0.1; // rad, on top of the lean of a fast walk
+const RUN_TWIST = 0.16; // rad, shoulders against the legs
 const MAX_CADENCE = 3.2; // cycles per second
 const MOVING_SPEED = 0.4;
 const TURN_RATE = 12; // 1/s, easing toward the wanted heading
@@ -394,7 +408,7 @@ export function createFigure() {
     // Look and animation state.
     jerseyColour: '', shortsColour: '', bandColour: '', skinColour: '', hairColour: '',
     ghost: null, isFlagRunner: false, styledId: null, seed: 1,
-    yaw: 0, headingSet: false, headX: 0, headY: 0, gaitX: 0, gaitY: 0, phase: 0, idle: 0,
+    yaw: 0, headingSet: false, headX: 0, headY: 0, gaitX: 0, gaitY: 0, phase: 0, running: false, runBlend: 0, idle: 0,
     near: 0, // smoothed closeness of the duel flag runner <-> seeker, 0..1
     holdSide: 1, holdTarget: new THREE.Vector3(0, 1.2, 0.5), holdValid: false,
     stickSide: 1, riding: false, // the hand for the stick (1 left, -1 right); fast enough to hold it
@@ -523,6 +537,7 @@ const pose = {
   offX: 0, offZ: 0, // body offset on the pitch, m
   hop: 0, pitch: 0, air: 0, // jump: height, whole-body pitch, legs trailing
   guard: 0, wrap: 0, grab: 0, reach: 0,
+  runs: 0, // 0 walking .. 1 running
   ready: 0, // free hands in front of the body
 };
 
@@ -876,47 +891,80 @@ function setGrabTarget(figure) {
   );
 }
 
-/** How far (0..1) the left (0) or right (1) foot is through its time on the ground. */
-function plantedFraction(phase, i) {
+/** How far (0..1) the left (0) or right (1) foot is through its cycle; it touches down at 0. */
+function footCycle(phase, i) {
   const turns = phase / (Math.PI * 2) + (i === 0 ? -0.25 : 0.25);
-  return clamp(2 * (turns - Math.floor(turns)), 0, 1);
+  return turns - Math.floor(turns);
+}
+
+function mix(a, b, t) {
+  return a + (b - a) * t;
 }
 
 /**
- * Poses hips and legs for running at `speed` (m/s real) in the direction (moveF forward, moveS
- * to the left). Returns the length of half a stride in m, which sets the cadence.
+ * Poses hips and legs for moving at `speed` (m/s real) in the direction (moveF forward, moveS
+ * to the left), walking or running (pose.runs). Returns the metres covered per cycle, which
+ * set the cadence: with them planted feet stand still on the grass.
  */
 function poseLegs(figure, speed, moveF, moveS, squat) {
   const stepping = Math.min(1, speed / STRIDE_RAMP_SPEED);
-  const half = Math.min(MAX_HALF_STRIDE, 0.2 + 0.08 * speed) * stepping * (1 - 0.3 * squat);
-  const stepF = half * moveF;
-  const stepS = Math.min(half, MAX_SIDE_STEP * stepping) * moveS;
   const run = Math.min(1, speed / RUN_FULL_SPEED);
-  const s = Math.sin(figure.phase);
-  const c = Math.cos(figure.phase);
-  const flight = 0.05 * run * Math.abs(s) * (1 - squat);
-  const lift = 0.3 * stepping * (0.4 + 0.6 * run) * (1 - 0.5 * squat) * (1 - 0.45 * Math.abs(moveS));
+  const runs = pose.runs;
+  const fast = clamp((speed - RUN_ON_SPEED) / (SPRINT_SPEED - RUN_ON_SPEED), 0, 1);
+  const duty = mix(0.5, mix(RUN_DUTY[0], RUN_DUTY[1], fast), runs);
+  // Where a foot lands and leaves the grass, m in front of the hip along the movement.
+  const half = Math.min(MAX_HALF_STRIDE, 0.2 + 0.08 * speed) * stepping * (1 - 0.3 * squat);
+  const stance = mix(RUN_STANCE[0], RUN_STANCE[1], fast) * (1 - 0.3 * squat);
+  const land = mix(half, RUN_LAND_AHEAD * stance, runs);
+  const leave = mix(-half, (RUN_LAND_AHEAD - 1) * stance, runs);
+  const heelLift = mix(RUN_HEEL_LIFT[0], RUN_HEEL_LIFT[1], fast) * (1 - 0.5 * squat);
+  // Side steps are shorter.
+  const sideScale = Math.min(1, MAX_SIDE_STEP * stepping / Math.max(half, 1e-3)) * moveS;
+
+  const lift = 0.22 * stepping * (0.4 + 0.6 * run) * (1 - 0.5 * squat) * (1 - 0.45 * Math.abs(moveS));
   const out = 0.02 + 0.16 * Math.abs(moveS) * stepping * (1 - pose.wide) + 0.22 * pose.wide;
-  let hipY = HIP_Y - SQUAT_DROP * squat + flight + pose.hop;
+  // Running: highest between two steps, lowest over the planted foot.
+  const bounce = RUN_BOUNCE * Math.cos(4 * Math.PI * (footCycle(figure.phase, 0) - (duty + 0.5) / 2)) - RUN_HIP_DROP;
+  let hipY = HIP_Y - SQUAT_DROP * squat + pose.hop
+    + (1 - squat) * (runs * bounce - (1 - runs) * WALK_HIP_DROP * stepping);
 
   // The legs swing along the movement, whichever way the body looks: a foot is in the air
   // while it travels with the movement and planted while it travels against it.
   for (let i = 0; i < 2; i++) {
-    const sign = i === 0 ? 1 : -1;
     const side = figure.legs[i].side;
-    const up = Math.max(0, c * sign);
-    // Planted, the foot travels back at a constant speed: that of the grass under the figure.
-    const travel = c * sign > 0 ? s * sign : 1 - 2 * plantedFraction(figure.phase, i);
-    let footZ = stepF * travel - 0.1 * up * stepping * moveF;
-    const pitch = run * (1 - 0.7 * squat) * (0.9 * up - (footZ < 0 ? 1.1 : 0.5) * footZ) + 1.1 * pose.air;
+    const cycle = footCycle(figure.phase, i);
+    let travel; // m in front of the hip along the movement
+    let up = 0; // walking: 0..1
+    let runLift = 0; // m
+    let runPitch;
+    if (cycle < duty) {
+      // Planted, the foot travels back at a constant speed: that of the grass under the figure.
+      const t = cycle / duty;
+      travel = mix(land, leave, t);
+      runPitch = 0.85 * ramp(0.4, 1, t);
+    } else {
+      const t = (cycle - duty) / (1 - duty);
+      const walkTravel = mix(leave, land, 0.5 - 0.5 * Math.cos(Math.PI * t));
+      up = Math.sin(Math.PI * t);
+      // Running, the foot leaves and lands with some of the speed of the grass: it trails behind
+      // for a moment, and reaches further out than where it lands.
+      const pull = -0.5 * (land - leave) / duty * (1 - duty);
+      const runTravel = mix(leave, land, t * t * (3 - 2 * t)) + pull * t * (1 - t) * (1 - 2 * t);
+      travel = mix(walkTravel, runTravel, runs);
+      runLift = heelLift * ramp(0, 0.4, t) * (1 - ramp(0.4, 1, t));
+      runPitch = mix(0.85, 1.35, ramp(0, 0.35, t)) * (1 - ramp(0.35, 0.95, t));
+    }
+    let footZ = travel * moveF - 0.1 * up * stepping * moveF * (1 - runs);
+    const walkPitch = run * (1 - 0.7 * squat) * (0.9 * up - (footZ < 0 ? 1.1 : 0.5) * footZ);
+    const pitch = mix(walkPitch, runPitch, runs) + 1.1 * pose.air;
     footZ += (side === pose.splitSide ? 1 : -1) * pose.split * (1 - pose.air) - 0.5 * pose.air;
     // Ankle height at which toe or heel just touches the grass.
     const sinP = Math.sin(pitch);
     const sole = SOLE * Math.cos(pitch) + (sinP > 0 ? TOE_Z : -HEEL_Z) * sinP;
     _footZ[i] = footZ;
-    _footX[i] = out + side * stepS * travel;
+    _footX[i] = out + side * sideScale * travel;
     _footPitch[i] = pitch;
-    _ankleY[i] = sole + lift * up + flight + pose.hop + 0.2 * pose.air;
+    _ankleY[i] = sole + mix(lift * up, runLift, runs) + pose.hop + 0.2 * pose.air;
     const legLen = THIGH_LEN + SHIN_LEN - 0.005;
     const flat = _footZ[i] * _footZ[i] + _footX[i] * _footX[i];
     // A long step brings the hips down instead of lifting the foot off the grass.
@@ -927,7 +975,7 @@ function poseLegs(figure, speed, moveF, moveS, squat) {
   for (let i = 0; i < 2; i++) {
     poseLeg(figure.legs[i], _footX[i], _ankleY[i], _footZ[i], hipY, pose.pitch, _footPitch[i]);
   }
-  return Math.sqrt(stepF * stepF + stepS * stepS);
+  return (land - leave) * Math.sqrt(moveF * moveF + sideScale * sideScale) / duty;
 }
 
 /** Moves the hands' weights between stick and ball. `reaching`: both are on their way to a ball. */
@@ -1016,9 +1064,10 @@ function poseArms(figure, held, reaching, run, moveF, dt) {
     const arm = figure.arms[i];
     const side = arm.side;
     const sign = i === 0 ? 1 : -1; // left arm swings back while the left leg is forward
-    _euler.set(0.7 * run * moveF * s * sign, 0, side * (0.12 + 0.03 * breathe * still));
+    _euler.set((0.7 + 0.25 * pose.runs) * run * moveF * s * sign + 0.15 * pose.runs, 0, side * (0.12 + 0.03 * breathe * still));
     arm.shoulder.quaternion.setFromEuler(_euler);
     let elbow = 0.2 + 1.0 * run + 0.15 * run * Math.max(0, -s * sign);
+    elbow = mix(elbow, 1.6 - 0.3 * s * sign, pose.runs);
     const grip = ramp(0, 1, arm.grip);
     if (pose.ready > 0) {
       // Hands in front of the belly, ready for a ball.
@@ -1161,14 +1210,19 @@ export function updateFigure(figure, player, frame, isFlagRunner, ctx) {
   const moveF = (figure.gaitX * sinYaw + figure.gaitY * cosYaw) * inv; // forward +, backward -
   const moveS = (figure.gaitX * cosYaw - figure.gaitY * sinYaw) * inv; // toward the left (+X)
 
+  figure.running = speed > (figure.running ? RUN_OFF_SPEED : RUN_ON_SPEED);
+  figure.runBlend = blendWeight(figure.runBlend, figure.running, dt, RUN_BLEND_TIME, RUN_BLEND_TIME);
+
   // Pose: running plus whatever the figure is busy with.
   const breathe = Math.sin(figure.idle * 2.2);
   const still = 1 - run;
+  // Backwards and sideways there is only the quick shuffle.
+  pose.runs = ramp(0, 1, figure.runBlend) * ramp(0.2, 0.7, moveF);
   pose.squat = 0;
   pose.wide = 0;
-  pose.leanX = 0.16 * run * Math.max(moveF, -0.3) + 0.015 * breathe * still;
+  pose.leanX = 0.16 * run * Math.max(moveF, -0.3) + RUN_LEAN * pose.runs + 0.015 * breathe * still;
   pose.leanZ = 0.02 * Math.sin(figure.idle * 0.9) * still - 0.08 * run * moveS;
-  pose.twist = 0;
+  pose.twist = RUN_TWIST * pose.runs * Math.sin(figure.phase);
   pose.split = 0;
   pose.splitSide = 1;
   pose.offX = 0;
@@ -1200,8 +1254,8 @@ export function updateFigure(figure, player, frame, isFlagRunner, ctx) {
 
   figure.body.position.set(pose.offX, 0, pose.offZ);
   figure.body.rotation.y = figure.yaw;
-  const stride = poseLegs(figure, speed, moveF, moveS, squat);
-  const cadence = stride > 1e-4 ? Math.min(speed / (STRIDES_PER_CYCLE * stride), MAX_CADENCE) : 0;
+  const perCycle = poseLegs(figure, speed, moveF, moveS, squat);
+  const cadence = perCycle > 1e-4 ? Math.min(speed / perCycle, MAX_CADENCE) : 0;
   figure.phase = (figure.phase + Math.PI * 2 * cadence * dt) % (Math.PI * 2);
 
   figure.torso.rotation.set(pose.leanX, pose.twist, pose.leanZ);
