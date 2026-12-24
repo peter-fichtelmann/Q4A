@@ -36,7 +36,7 @@ class Config:
 
     PLAYER_MAX_SPEED_REAL = 5 # m per real second
     PLAYER_MIN_SPEED_REAL = 1 # m per real second, slower than this without stick input, the player stops at once (computer players: COMPUTER_PLAYER_MIN_SPEED)
-    PLAYER_THROW_VELOCITY_REAL = 12 # m per real second, throw with full strength
+    PLAYER_THROW_VELOCITY_REAL = 13 # m per real second, throw with full strength
     PLAYER_MIN_THROW_VELOCITY_REAL = PLAYER_MAX_SPEED_REAL + 1 # m per real second, uncharged throw (instant tap); charging raises it linearly up to PLAYER_THROW_VELOCITY_REAL
     PLAYER_ACCELERATION_REAL = 4 # speed in m per real second gained per GAME second at full stick input (without the deacceleration)
     PLAYER_MAX_SPEED = PLAYER_MAX_SPEED_REAL / GAME_TIME_TO_REAL_TIME_RATIO
@@ -54,12 +54,12 @@ class Config:
     PLAYER_DEACCELERATION_RATE = PLAYER_ACCELERATION / PLAYER_MAX_SPEED if MOTION_MODEL == "analytic" else PLAYER_DEACCELERATION_RATE_LEGACY
     MOTION_MODEL_MAX_TICKS = 400 # look-ahead horizon of analytic estimates in game ticks (60 game s, enough to cross the pitch)
     MOTION_MODEL_SCAN_STEP = 4 # initial tick step of the scan for when a throw reaches its receiver (kinematics.first_throw_tick, refined by regula falsi), grows for far horizons
-    THROW_CHARGE_TIME_REAL = 0.4 # real seconds of holding the throw action until a throw has full strength (shorter: weaker throw)
+    THROW_CHARGE_TIME_REAL = 0.35 # real seconds of holding the throw action until a throw has full strength (shorter: weaker throw)
     THROW_CHARGE_FULL_TICKS = max(1, round(THROW_CHARGE_TIME_REAL * FPS)) # one charge bar per tick
     THROW_CATCH_MARGIN_FACTOR = 0.9 # analytic throws: ball has to reach within this fraction of the catch distance (receiver radius + ball radius)
     PLAYER_MIN_DIR = 0.6 # of 1, dead zone: a smaller stick input counts as none (computer players: COMPUTER_PLAYER_MIN_DIR)
 
-    BALL_DEACCELERATION_RATE_REAL = 0.5 # ratio of speed lost per real second
+    BALL_DEACCELERATION_RATE_REAL = 0.45 # ratio of speed lost per real second
     BALL_DEACCELERATION_RATE = BALL_DEACCELERATION_RATE_REAL / GAME_TIME_TO_REAL_TIME_RATIO # ratio of speed lost per game second
     BALL_REFLECT_VELOCITY_LOSS = 0.4 # ratio of velocity lost when a dodgeball is reflected by a player
 
