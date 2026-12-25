@@ -770,6 +770,12 @@ async def root():
     return FileResponse("client/lobby.html")
 
 
+@app.get("/tutorial")
+async def tutorial_room_page():
+    """Serve the tutorial room, where one picks a part of the tutorial."""
+    return FileResponse("client/tutorial.html")
+
+
 @app.get("/room")
 async def room_lobby_page():
     """Serve dedicated room lobby page."""

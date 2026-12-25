@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title data-i18n>Quadball - Tutorial Room</title>
+    <link rel="stylesheet" href="/client/styles.css">
+    <link rel="stylesheet" href="/client/tutorial/tutorial.css">
+</head>
+<body>
+    <div class="container">
+        <div class="language-toggle"></div>
+        <h1 data-i18n>Tutorial Room</h1>
+        <h3 class="subtitle" data-i18n>Play it all or pick a part</h3>
+
+        <!-- One button per part, see tutorial/tutorial_room.js -->
+        <div id="tutorialParts" class="tutorial-parts"></div>
+
+        <div id="status" class="status" role="status"></div>
+
+        <div class="actions">
+            <a href="/" class="btn btn-secondary tutorial-back" data-i18n>Back To Main Lobby</a>
+        </div>
+    </div>
+
+    <script src="/client/i18n/i18n.js"></script>
+    <script src="/client/i18n/de.js"></script>
+    <script src="/client/tutorial/loader.js"></script>
+</body>
+</html>

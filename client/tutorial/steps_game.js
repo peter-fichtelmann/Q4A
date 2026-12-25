@@ -1,8 +1,11 @@
-// Game-page tutorial: Section 3 (controls) + Section 4 (rules).
+// Game-page tutorial: controls + startup + rules.
 // Talks to the server's TutorialDirector via {type:'tutorial_step'} messages
 // and listens for tutorial_event messages (success / progress / role_change / ball_added / ball_removed).
 
-import { runSections, clearState, saveState } from './engine.js';
+import {
+    runSections, loadState, clearState, saveState, currentPart, returnToTutorialRoom, askWhatNext, FREE_PLAY,
+} from './engine.js';
+import { COMPLETE } from './parts.js';
 import { clearAll } from './bubble_engine.js';
 import { QUIPS } from './donatella.js';
 import * as A from './anchors.js';
@@ -752,6 +755,40 @@ const sections = [
         ],
     },
     {
+        // the start of every game, from the line-up to "Sticks up!"
+        id: 'startup',
+        steps: [
+            {
+                id: 'startup_lineup',
+                scenario: 'startup_lineup',
+                anchor: () => runnersRect(),
+                quip: QUIPS.surroundings,
+                text: ['Every match starts on this sideline. At the midline:', 'the runners for the volleyball and the dodgeball.'],
+                interaction: 'next',
+                hint: { afterMs: 1, text: "One more player per team starts in the opponents' half, all others in their own." },
+            },
+            {
+                id: 'startup_practice',
+                scenario: 'startup_practice',
+                anchor: () => traineeRect(1.2),
+                quip: QUIPS.stepByStep,
+                text: ['Now for real! The two players starting in the', "opponents' half choose their positions first."],
+                interaction: 'server',
+                progressUpdates: {
+                    remaining: { text: ['Your turn! Pick a spot where the line is green', 'and confirm it.'] },
+                    position_set: { text: ['Good spot, and it is yours now.', 'The others get ready too.'] },
+                    ready_0: { text: ['The referee asks both teams if they are ready.', 'Yours is asked first: answer!'] },
+                    ready_1: { text: ['Now the other team …', 'Get ready to run!'] },
+                    sticks_down: { text: ['Listen to the referee: nobody moves', 'before "Sticks up!".'] },
+                },
+                success: {
+                    text: ['And off they go! From "Sticks up!" on', 'the clock runs and everything counts.'],
+                    quip: QUIPS.meow,
+                },
+            },
+        ],
+    },
+    {
         id: 'rules',
         steps: [
             {
@@ -898,34 +935,6 @@ const sections = [
                 },
             },
             {
-                id: 'startup_lineup',
-                scenario: 'startup_lineup',
-                anchor: () => runnersRect(),
-                quip: QUIPS.surroundings,
-                text: ['Every match starts on this sideline. At the midline:', 'the runners for the volleyball and the dodgeball.'],
-                interaction: 'next',
-                hint: { afterMs: 1, text: "One more player per team starts in the opponents' half, all others in their own." },
-            },
-            {
-                id: 'startup_practice',
-                scenario: 'startup_practice',
-                anchor: () => traineeRect(1.2),
-                quip: QUIPS.stepByStep,
-                text: ['Now for real! The two players starting in the', "opponents' half choose their positions first."],
-                interaction: 'server',
-                progressUpdates: {
-                    remaining: { text: ['Your turn! Pick a spot where the line is green', 'and confirm it.'] },
-                    position_set: { text: ['Good spot, and it is yours now.', 'The others get ready too.'] },
-                    ready_0: { text: ['The referee asks both teams if they are ready.', 'Yours is asked first: answer!'] },
-                    ready_1: { text: ['Now the other team …', 'Get ready to run!'] },
-                    sticks_down: { text: ['Listen to the referee: nobody moves', 'before "Sticks up!".'] },
-                },
-                success: {
-                    text: ['And off they go! From "Sticks up!" on', 'the clock runs and everything counts.'],
-                    quip: QUIPS.meow,
-                },
-            },
-            {
                 id: 'seekers',
                 // Puts the flag seeker phase on pitch and hands the trainee the seeker. The flag
                 // cannot be caught before the flag_catch step asks for it.
@@ -1064,20 +1073,22 @@ const sections = [
                 quip: QUIPS.essentials,
                 text: ['You have earned your headband, trainee.', 'Now go make this lynx proud!'],
                 interaction: 'buttons',
+                onEnter: (ctx) => { ctx.choice = null; },
+                onSkip: (ctx) => { ctx.choice = 'tutorial_room'; },
                 buttons: (ctx, finish) => [
                     {
                         label: '🐾 Free play',
                         onClick: () => {
-                            ctx.sendScenario('free_play');
+                            ctx.choice = FREE_PLAY;
                             finish('done');
                         },
                     },
                     {
-                        label: 'Back to lobby',
+                        label: 'Back to the tutorial room',
                         kind: 'secondary',
                         onClick: () => {
-                            clearState();
-                            window.location.href = '/';
+                            ctx.choice = 'tutorial_room';
+                            finish('done');
                         },
                     },
                 ],
@@ -1098,11 +1109,36 @@ function whenReady(callback) {
     }, 200);
 }
 
+/** A normal match in the tutorial room, without any bubbles. */
+function startFreePlay() {
+    context.onStepEnter({}); // ends the player's eyes view of the camera tour
+    context.setCameraTarget(null);
+    context.sendScenario('free_play');
+    clearState();
+    clearAll();
+}
+
 whenReady(() => {
     const state = A.state();
     context.isTouch = state.isTouchDevice;
     state.gameSocket.addEventListener('message', handleSocketMessage);
-    runSections(sections, context).then((result) => {
+    const partId = currentPart();
+    if ((loadState() || {}).section === FREE_PLAY) {
+        // chosen after a part that is not played on this page
+        startFreePlay();
+        return;
+    }
+    runSections(sections, context).then(async (result) => {
+        if (result === 'finished') {
+            // The graduation card, last step of the rules, asks the same.
+            if ((context.choice || await askWhatNext(partId)) === FREE_PLAY) startFreePlay();
+            else returnToTutorialRoom(partId, true);
+            return;
+        }
+        if (result === 'exit' && partId !== COMPLETE) {
+            returnToTutorialRoom(partId, false);
+            return;
+        }
         // Do not wipe saved progress when we are navigating back to the room page.
         if (result !== 'navigating') {
             clearState();
