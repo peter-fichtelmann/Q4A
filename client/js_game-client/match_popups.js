@@ -67,7 +67,7 @@ const COUNTDOWN_NUMBER_STYLE = 'font-size: 64px; font-weight: 800; line-height: 
 function lobbyButton() {
   const button = document.createElement('button');
   button.id = 'returnToLobbyButton';
-  button.textContent = 'Return to lobby';
+  I18N.mark(button, { text: 'Return to lobby' });
   button.style.cssText = LOBBY_BUTTON_STYLE;
   button.addEventListener('mouseenter', () => { button.style.transform = 'scale(1.05)'; });
   button.addEventListener('mouseleave', () => { button.style.transform = 'scale(1)'; });
@@ -94,7 +94,7 @@ function ensureBox(existing, id, { withLobbyButton = false, withCountdown = fals
   if (withCountdown) {
     const label = document.createElement('div');
     label.className = 'popup-countdown-label';
-    label.textContent = 'Get ready!';
+    I18N.mark(label, { text: 'Get ready!' });
     label.style.cssText = COUNTDOWN_LABEL_STYLE;
     label.hidden = true;
     const number = document.createElement('div');
@@ -132,13 +132,22 @@ export function teamScoreText(gameState, teamIndex) {
   return `${score}${caughtTeam === teamIndex ? '*' : ''}`;
 }
 
-function spokenFinalScore(gameState) {
-  return `Game over! Final score: ${State.teamNames[0]} ${teamScoreText(gameState, 0).replace('*', '')}, `
-    + `${State.teamNames[1]} ${teamScoreText(gameState, 1).replace('*', '')}.`;
+/** `t`: translation function of the spoken language, see speak() in audio.js. */
+function spokenFinalScore(gameState, t) {
+  return t('Game over! Final score: {teamA} {scoreA}, {teamB} {scoreB}.', {
+    teamA: State.teamNames[0],
+    scoreA: teamScoreText(gameState, 0).replace('*', ''),
+    teamB: State.teamNames[1],
+    scoreB: teamScoreText(gameState, 1).replace('*', ''),
+  });
 }
 
 function scoreLine(gameState) {
   return `${State.teamNames[0]} ${teamScoreText(gameState, 0)} - ${teamScoreText(gameState, 1)} ${State.teamNames[1]}`;
+}
+
+function finalScoreLine(gameState) {
+  return I18N.t('Game over! The final score is {score}.', { score: scoreLine(gameState) });
 }
 
 /** Stage both boxes for the current state. Safe to call on every frame. */
@@ -155,9 +164,9 @@ export function updateMatchPopups(gameState) {
   if (isGameOver) {
     if (!gameOverSpoken) {
       gameOverSpoken = true;
-      speak(spokenFinalScore(gameState));
+      speak((t) => spokenFinalScore(gameState, t));
     }
-    setLines(gameOverBox, [`Game over! The final score is ${scoreLine(gameState)}.`]);
+    setLines(gameOverBox, [finalScoreLine(gameState)]);
     gameOverBox.style.opacity = '1';
     gameOverBox.hidden = false;
   } else {
@@ -179,7 +188,7 @@ export function updateMatchPopups(gameState) {
   const half = total / 2;
   const ratio = Number(Config.GAME_TIME_TO_REAL_TIME_RATIO) || 1;
 
-  const lines = [`The flag was caught by ${State.teamNames[caughtTeam]}, but was it a good catch?`];
+  const lines = [I18N.t('The flag was caught by {team}, but was it a good catch?', { team: State.teamNames[caughtTeam] })];
   reviewBox.hidden = false; // the replay measures its canvas
   const replayRunning = runReplay(reviewBox.querySelector('.popup-replay'), remaining / ratio);
   const isVerdict = total > 0 && remaining <= half && !replayRunning;
@@ -193,24 +202,24 @@ export function updateMatchPopups(gameState) {
   // real second regardless of how fast the game clock itself runs.
   let countdownSeconds = null;
   if (isVerdict) {
-    lines.push('The catch is good!');
+    lines.push(I18N.t('The catch is good!'));
     if (!verdictSpoken) {
       verdictSpoken = true;
       if (gameState.is_overtime) {
-        speak('The catch is good! Continuing to overtime.');
+        speak((t) => `${t('The catch is good!')} ${t('Continuing to overtime.')}`);
       } else {
         gameOverSpoken = true;
-        speak(`The catch is good! ${spokenFinalScore(gameState)}`);
+        speak((t) => `${t('The catch is good!')} ${spokenFinalScore(gameState, t)}`);
       }
     }
     if (gameState.is_overtime) {
       const setScore = (gameState.set_score === null || gameState.set_score === undefined)
         ? '-' : gameState.set_score;
-      lines.push(`Continuing to overtime. Set score is ${setScore}. `
-        + `Current score is ${scoreLine(gameState)}.`);
+      lines.push(I18N.t('Continuing to overtime. Set score is {setScore}. Current score is {score}.',
+        { setScore, score: scoreLine(gameState) }));
       countdownSeconds = Math.max(1, Math.ceil(remaining / ratio));
     } else {
-      lines.push(`Game over! The final score is ${scoreLine(gameState)}.`);
+      lines.push(finalScoreLine(gameState));
     }
   }
 

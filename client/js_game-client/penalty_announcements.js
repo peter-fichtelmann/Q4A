@@ -2,7 +2,8 @@
 //
 // `penalty_turnover` (delay of game, stalled volleyball, third dodgeball interference,
 // illegal reset): the rule is drawn at the spot where it happened, in the stalled-countdown
-// style, and a voice says "<rule> - <players> back to hoops, <balls> turnover".
+// style, and a voice says "<rule> - <players> back to hoops, <balls> turnover". Both use the
+// chosen language (I18N).
 // `reset` (first legal reset of a drive): drawn and said as "Reset used".
 // `inbounding` (volleyball out of bounds): the voice calls the inbounding team.
 
@@ -32,39 +33,40 @@ function ruleLabel(rule) {
   return RULE_LABELS[rule] || String(rule || 'Penalty').replace(/_/g, ' ');
 }
 
-/** "volleyball", "volleyball and dodgeball", "volleyball and two dodgeballs", ... */
-function countPhrase(items) {
+/** "volleyball", "volleyball and dodgeball", "volleyball and two dodgeballs", ... in the language of `t`. */
+function countPhrase(items, t) {
   const counts = {};
   for (const item of items || []) counts[item] = (counts[item] || 0) + 1;
   const numberWords = ['', '', 'two', 'three'];
-  const parts = Object.entries(counts).map(([type, n]) => (n === 1 ? type : `${numberWords[n] || n} ${type}s`));
+  const parts = Object.entries(counts).map(([type, n]) => t(n === 1 ? type : `${numberWords[n] || n} ${type}s`));
   if (parts.length <= 1) return parts.join('');
-  return `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
+  return t('{list} and {last}', { list: parts.slice(0, -1).join(', '), last: parts[parts.length - 1] });
 }
 
 /** Handle a `penalty_turnover` message from the server. */
 export function handlePenaltyTurnover(message) {
   const label = ruleLabel(message.rule);
-  active.push({ label, x: Number(message.x) || 0, y: Number(message.y) || 0, startMs: nowMs() });
-  const calls = [];
-  const backToHoops = countPhrase(message.back_to_hoops);
-  if (backToHoops) calls.push(`${backToHoops} back to hoops`);
-  const balls = countPhrase(message.balls);
-  calls.push(balls ? `${balls} turnover` : 'turnover');
-  speak(`${label} - ${calls.join(', ')}`);
+  active.push({ label: I18N.t(label), x: Number(message.x) || 0, y: Number(message.y) || 0, startMs: nowMs() });
+  speak((t) => {
+    const calls = [];
+    const players = countPhrase(message.back_to_hoops, t);
+    if (players) calls.push(t('{players} back to hoops', { players }));
+    const balls = countPhrase(message.balls, t);
+    calls.push(balls ? t('{balls} turnover', { balls }) : t('turnover'));
+    return `${t(label)} - ${calls.join(', ')}`;
+  });
 }
 
 /** Handle a `reset` message: the first legal reset of a drive. */
 export function handleReset(message) {
-  const label = 'Reset used';
-  active.push({ label, x: Number(message.x) || 0, y: Number(message.y) || 0, startMs: nowMs() });
-  speak(label);
+  active.push({ label: I18N.t('Reset used'), x: Number(message.x) || 0, y: Number(message.y) || 0, startMs: nowMs() });
+  speak((t) => t('Reset used'));
 }
 
 /** Handle an `inbounding` message: the volleyball went out of bounds. */
 export function handleInbounding(message) {
   const team = State.teamNames[message.team];
-  if (team) speak(`Inbounding ${team}`);
+  if (team) speak((t) => t('Inbounding {team}', { team }));
 }
 
 /**

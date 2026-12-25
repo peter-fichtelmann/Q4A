@@ -1,4 +1,4 @@
-// Donatella the lynx: quips and image elements (with a placeholder when one fails to load).
+// Donatella the lynx: quips (in English, engine.js translates them) and image elements (with a placeholder when one fails to load).
 
 const AVATAR_SRC = '/client/tutorial/assets/donatella_avatar.png';
 const HERO_SRC = '/client/tutorial/assets/donatella_large.png';
@@ -29,7 +29,7 @@ function placeholder(container, emojiSize) {
 
 function imageWithFallback(container, src, emojiSize) {
     const img = document.createElement('img');
-    img.alt = 'Donatella the lynx coach';
+    img.alt = I18N.t('Donatella the lynx coach');
     img.src = src;
     img.addEventListener('error', () => {
         img.remove();

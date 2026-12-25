@@ -3,60 +3,61 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Quadball - Lobby</title>
+    <title data-i18n>Quadball - Lobby</title>
     <link rel="stylesheet" href="/client/styles.css">
 </head>
 <body>
     <div class="container">
+        <div class="language-toggle"></div>
         <h1>🏐 Q4A - Quadball for All</h1>
-        <h3 class="subtitle">An online Quadball game</h3>
+        <h3 class="subtitle" data-i18n>An online Quadball game</h3>
 
         
         <div class="lobby-section">
-            <h2>Main Lobby</h2>
-            <p class="hint">Create or join a room.</p>
+            <h2 data-i18n>Main Lobby</h2>
+            <p class="hint" data-i18n>Create or join a room.</p>
         </div>
 
         <div class="actions">
-            <button onclick="createRoom()" class="btn btn-primary">Create Room</button>
-            <button onclick="showJoinRoom()" class="btn btn-secondary">Join Room</button>
+            <button onclick="createRoom()" class="btn btn-primary" data-i18n>Create Room</button>
+            <button onclick="showJoinRoom()" class="btn btn-secondary" data-i18n>Join Room</button>
         </div>
 
         <!-- Inline quick-join form that appears when user clicks Join Room -->
         <div id="inlineJoinForm" class="inline-join hidden">
-            <h3>Join a Room</h3>
-            <label for="joinRoomIdInline">Room ID</label>
-            <input type="text" id="joinRoomIdInline" placeholder="Room ID">
+            <h3 data-i18n>Join a Room</h3>
+            <label for="joinRoomIdInline" data-i18n>Room ID</label>
+            <input type="text" id="joinRoomIdInline" placeholder="Room ID" data-i18n-placeholder>
 
 
             <div class="inline-actions">
-                <button onclick="joinRoom()" class="btn btn-primary">Join Room</button>
-                <button onclick="hideInlineJoin()" class="btn btn-secondary">Cancel</button>
+                <button onclick="joinRoom()" class="btn btn-primary" data-i18n>Join Room</button>
+                <button onclick="hideInlineJoin()" class="btn btn-secondary" data-i18n>Cancel</button>
             </div>
         </div>
 
         <div id="roomStatus" class="room-status hidden">
-            <h3>Room Created!</h3>
-            <p>Room ID: <strong id="roomId"></strong>
-               <button onclick="copyRoomId()" class="btn btn-small">Copy Room ID</button>
+            <h3 data-i18n>Room Created!</h3>
+            <p><span data-i18n>Room ID:</span> <strong id="roomId"></strong>
+               <button onclick="copyRoomId()" class="btn btn-small" data-i18n>Copy Room ID</button>
             </p>
-            <p class="hint">Redirecting you to the room lobby...</p>
+            <p class="hint" data-i18n>Redirecting you to the room lobby...</p>
         </div>
 
         <div id="joinRoomModal" class="modal hidden">
             <div class="modal-content">
                 <span class="close" onclick="closeJoinRoom()">&times;</span>
-                <h3>Join a Room</h3>
-                <label for="joinRoomId">Room ID</label>
-                <input type="text" id="joinRoomId" placeholder="Room ID">
+                <h3 data-i18n>Join a Room</h3>
+                <label for="joinRoomId" data-i18n>Room ID</label>
+                <input type="text" id="joinRoomId" placeholder="Room ID" data-i18n-placeholder>
 
                 <!-- Passkey removed; only Room ID is required to join -->
 
                 <!-- Team/Role selection moved to waiting room after join/create -->
 
-                <button onclick="joinRoom()" class="btn btn-primary">Join</button>
+                <button onclick="joinRoom()" class="btn btn-primary" data-i18n>Join</button>
 
-                <h4>Available Rooms:</h4>
+                <h4 data-i18n>Available Rooms:</h4>
                 <div id="availableRooms"></div>
             </div>
         </div>
@@ -64,6 +65,8 @@
         <div id="status" class="status"></div>
     </div>
 
+    <script src="/client/i18n/i18n.js"></script>
+    <script src="/client/i18n/de.js"></script>
     <script src="/client/lobby_client.js"></script>
     <script src="/client/tutorial/loader.js"></script>
 </body>

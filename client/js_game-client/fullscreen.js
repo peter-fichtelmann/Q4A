@@ -45,6 +45,6 @@ export function showPrompt() {
 export function updateButton() {
   const button = State.fullscreen.button;
   if (!button) return;
-  if (State.fullscreen.isFullscreen) { button.innerHTML = '⛷'; button.title = 'Exit Fullscreen'; }
-  else { button.innerHTML = '⛶'; button.title = 'Enter Fullscreen'; }
+  if (State.fullscreen.isFullscreen) { button.innerHTML = '⛷'; I18N.mark(button, { title: 'Exit Fullscreen' }); }
+  else { button.innerHTML = '⛶'; I18N.mark(button, { title: 'Enter Fullscreen' }); }
 }
