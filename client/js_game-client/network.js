@@ -131,6 +131,7 @@ export function handleMessage(message) {
     if (message.throw_charge_full_ticks) State.throwCharge.fullTicks = message.throw_charge_full_ticks;
     if (Array.isArray(message.team_names)) State.teamNames = message.team_names;
     State.humanNames = message.human_names || {};
+    State.looks = message.looks || {};
     rememberServerUpdateTime();
     try { resizeCanvasToFit(); } catch (e) {}
     applySavedViewMode();

@@ -7,7 +7,7 @@
 import * as THREE from './three.js';
 import { Config } from '../config.js';
 import { State } from '../state.js';
-import { createHead } from './faces.js';
+import { createHead, createLook, lookSeed } from './faces.js';
 import { teamLetter, roleName, isDodgeball, isHeld } from '../palette.js';
 
 const FLAG_RUNNER_ID = '__flag_runner__';
@@ -157,19 +157,6 @@ function bodyMaterial(colour, ghost) {
     materialCache.set(colour, entry);
   }
   return ghost ? entry.ghost : entry.solid;
-}
-
-/** 32 bit hash (FNV-1a, then mixed: ids that differ in one character share nothing). */
-function hashString(s) {
-  let h = 2166136261;
-  for (let i = 0; i < s.length; i++) {
-    h ^= s.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  h = Math.imul(h ^ (h >>> 16), 0x85ebca6b);
-  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
-  h ^= h >>> 16;
-  return h >>> 0;
 }
 
 function flatMaterial(order) {
@@ -451,12 +438,14 @@ function applyLook(figure, player, frame, isFlagRunner) {
   }
   const id = String(player.id !== undefined ? player.id : FLAG_RUNNER_ID);
   if (figure.styledId !== id) {
-    // With the room: seekers and the flag runner have the same ids in every match.
-    const h = hashString(`${State.roomId}:${id}`);
+    // Seekers and the flag runner have no entry: they cannot be edited in the game room.
+    const chosen = State.looks[id];
+    const h = lookSeed(State.roomId, chosen ? chosen.key : id);
+    const look = createLook(h, chosen && chosen.appearance);
     figure.seed = h || 1;
     figure.stickSide = h % 5 === 0 ? -1 : 1; // most throw with the right hand
-    figure.face.setPlayer(h);
-    figure.skinColour = figure.face.skin;
+    figure.face.setLook(look);
+    figure.skinColour = look.skin;
   }
   const ghostChanged = figure.ghost !== ghost;
   if (!ghostChanged && figure.styledId === id && figure.jerseyColour === jersey

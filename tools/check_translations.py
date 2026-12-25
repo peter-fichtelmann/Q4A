@@ -35,6 +35,7 @@ STRINGS_IN_BRACKETS_RE = re.compile(rf"\[\s*((?:{STRING})(?:\s*,\s*(?:{STRING}))
 # Tables whose string values are all shown to the player: file -> names of the constants.
 TABLES = {
     "room_client.js": ["STARTUP_ROLE_LABELS", "STARTUP_ROLE_TITLES"],
+    "appearance_editor.js": ["GROUP_LABELS", "FEATURE_LABELS", "CHOICE_LABELS", "OPTION_LABELS"],
     "js_game-client/startup.js": ["CALLS", "READY_QUESTIONS", "POSITION_TEXTS", "WAITING_TEXTS", "ROLE_TEXTS"],
     "js_game-client/settings.js": ["VIEW_NAMES"],
     "js_game-client/player_switch.js": ["REASON_MESSAGES"],

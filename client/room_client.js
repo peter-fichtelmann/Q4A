@@ -36,6 +36,9 @@ const STARTUP_ROLE_TITLES = {
     offensive: "Starts the game in the half of the opponents. One player per team: switch it on for someone else to change it.",
 };
 
+// Slot id -> edited look of its computer player; people have theirs as `appearance` in roomPlayers.
+let slotAppearances = {};
+
 function getRequiredParams() {
     const params = new URLSearchParams(window.location.search);
     const roomId = params.get('room_id');
@@ -114,6 +117,7 @@ function renderRoomHeader() {
 /** Store and draw the room state in a server message; the tutorial listens to 'q4a:room_state'. */
 function applyRoomState(message) {
     const { team_names: names, cpu_skill: skill, startup_roles: roles, startup_time_limit: timeLimit } = message;
+    slotAppearances = message.slot_appearances || {};
     const players = message.players || [];
     const slots = message.slots || {};
     roomPlayers = players;
@@ -256,6 +260,7 @@ function buildSlotElement(slotId, playersById) {
     label.className = 'slot-label';
     label.textContent = formatSlotLabel(slotId);
     wrapper.appendChild(label);
+    wrapper.appendChild(buildAppearanceButton(slotId));
 
     const assignedPlayerId = roomSlots[slotId];
     if (assignedPlayerId && playersById[assignedPlayerId]) {
@@ -270,6 +275,58 @@ function buildSlotElement(slotId, playersById) {
     const switches = buildStartupSwitches(slotId);
     if (switches) wrapper.appendChild(switches);
     return wrapper;
+}
+
+// --- Appearance popup (pen of a slot, appearance_editor.js) ---
+
+/**
+ * The pen of a slot. Everyone may edit their own look, which stays with them when they change
+ * position, and those of the computer players on the free positions.
+ */
+function buildAppearanceButton(slotId) {
+    const occupant = roomSlots[slotId];
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'appearance-btn';
+    button.textContent = '\u270E\uFE0E'; // pen, as text and not as an emoji
+    button.disabled = Boolean(occupant) && occupant !== currentPlayerId;
+    button.title = appearanceTitle(slotId);
+    button.setAttribute('aria-label', `${button.title} (${formatSlotLabel(slotId)})`);
+    button.addEventListener('click', () => openAppearancePopup(slotId));
+    return button;
+}
+
+function appearanceTitle(slotId) {
+    const occupant = roomSlots[slotId];
+    if (!occupant) return I18N.t("Edit the computer player's appearance");
+    if (occupant === currentPlayerId) return I18N.t('Edit your appearance');
+    return I18N.t('Only the players themselves can change their appearance');
+}
+
+async function openAppearancePopup(slotId) {
+    try {
+        const editor = await import('/client/appearance_editor.js');
+        const own = roomSlots[slotId] === currentPlayerId;
+        const me = roomPlayers.find((p) => p.id === currentPlayerId);
+        const teams = (window.CLIENT_COLORS || {}).teams || {};
+        editor.openAppearanceEditor({
+            player: {
+                roomId: currentRoom,
+                // the same key as GameRoom.build_looks(), so that the game shows the same head
+                key: own ? currentPlayerId : slotId,
+                appearance: (own ? me && me.appearance : slotAppearances[slotId]) || null,
+            },
+            colours: {
+                band: getRoleColor(getRoleForSlot(slotId)),
+                jersey: slotId.startsWith('team_a_') ? teams.a : teams.b,
+            },
+            title: appearanceTitle(slotId),
+            onSave: (appearance) => updateAppearance(slotId, appearance),
+        });
+    } catch (error) {
+        console.error('Appearance popup failed', error);
+        updateStatus('The appearance cannot be edited: this browser does not show 3D graphics.', 'error');
+    }
 }
 
 /**
@@ -597,6 +654,19 @@ function updateStartupRole(slotId, role) {
         player_id: currentPlayerId,
         slot: slotId,
         startup_role: role
+    }));
+}
+
+/** Set the look of the player in a slot, null for the random one. */
+function updateAppearance(slotId, appearance) {
+    if (!currentRoom || !currentPlayerId || !lobbySocket) return;
+
+    lobbySocket.send(JSON.stringify({
+        type: 'set_appearance',
+        room_id: currentRoom,
+        player_id: currentPlayerId,
+        slot: slotId,
+        appearance
     }));
 }
 
