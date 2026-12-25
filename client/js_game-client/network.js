@@ -14,6 +14,7 @@ import { handlePenaltyTurnover, handleInbounding, handleReset } from './penalty_
 import { applySavedViewMode } from './view.js';
 import { ensureViewButtons } from './view_buttons.js';
 import { recordState } from './catch_replay.js';
+import { handleStartup } from './startup.js';
 
 function getNowMs() {
   return (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
@@ -140,12 +141,15 @@ export function handleMessage(message) {
     ensureSettingsButton();
     ensureViewButtons();
     if (message.paused) applyPauseState(message.paused);
+    if (message.startup) handleStartup(message.startup, { joining: true });
     // Baseline only, so joining a running game does not replay its goals.
     Audio.noteScore(State.gameState && State.gameState.score);
     Audio.noteKnockouts(State.gameState && State.gameState.players);
   } else if (message.type === 'penalty_turnover') {
     Audio.notePenaltyTurnover(message.rule);
     handlePenaltyTurnover(message);
+  } else if (message.type === 'startup') {
+    handleStartup(message);
   } else if (message.type === 'inbounding') {
     handleInbounding(message);
   } else if (message.type === 'reset') {

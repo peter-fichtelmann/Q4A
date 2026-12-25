@@ -101,6 +101,14 @@ class Config:
     BEAT_ATTEMPT_TIME_LIMIT = 6 # game seconds ball has time to beat player before potential third dodgeball interference
     
     VOLLEYBALL_RUNNER_STARTING_Y = 8.25 # y of the dodgeball that starts on the midline (the volleyball starts in the pitch centre)
+    # Startup of a game (GameStartup), in real seconds and m
+    STARTUP_TIME_LIMIT = 20 # to choose the starting position and to confirm being ready; default of a new room, None: no limit
+    STARTUP_TIME_LIMIT_RANGE = (5, 120) # what the room creator can choose
+    STARTUP_CALL_INTERVAL = 2.0 # between "Sticks down!", "Ready!" and "Sticks up!"
+    STARTUP_RUNNER_ZONE_X = 2.0 # the starting runner zone and the volleyball runner starting line reach this far from the midline to both sides
+    STARTUP_RUNNER_MIDLINE_DISTANCE = 0.5 # inside shoulder of a designated runner to the midline
+    STARTUP_KEEPER_LINE_DISTANCE = 1.5 # player starting in the opponents' half to the keeper zone line
+    STARTUP_OPPONENT_DISTANCE = 1.0 # between opponents on the starting sideline, shoulder to shoulder
     SEEKER_FLOOR_SECONDS = 20 * 60  # 20 minutes game time before seeker can enter
     FLAG_RUNNER_FLOOR_SECONDS = 19 * 60  # 19 minutes game time before flag runner can enter
     FLAG_RUNNER_RADIUS = PLAYER_RADIUS

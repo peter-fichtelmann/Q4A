@@ -67,7 +67,7 @@ You should see output indicating the server is running. The game will be availab
 #### Step 5: Play the Game
 1. Open your web browser
 2. Go to `http://localhost:8000`
-3. Create a room, drag your player to a team and position in the room lobby, and start the game! Others join with your room ID; the computer plays the free positions.
+3. Create a room, drag your player to a team and position in the room lobby, and start the game! Choose your starting position on the sideline and confirm that you are ready. Others join with your room ID; the computer plays the free positions.
 4. New to quadball? Click **Play the Tutorial** in the main lobby — Donatella will guide you through the rules step by step.
 
 ### Stopping the Server
@@ -81,6 +81,7 @@ Press `Ctrl+C` in the terminal where the server is running to stop it.
 | Throw (with a ball) | hold `Space` or the left mouse button to charge, release to throw | hold on the rest of the pitch, lift to throw |
 | Tackle (without a ball) | press `Space` or the left mouse button, hold to keep tackling | tap on the rest of the pitch, hold to keep tackling |
 | Claim the third dodgeball | `C` or the CLAIM button | CLAIM button |
+| Before the game: confirm your starting position, or that you are ready | `Space` or the left mouse button | tap on the rest of the pitch |
 | Switch to a computer-controlled teammate, same position | `Q` or `⇆` | `⇆` |
 | Switch to the next position | `E` or `⇅` | `⇅` |
 | Switch the camera: top-down view, 3D broadcast camera, 3D view through a player's eyes | `V` or `🎥` | `🎥` |
@@ -97,6 +98,7 @@ The settings menu has the language, the volume, the throw assist (turns your thr
 
 ## Features
 
+- **Start of the game** by the rulebook: line-up on the sideline, starting positions chosen in rule order (green where allowed, red where not), both teams asked if they are ready, then "Sticks down!", "Ready!" and "Sticks up!" with a whistle. Who runs for the volleyball and the dodgeball and who starts in the opponents' half is set with switches in the room lobby. False starts are not possible.
 - **Rules and physics**
 	- Movement with acceleration and deceleration, player collisions and tackles
 	- Volleyball: passing, charged throws, interceptions, goals and inbounding
@@ -107,7 +109,8 @@ The settings menu has the language, the volume, the throw assist (turns your thr
 - **Computer players** fill every position without a human, with tactics for attack, defence, beaters and seekers. Each team can be set to low, medium or high skill.
 - **Rooms**: create a room and share its ID, drag your player to a team and position or to the spectators, and name your player and team. Names are checked for foul language.
 - **Interactive tutorial** with Donatella as your guide, from the first steps to the third-dodgeball rules.
-- **English and German**, switched in the main lobby, the room lobby or the settings menu; each player has their own language. The referee speaks it too if the browser has a voice for it, otherwise English.
+- **Game room settings** (`⚙` on the left of the room lobby): your language, and the time limit for choosing a starting position and being ready (20 seconds; the room creator can change it or switch it off).
+- **English and German**, switched in the main lobby, the game room settings or the settings menu; each player has their own language. The referee speaks it too if the browser has a voice for it, otherwise English.
 - **Browser client** for PC and mobile, with a top-down view, an optional 3D broadcast camera and a 3D view through a player's eyes, crowd sounds and spoken referee calls.
 
 Game time runs three times as fast as real time (`Config.GAME_TIME_TO_REAL_TIME_RATIO`).
@@ -161,6 +164,7 @@ The message types are listed in the docstrings of the two WebSocket handlers in 
 - `core/` — game state and rules
 	- `entities.py` — `Player`, `VolleyBall`, `DodgeBall`, `FlagRunner`, `Hoop`, `Vector2`, ...
 	- `game_state.py` — `GameState` with all entities of a game and helper functions
+	- `game_startup.py` — the line-up before the game until "Sticks up!"
 	- `game_logic/` — the rules, split by topic and run by `game_logic.py` in each frame
 		- `basic_logic.py` — movement of players and balls
 		- `boundary_logic.py` — pitch boundaries and hoop blockage
@@ -185,7 +189,7 @@ The message types are listed in the docstrings of the two WebSocket handlers in 
 - `tools/` — scripts for development (see below)
 - `client/` — browser client, served at `/client`; plain JavaScript without a build step
 	- `lobby.html` / `lobby_client.js` — main lobby: create or join a room, start the tutorial
-	- `room.html` / `room_client.js` — room lobby: teams, positions, names and computer skill
+	- `room.html` / `room_client.js` — room lobby: teams, positions, names, computer skill, starting roles and room settings
 	- `game.html` — game page, loads `js_game-client/main.js`
 	- `styles.css`, `client_palette.js` — shared styles and colors
 	- `i18n/` — languages: `i18n.js` looks up the texts, `de.js` has the German ones
@@ -200,6 +204,7 @@ The message types are listed in the docstrings of the two WebSocket handlers in 
 		- `broadcast/` — the 3D views: broadcast camera and player's eyes (three.js)
 		- `audio.js` — crowd sounds, referee voice, volume
 		- `penalty_announcements.js`, `match_popups.js` — referee calls, flag catch and game over boxes
+		- `startup.js` — box, referee calls and whistle of the line-up before the game
 		- `catch_replay.js` — slow motion replay of a flag catch in its box
 		- `claim.js`, `player_switch.js`, `settings.js`, `fullscreen.js` — buttons and the settings menu
 		- `config.js`, `palette.js`, `viewport.js`, `utils.js` — sizes, colors, canvas size, helpers

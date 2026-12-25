@@ -1191,7 +1191,8 @@ export function updateFigure(figure, player, frame, isFlagRunner, ctx) {
   const pos = player.position || player.pos || player;
   figure.root.position.set(pos.x, 0, pos.y);
   if (!figure.headingSet) {
-    figure.yaw = pos.x < Config.PITCH_LENGTH / 2 ? Math.PI / 2 : -Math.PI / 2;
+    // toward the opponents' half, at the starting sideline into the pitch
+    figure.yaw = frame.liningUp ? 0 : (pos.x < Config.PITCH_LENGTH / 2 ? Math.PI / 2 : -Math.PI / 2);
     figure.headingSet = true;
   }
   figure.idle = (figure.idle + dt) % 1000;

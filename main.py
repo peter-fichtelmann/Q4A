@@ -26,6 +26,7 @@ from collections import deque
 from core.game_state import GameState
 from core.entities import Player, VolleyBall, DodgeBall, Vector2, PlayerRole, BallType, Hoop, FlagRunner
 from core.game_logic.game_logic import GameLogic
+from core.game_startup import GameStartup
 from computer_player.computer_player import ComputerPlayer, RandomComputerPlayer
 from computer_player.computer_player_orchestrator import ComputerPlayerOrchestrator
 from computer_player.computer_player_utility.interception_calculator import InterceptionCalculator
@@ -65,6 +66,15 @@ DEFAULT_TEAM_NAMES = ("Team A", "Team B")
 MAX_PLAYER_NAME_LENGTH = 32
 MAX_TEAM_NAME_LENGTH = 24
 LANGUAGE_POLICY_ERROR = "That name goes against our language policy: foul language, slurs and hate symbols are not allowed. Please choose another one."
+
+
+# Startup role -> positions that can take it: the designated runners, and the player starting in the
+# opponents' half. Every team has one player per role.
+STARTUP_ROLE_POSITIONS = {
+    "volleyball_runner": ("chaser", "keeper"),
+    "dodgeball_runner": ("beater",),
+    "offensive": ("chaser", "keeper"),
+}
 
 
 def validate_display_name(raw, max_length: int) -> tuple[Optional[str], Optional[dict]]:
@@ -146,6 +156,22 @@ class GameRoom:
         # Skill level of the computer players of team 0 and team 1 (a key of
         # skill_kwargs['levels']), set in the room lobby, also while a game runs.
         self.cpu_skill: List[str] = [Config.COMPUTER_PLAYER_DEFAULT_SKILL] * 2
+        # Slot of each startup role (STARTUP_ROLE_POSITIONS) for team 0 and team 1, set in the room lobby.
+        self.startup_roles: List[Dict[str, str]] = [
+            {
+                "volleyball_runner": self._slot_id(team_label, "keeper", 1),
+                "dodgeball_runner": self._slot_id(team_label, "beater", 1),
+                "offensive": self._slot_id(team_label, "chaser", 3),
+            }
+            for team_label in ("team_a", "team_b")
+        ]
+        # Real seconds to choose a starting position and to confirm being ready, None: no limit.
+        self.startup_time_limit: Optional[int] = Config.STARTUP_TIME_LIMIT
+        # Line-up before the game runs (GameStartup); None before the start and in tutorial rooms
+        # outside the step that explains it.
+        self.startup: Optional[GameStartup] = None
+        # Last `startup` message broadcast, to send a new one only when it changes.
+        self.last_startup_message: Optional[dict] = None
 
         # Game state for this room
         self.game_state = GameState()
@@ -273,6 +299,85 @@ class GameRoom:
             for i in range(1, int(n_right) + 1):
                 slots[self._slot_id("team_b", role, i)] = None
         return slots
+
+    def set_startup_role(self, slot_id: str, startup_role: str) -> tuple[bool, str]:
+        """
+        Give a startup role (a key of STARTUP_ROLE_POSITIONS) to the player of a slot instead of the one who has it.
+
+        Every team has exactly one slot per role and a slot has at most one role: if this slot had
+        another one, the two slots swap. Returns (success, reason) like set_player_slot.
+        """
+        if slot_id not in self.slot_assignments:
+            return False, "Invalid slot"
+        _, team_label, position, _ = slot_id.split("_")
+        if position not in STARTUP_ROLE_POSITIONS.get(startup_role, ()):
+            return False, "This position cannot take that starting role"
+        roles = self.startup_roles[0 if team_label == "a" else 1]
+        previous_slot = roles[startup_role]
+        for other_role, other_slot in roles.items():
+            if other_slot == slot_id:
+                roles[other_role] = previous_slot
+        roles[startup_role] = slot_id
+        return True, "ok"
+
+    def entity_by_slot(self) -> Dict[str, str]:
+        """Slot id -> id of the player on the pitch: the human in the slot, else the next computer player of its team and position."""
+        cpu_ids = list(self.cpu_player_ids)
+        entities: Dict[str, str] = {}
+        for slot_id, player_id in self.slot_assignments.items():
+            if player_id is None:
+                _, team_label, position, _ = slot_id.split("_")
+                team = 0 if team_label == "a" else 1
+                player_id = next((pid for pid in cpu_ids if self.players[pid]["team"] == team and self.players[pid]["role"] == position), None)
+                if player_id is None:
+                    continue
+                cpu_ids.remove(player_id)
+            entities[slot_id] = player_id
+        return entities
+
+    def create_startup(self, roles: List[Dict[str, str]], time_limit: Optional[float]) -> None:
+        """Line the players up for the start of the game. `roles`: startup role -> player id, for team 0 and team 1."""
+        self.last_startup_message = None
+        self.startup = GameStartup(
+            self.game_logic,
+            volleyball_runners={team: roles[team]["volleyball_runner"] for team in (0, 1)},
+            dodgeball_runners={team: roles[team]["dodgeball_runner"] for team in (0, 1)},
+            offensive_players={team: roles[team]["offensive"] for team in (0, 1)},
+            time_limit=time_limit,
+            runner_line_y=Config.VOLLEYBALL_RUNNER_STARTING_Y,
+            runner_zone_x=Config.STARTUP_RUNNER_ZONE_X,
+            runner_midline_distance=Config.STARTUP_RUNNER_MIDLINE_DISTANCE,
+            keeper_line_distance=Config.STARTUP_KEEPER_LINE_DISTANCE,
+            opponent_distance=Config.STARTUP_OPPONENT_DISTANCE,
+            call_interval=Config.STARTUP_CALL_INTERVAL,
+        )
+
+    def is_starting_up(self) -> bool:
+        """True while the players line up and the game does not run yet."""
+        return self.startup is not None and self.startup.is_active
+
+    def update_startup(self, dt_game: float, dt_real: float) -> Optional[dict]:
+        """Advance the startup by one tick. Returns the `startup` message if it changed, else None."""
+        connected = set(self.game_client_player_ids.values())
+        human_ids = set(self.controlled_player_by_player.values())
+        connected_ids = {entity_id for pid, entity_id in self.controlled_player_by_player.items() if pid in connected}
+        self.startup.update(dt_game, dt_real, human_ids, connected_ids)
+        message = self.startup.message()
+        if message == self.last_startup_message:
+            return None
+        self.last_startup_message = message
+        return message
+
+    def lobby_state(self) -> dict:
+        """What the room lobby shows; part of every message that brings or changes it."""
+        return {
+            "players": self.lobby_players(),
+            "slots": self.slot_assignments,
+            "team_names": self.team_names,
+            "cpu_skill": self.cpu_skill,
+            "startup_roles": self.startup_roles,
+            "startup_time_limit": self.startup_time_limit,
+        }
 
     def lobby_players(self) -> List[Dict]:
         """Players shown in the room lobby: humans only, never the CPU fillers."""
@@ -691,7 +796,7 @@ async def websocket_lobby(websocket: WebSocket):
 
     Client messages (`type`): create_room, create_tutorial_room, list_rooms, join_room,
     attach_room_lobby (the room page reattaches after navigating), set_room_slot, update_player,
-    update_team_name, set_cpu_skill, start_game.
+    update_team_name, set_cpu_skill, set_startup_role, set_room_settings, start_game.
 
     Server messages: room_created, rooms_list, join_successful / join_failed,
     attach_successful / attach_failed, start_successful / start_failed, update_failed, and
@@ -747,10 +852,7 @@ async def websocket_lobby(websocket: WebSocket):
                     "room_id": room_id,
                     "passkey": passkey,
                     "player_id": creator_player_id,
-                    "players": room.lobby_players(),
-                    "slots": room.slot_assignments,
-                    "team_names": room.team_names,
-                    "cpu_skill": room.cpu_skill,
+                    **room.lobby_state(),
                     "tutorial": room.is_tutorial,
                 })
             
@@ -785,19 +887,13 @@ async def websocket_lobby(websocket: WebSocket):
                         "type": "join_successful",
                         "room_id": room_id,
                         "player_id": player_id,
-                        "players": room.lobby_players(),
-                        "slots": room.slot_assignments,
-                        "team_names": room.team_names,
-                        "cpu_skill": room.cpu_skill,
+                        **room.lobby_state(),
                     })
                     # Notify other lobby connections in the room about the new player
                     await broadcast_lobby(room, {
                         "type": "players_updated",
                         "room_id": room_id,
-                        "players": room.lobby_players(),
-                        "slots": room.slot_assignments,
-                        "team_names": room.team_names,
-                        "cpu_skill": room.cpu_skill,
+                        **room.lobby_state(),
                     })
                 else:
                     await websocket.send_json({
@@ -827,10 +923,7 @@ async def websocket_lobby(websocket: WebSocket):
                     "room_id": room_id,
                     "player_id": player_id,
                     "is_creator": player_id == getattr(room, "creator_player_id", None),
-                    "players": room.lobby_players(),
-                    "slots": room.slot_assignments,
-                    "team_names": room.team_names,
-                    "cpu_skill": room.cpu_skill,
+                    **room.lobby_state(),
                 })
 
             elif message_type == "set_room_slot":
@@ -861,10 +954,7 @@ async def websocket_lobby(websocket: WebSocket):
                 await broadcast_lobby(room, {
                     "type": "players_updated",
                     "room_id": room_id,
-                    "players": room.lobby_players(),
-                    "slots": room.slot_assignments,
-                    "team_names": room.team_names,
-                    "cpu_skill": room.cpu_skill,
+                    **room.lobby_state(),
                 })
 
                 if room.game_started:
@@ -954,10 +1044,7 @@ async def websocket_lobby(websocket: WebSocket):
                         await broadcast_lobby(room, {
                             "type": "players_updated",
                             "room_id": room_id,
-                            "players": room.lobby_players(),
-                            "slots": room.slot_assignments,
-                            "team_names": room.team_names,
-                            "cpu_skill": room.cpu_skill,
+                            **room.lobby_state(),
                         })
 
             elif message_type == "update_team_name":
@@ -984,10 +1071,7 @@ async def websocket_lobby(websocket: WebSocket):
                 await broadcast_lobby(room, {
                     "type": "players_updated",
                     "room_id": room_id,
-                    "players": room.lobby_players(),
-                    "slots": room.slot_assignments,
-                    "team_names": room.team_names,
-                    "cpu_skill": room.cpu_skill,
+                    **room.lobby_state(),
                 })
                 if room.game_started:
                     await broadcast_to_room(room, {"type": "team_names", "team_names": room.team_names})
@@ -1021,10 +1105,43 @@ async def websocket_lobby(websocket: WebSocket):
                 await broadcast_lobby(room, {
                     "type": "players_updated",
                     "room_id": room_id,
-                    "players": room.lobby_players(),
-                    "slots": room.slot_assignments,
-                    "team_names": room.team_names,
-                    "cpu_skill": room.cpu_skill,
+                    **room.lobby_state(),
+                })
+
+            elif message_type in ("set_startup_role", "set_room_settings"):
+                # Who starts where (anyone in the room, for either team) and the time limit of the
+                # startup (room creator only), both until the game starts.
+                room_id = message.get("room_id")
+                player_id = message.get("player_id")
+                room = lobby_manager.get_room(room_id)
+
+                if not room:
+                    await websocket.send_json({"type": "update_failed", "error": "Room not found"})
+                    continue
+                success, reason = True, "ok"
+                if player_id not in room.players:
+                    success, reason = False, "Player not found in room"
+                elif room.game_started:
+                    success, reason = False, "The game has already started"
+                elif message_type == "set_startup_role":
+                    success, reason = room.set_startup_role(str(message.get("slot")), str(message.get("startup_role")))
+                elif player_id != room.creator_player_id:
+                    success, reason = False, "Only the room creator can change the time limit"
+                else:
+                    time_limit = message.get("startup_time_limit")
+                    low, high = Config.STARTUP_TIME_LIMIT_RANGE
+                    if time_limit is None or (type(time_limit) is int and low <= time_limit <= high):
+                        room.startup_time_limit = time_limit
+                    else:
+                        success, reason = False, "Invalid time limit"
+                if not success:
+                    await websocket.send_json({"type": "update_failed", "error": reason, "field": message_type})
+                    continue
+
+                await broadcast_lobby(room, {
+                    "type": "players_updated",
+                    "room_id": room_id,
+                    **room.lobby_state(),
                 })
 
             elif message_type == "start_game":
@@ -1191,6 +1308,15 @@ async def websocket_lobby(websocket: WebSocket):
                         **Config.COMPUTER_PLAYER_KWARGS
                     )
 
+                    # The players line up first; the game loop starts the game after that. The tutorial
+                    # stages its own scenes.
+                    if not room.is_tutorial:
+                        entities = room.entity_by_slot()
+                        room.create_startup(
+                            [{role: entities[slot] for role, slot in roles.items()} for roles in room.startup_roles],
+                            room.startup_time_limit,
+                        )
+
                     # Broadcast start to all lobby connections in the room so every client
                     # receives their assigned player_id (if any) and can open the game page.
                     try:
@@ -1270,7 +1396,9 @@ async def websocket_game(websocket: WebSocket, room_id: str, player_id: str):
 
     Server messages: initial_state once, then a binary state update per game tick (layout in
     broadcast_to_room). JSON in between: game_paused, human_names, team_names, controlled_player,
-    switch_player_failed, the referee calls penalty_turnover, inbounding and reset, and tutorial_event.
+    switch_player_failed, startup (GameStartup.message, while the players line up), the referee calls
+    penalty_turnover, inbounding and reset, and tutorial_event. During the startup, throw_start
+    confirms the starting position or being ready.
     """
     await websocket.accept()
 
@@ -1306,6 +1434,8 @@ async def websocket_game(websocket: WebSocket, room_id: str, player_id: str):
                 "paused": room.pause_state_message(),
                 "team_names": room.team_names,
                 "human_names": room.human_names(),
+                # the line-up before the game, None once it runs
+                "startup": room.startup.message() if room.is_starting_up() else None,
                 # charge bars of a throw at full strength (one per tick)
                 "throw_charge_full_ticks": room.game_state.throw_charge_full_ticks,
                 # send the fixed game tick duration once so the client can extrapolate between updates
@@ -1377,6 +1507,11 @@ async def websocket_game(websocket: WebSocket, room_id: str, player_id: str):
                     room.game_logic.process_action_logic.stop_holding_tackle(controlled_player_id)
 
                 if room.paused and message_type in ("player_input", "throw_start", "throw_end", "claim", "switch_player"):
+                    continue
+
+                if room.is_starting_up() and message_type in ("throw_start", "claim"):
+                    if message_type == "throw_start":
+                        room.startup.confirm(controlled_player_id)
                     continue
 
                 if message_type == "player_input":
@@ -1775,6 +1910,14 @@ async def broadcast_to_room(room: GameRoom, message: dict):
     for client_id in disconnected:
         _drop_game_client(room, client_id)
 
+async def broadcast_human_names(room: GameRoom):
+    """Tell the clients who steers whom, if that changed since the last call."""
+    human_names = room.human_names()
+    if human_names != room.last_human_names:
+        room.last_human_names = human_names
+        await broadcast_to_room(room, {"type": "human_names", "human_names": human_names})
+
+
 @app.on_event("startup")
 async def startup_event():
     """Start the game loop shared by all rooms and load the name filter in the background"""
@@ -1845,6 +1988,7 @@ async def game_loop_manager():
     """
     The one game loop of the server: advances every started, unpaused room by one tick, at most Config.FPS times per real second.
 
+    While the players of a room line up (GameRoom.startup), only the tutorial director, the startup and the state broadcast run.
     Per room and tick: tutorial director, game logic, referee calls, computer players (every
     COMPUTER_PLAYER_TICK_RATE ticks), logs, state broadcast. The logic and the computer players run in
     the event loop, so slow ticks delay all rooms. Every 100 ticks the timings are printed: the averages
@@ -1895,6 +2039,15 @@ async def game_loop_manager():
                     except Exception:
                         logger.exception('Tutorial director tick failed for room=%s', room.room_id)
 
+                # While the players line up, neither the game nor its clock and logs run
+                if room.is_starting_up():
+                    startup_message = room.update_startup(clock_tick_game, clock_tick)
+                    if startup_message is not None:
+                        await broadcast_to_room(room, startup_message)
+                    await broadcast_human_names(room)
+                    await broadcast_to_room(room, {"type": "state_update"})
+                    continue
+
                 # Update game logic
                 game_logic_start = time.monotonic()
                 room.game_logic.update(clock_tick_game)
@@ -1944,10 +2097,7 @@ async def game_loop_manager():
                 except Exception:
                     logger.exception('Failed to log game_state snapshot for room=%s', room.room_id)
 
-                human_names = room.human_names()
-                if human_names != room.last_human_names:
-                    room.last_human_names = human_names
-                    await broadcast_to_room(room, {"type": "human_names", "human_names": human_names})
+                await broadcast_human_names(room)
 
                 # Broadcast state
                 await broadcast_to_room(room, {

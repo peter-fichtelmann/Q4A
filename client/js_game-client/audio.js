@@ -26,6 +26,8 @@ const EVENT_SOUNDS = [
 
 const ATMOSPHERE_VOLUME = 0.5;
 const EVENT_VOLUME = 1.0;
+const WHISTLE_VOLUME = 0.5;
+const WHISTLE_SECONDS = 0.55;
 const CROSSFADE_LEAD_SECONDS = 1.5;
 const BEAT_SWELL_FACTOR = 1.75;
 const BEAT_SWELL_FADE_MS = 1000;
@@ -186,6 +188,51 @@ export function playScoreSound() {
   toPromise(element.play()).catch(() => {});
 }
 
+let whistleContext = null;
+
+/** One short blast of the referee's whistle, at the player's master volume. Synthesised, there is no recording. */
+export function playWhistle() {
+  const ContextClass = window.AudioContext || window.webkitAudioContext;
+  if (muted || !ContextClass) return;
+  if (!whistleContext) whistleContext = new ContextClass();
+  whistleContext.resume().catch(() => {});
+  const ctx = whistleContext;
+  const start = ctx.currentTime + 0.02;
+  const end = start + WHISTLE_SECONDS;
+
+  const out = ctx.createGain();
+  out.gain.setValueAtTime(0, start);
+  out.gain.linearRampToValueAtTime(WHISTLE_VOLUME * masterVolume, start + 0.02);
+  out.gain.setValueAtTime(WHISTLE_VOLUME * masterVolume, end - 0.06);
+  out.gain.linearRampToValueAtTime(0, end);
+  out.connect(ctx.destination);
+
+  // The pea in the whistle makes the tone flutter in loudness and pitch.
+  const flutter = ctx.createGain();
+  flutter.gain.value = 0.65;
+  flutter.connect(out);
+  const pea = ctx.createOscillator();
+  pea.frequency.value = 34;
+  const loudness = ctx.createGain();
+  loudness.gain.value = 0.35;
+  const pitchDepth = ctx.createGain();
+  pitchDepth.gain.value = 60;
+  pea.connect(loudness).connect(flutter.gain);
+  pea.connect(pitchDepth);
+
+  const sources = [pea];
+  for (const [frequency, level] of [[2850, 0.6], [3080, 0.4], [5700, 0.1]]) {
+    const tone = ctx.createOscillator();
+    tone.frequency.value = frequency;
+    pitchDepth.connect(tone.frequency);
+    const gain = ctx.createGain();
+    gain.gain.value = level;
+    tone.connect(gain).connect(flutter);
+    sources.push(tone);
+  }
+  for (const source of sources) { source.start(start); source.stop(end); }
+}
+
 /**
  * Fire the goal sound whenever the score went up.
  *
@@ -268,15 +315,21 @@ function pickVoice(gender, language) {
   return { voice: voices[0] || null, pitch: FALLBACK_PITCH[gender] };
 }
 
-/**
- * Speak in a randomly chosen male or female voice, unless muted. `buildText` gets the translation
- * function t(english, params) of the language that is spoken and returns the text.
- */
-export function speak(buildText) {
-  if (muted || typeof window === 'undefined' || !window.speechSynthesis) return;
+/** A random male or female referee for speak(): { language, voice, pitch }, null without speech. */
+export function pickReferee() {
+  if (typeof window === 'undefined' || !window.speechSynthesis) return null;
   const gender = Math.random() < 0.5 ? 'female' : 'male';
   const language = spokenLanguage();
-  const { voice, pitch } = pickVoice(gender, language);
+  return { language, ...pickVoice(gender, language) };
+}
+
+/**
+ * Speak, unless muted. `buildText` gets the translation function t(english, params) of the
+ * language that is spoken and returns the text. `referee`: keeps the voice over several calls.
+ */
+export function speak(buildText, referee = pickReferee()) {
+  if (muted || !referee) return;
+  const { language, voice, pitch } = referee;
   const utterance = new SpeechSynthesisUtterance(buildText((text, params) => I18N.tIn(language, text, params)));
   if (voice) { utterance.voice = voice; utterance.lang = voice.lang; } else { utterance.lang = I18N.speechTag(language); }
   utterance.pitch = pitch;

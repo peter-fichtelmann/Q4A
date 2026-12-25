@@ -255,7 +255,7 @@ _SWITCHERS = {
 
 
 # Failure reasons sent to the client so it can pick the right feedback.
-REASON_DISABLED = 'disabled'      # switching is locked right now (tutorial)
+REASON_DISABLED = 'disabled'      # switching is locked right now (tutorial, startup)
 REASON_NO_TARGET = 'no_target'    # nothing eligible to switch to
 REASON_INVALID = 'invalid'        # bad mode or no controlled player
 
@@ -272,7 +272,8 @@ def request_switch(room, connection_player_id: str, current_player_id: str, mode
         logger.info("Player switch rejected: unknown mode %r (room=%s)", mode, room.room_id)
         return None, REASON_INVALID
 
-    if not getattr(room, 'player_switch_enabled', True):
+    # also locked while the players line up: everybody chooses the starting position of their own player
+    if not getattr(room, 'player_switch_enabled', True) or room.is_starting_up():
         logger.info(
             "Player switch (%s) rejected: switching is disabled in room=%s",
             mode, room.room_id,

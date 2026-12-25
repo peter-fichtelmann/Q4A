@@ -242,7 +242,7 @@ export function domRect(selector) {
     return { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
 }
 
-/** Rects of all players, balls, the flag runner, the scorebug and the camera buttons — for bubble placement avoidance. */
+/** Rects of all players, balls, the flag runner, the scorebug, the box of the startup and the camera buttons — for bubble placement avoidance. */
 export function obstacleRects() {
     const rects = [];
     if (gameReady()) {
@@ -260,7 +260,7 @@ export function obstacleRects() {
     }
     const scorebug = domRect('.game-ui .scorebug');
     if (scorebug) rects.push(scorebug);
-    for (const selector of ['#viewToggleButton', '#viewTurnButton']) {
+    for (const selector of ['#viewToggleButton', '#viewTurnButton', '#startupBox']) {
         const rect = domRect(selector);
         if (rect && rect.width > 0) rects.push(rect);
     }

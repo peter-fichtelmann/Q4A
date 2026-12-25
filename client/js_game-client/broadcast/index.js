@@ -121,6 +121,7 @@ export function render(gs, nowMs = performance.now()) {
     colors: getColors(),
     localPlayerId: State.localPlayerId,
     viewerId, // the camera is in this player's head
+    liningUp: State.startup !== null, // the players stand at the starting sideline
     timeRatio,
     holders,
     hoops: hoops.list,

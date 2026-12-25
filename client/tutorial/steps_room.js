@@ -95,6 +95,14 @@ const sections = [
                 hint: { afterMs: 1, text: 'Anyone in the room can change it, also during a game: settings menu (⚙).' },
             },
             {
+                id: 'startup_roles',
+                anchor: () => domRect('.slot-box[data-slot-id="team_a_beater_1"] .startup-switches'),
+                extraHighlight: () => domRect('.slot-box[data-slot-id="team_a_chaser_1"] .startup-switches'),
+                text: ['These switches decide who runs for the balls', "at the start, and who starts in the opponents' half."],
+                interaction: 'next',
+                hint: { afterMs: 1, text: 'One player per team each. We will play such a start later.' },
+            },
+            {
                 id: 'choose_slot',
                 anchor: () => domRect(`.slot-box[data-slot-id="${TARGET_SLOT}"]`),
                 extraHighlight: () => domRect('.player-card.me'),

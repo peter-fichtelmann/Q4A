@@ -1,6 +1,9 @@
 // Flat marks painted on the pitch for the broadcast view: beater claim lines and the local
-// player's dashed aim line (ports of drawClaimLine and the aim line in rendering.js).
+// player's dashed aim line (ports of drawClaimLine and the aim line in rendering.js), and the marks
+// for choosing a starting position before the game (drawStartupMarks there).
 import * as THREE from './three.js';
+import { Config } from '../config.js';
+import { State } from '../state.js';
 import { roleName } from '../palette.js';
 
 const CLAIM_Y = 0.03;
@@ -136,6 +139,59 @@ export function createGroundMarks() {
     aimMesh.visible = true;
   }
 
+  // Before the game: strips on the starting sideline, rings around everybody choosing, the runner line.
+  const startupGroup = new THREE.Group();
+  startupGroup.visible = false;
+  group.add(startupGroup);
+  function flatMaterial(opacity) {
+    return new THREE.MeshBasicMaterial({
+      transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide,
+      polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4,
+    });
+  }
+  const forbiddenMat = flatMaterial(0.4);
+  const allowedMat = flatMaterial(0.75);
+  const runnerLineMat = flatMaterial(0.9);
+  const ringGeo = new THREE.RingGeometry(1.35, 1.75, 32).rotateX(-Math.PI / 2);
+  const startupPool = new Map(); // geometry -> meshes
+
+  function updateStartupMarks(gs, frame, me) {
+    const { startup } = State;
+    startupGroup.visible = Boolean(startup);
+    if (!startup) return;
+    allowedMat.color.set(frame.colors.positionAllowed);
+    forbiddenMat.color.set(frame.colors.positionForbidden);
+    const used = new Map();
+    const next = (geometry, material, order) => {
+      if (!startupPool.has(geometry)) startupPool.set(geometry, []);
+      const pool = startupPool.get(geometry);
+      const index = used.get(geometry) || 0;
+      used.set(geometry, index + 1);
+      if (!pool[index]) { pool[index] = new THREE.Mesh(geometry, material); startupGroup.add(pool[index]); }
+      const mesh = pool[index];
+      mesh.material = material; mesh.renderOrder = order; mesh.visible = true;
+      return mesh;
+    };
+    const { y, half_length: halfLength } = startup.runner_line;
+    const midline = Config.PITCH_LENGTH / 2;
+    placeQuad(next(quadGeo, runnerLineMat, 1), midline - halfLength, y, midline + halfLength, y, AIM_Y, 0.1);
+    const radius = Config.PLAYER_RADIUS;
+    if (me && State.localPlayerId in startup.choosing) {
+      placeQuad(next(quadGeo, forbiddenMat, 1), 0, radius, Config.PITCH_LENGTH, radius, CLAIM_Y, 2 * radius);
+      for (const [low, high] of startup.zones[me.team] || []) {
+        placeQuad(next(quadGeo, allowedMat, 2), low - radius, radius, high + radius, radius, AIM_Y, 2 * radius);
+      }
+    }
+    for (const [id, allowed] of Object.entries(startup.choosing)) {
+      const player = gs.players[id];
+      if (!player) continue;
+      const ring = next(ringGeo, allowed ? allowedMat : forbiddenMat, 3);
+      ring.position.set(player.position.x, AIM_Y + 0.01, player.position.y);
+      ring.scale.set(radius, 1, radius);
+    }
+    for (const [geometry, pool] of startupPool) for (let i = used.get(geometry) || 0; i < pool.length; i++) pool[i].visible = false;
+  }
+
   function update(gs, frame) {
     const players = (gs && gs.players) || null;
     const me = (players && frame.localPlayerId !== undefined && frame.localPlayerId !== null)
@@ -143,10 +199,12 @@ export function createGroundMarks() {
     if (!players) {
       for (let i = 0; i < claimPool.length; i++) claimPool[i].visible = false;
       aimMesh.visible = false;
+      startupGroup.visible = false;
       return;
     }
     updateClaimLines(gs, frame, me);
     updateAimLine(gs, frame, me);
+    updateStartupMarks(gs, frame, me);
   }
 
   return { group, update };

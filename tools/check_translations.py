@@ -11,7 +11,7 @@ Texts are found by where they stand, without running the client:
     - elements of the HTML pages marked with data-i18n, data-i18n-title, ...
     - literals in I18N.t(...), t(...), I18N.mark(...) and updateStatus(...)
     - the text, quip, hint and label fields of the tutorial steps, and a few tables (see TABLES)
-    - "error" messages and `return False, "..."` reasons in main.py
+    - "error" messages and `return False, "..."` (or `success, reason = False, "..."`) reasons in main.py
 A text that reaches I18N.t() only through a variable elsewhere is not found; add its table to TABLES.
 
 Usage (from the repository root): python tools/check_translations.py
@@ -34,6 +34,8 @@ STRINGS_IN_BRACKETS_RE = re.compile(rf"\[\s*((?:{STRING})(?:\s*,\s*(?:{STRING}))
 
 # Tables whose string values are all shown to the player: file -> names of the constants.
 TABLES = {
+    "room_client.js": ["STARTUP_ROLE_LABELS", "STARTUP_ROLE_TITLES"],
+    "js_game-client/startup.js": ["CALLS", "READY_QUESTIONS", "POSITION_TEXTS", "WAITING_TEXTS", "ROLE_TEXTS"],
     "js_game-client/settings.js": ["VIEW_NAMES"],
     "js_game-client/player_switch.js": ["REASON_MESSAGES"],
     "js_game-client/penalty_announcements.js": ["RULE_LABELS"],
@@ -217,7 +219,7 @@ def texts_of_page(path: Path) -> set[str]:
 
 def texts_of_server() -> set[str]:
     source = (ROOT / "main.py").read_text(encoding="utf-8")
-    found = re.findall(r'"error": "([^"]+)"|return False, "([^"]+)"|LANGUAGE_POLICY_ERROR = "([^"]+)"', source)
+    found = re.findall(r'"error": "([^"]+)"|(?:return|reason =) False, "([^"]+)"|LANGUAGE_POLICY_ERROR = "([^"]+)"', source)
     # "room_not_found" and the like belong to the HTTP API
     return {text for groups in found for text in groups if " " in text}
 

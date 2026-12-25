@@ -19,6 +19,8 @@ export function getColors() {
     selectedPlayer: palette.selectedPlayer || '#ffff00',
     immunityShield: palette.immunityShield || '#808080',
     claimLine: palette.claimLine || '#ff0000',
+    positionAllowed: palette.positionAllowed || '#00e676',
+    positionForbidden: palette.positionForbidden || '#ff1744',
   };
 }
 
