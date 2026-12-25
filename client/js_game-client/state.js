@@ -43,6 +43,9 @@ export const State = {
   teamNames: ['Team A', 'Team B'],
   // Entity id -> name of the human steering it; drawn above the player when showNames is on.
   humanNames: {},
+  // Entity id -> { key, appearance } for its look in the 3D views, see lookSeed() and createLook() in
+  // broadcast/faces.js. `appearance` is what was set in the room lobby, or null.
+  looks: {},
   showNames: true,
   // Mouse position in canvas pixels; null while it is off the canvas.
   mousePos: null,

@@ -2,9 +2,10 @@
 FastAPI server of the game: serves the client pages, keeps the rooms in memory, handles the lobby
 and game WebSockets, and runs the game loop (rules, computer players, state broadcast) of every room.
 """
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 import asyncio
 import random
+import re
 import uuid
 import json
 import secrets
@@ -65,6 +66,7 @@ app.mount("/client", RevalidatedStaticFiles(directory="client"), name="client")
 DEFAULT_TEAM_NAMES = ("Team A", "Team B")
 MAX_PLAYER_NAME_LENGTH = 32
 MAX_TEAM_NAME_LENGTH = 24
+MAX_APPEARANCE_ENTRIES = 60
 LANGUAGE_POLICY_ERROR = "That name goes against our language policy: foul language, slurs and hate symbols are not allowed. Please choose another one."
 
 
@@ -90,6 +92,29 @@ def validate_display_name(raw, max_length: int) -> tuple[Optional[str], Optional
         # "language_policy" makes the client show its red policy banner
         return None, {"error": LANGUAGE_POLICY_ERROR, "reason": "language_policy"}
     return name, None
+
+
+def is_valid_appearance(appearance: Any) -> bool:
+    """
+    True for the look of a player as the room lobby sends it: feature name -> position of its slider
+    (-1 to 1) or chosen value (a colour like "#7a4a28" or a hairstyle), or None for the random look.
+
+    This only keeps out what is not of that form. The names and values are known to the client alone
+    (createLook in broadcast/faces.js), which ignores the ones it does not know.
+    """
+    if appearance is None:
+        return True
+    if not isinstance(appearance, dict) or len(appearance) > MAX_APPEARANCE_ENTRIES:
+        return False
+    for name, value in appearance.items():
+        if not re.fullmatch(r"[A-Za-z]{1,20}", name):
+            return False
+        if isinstance(value, str):
+            if not re.fullmatch(r"#?[A-Za-z0-9]{1,16}", value):
+                return False
+        elif type(value) not in (int, float) or not -1 <= value <= 1:
+            return False
+    return True
 
 
 # ==================== DATA MODELS ====================
@@ -151,6 +176,12 @@ class GameRoom:
         self.last_cpu_driven_ids: List[str] = []
         # Slot layout for room lobby drag/drop. value is player_id or None.
         self.slot_assignments: Dict[str, Optional[str]] = self._build_slot_assignments()
+        # Look of the computer player of a slot (see is_valid_appearance), slots without an entry have a
+        # random one. Humans have theirs in `players`, so it moves with them.
+        self.slot_appearances: Dict[str, dict] = {}
+        # Player id -> {"key", "appearance"} for the clients' 3D views, set when the game starts. The key
+        # (slot of a computer player, id of a human) seeds the random look, as in the room lobby.
+        self.looks: Dict[str, dict] = {}
         # Display names of team 0 and team 1, editable in the room lobby.
         self.team_names: List[str] = list(DEFAULT_TEAM_NAMES)
         # Skill level of the computer players of team 0 and team 1 (a key of
@@ -335,6 +366,36 @@ class GameRoom:
             entities[slot_id] = player_id
         return entities
 
+    def set_appearance(self, player_id: str, slot_id: str, appearance: Optional[dict]) -> tuple[bool, str]:
+        """
+        Set the look of the player in a slot, None for the random one. Everybody can edit their own look
+        and those of the computer players. Returns (success, reason) like set_player_slot.
+        """
+        if slot_id not in self.slot_assignments:
+            return False, "Invalid slot"
+        if not is_valid_appearance(appearance):
+            return False, "Invalid appearance"
+        occupant = self.slot_assignments[slot_id]
+        if occupant == player_id:
+            self.players[player_id]["appearance"] = appearance
+        elif occupant is not None:
+            return False, "Only the players themselves can change their appearance"
+        elif appearance is None:
+            self.slot_appearances.pop(slot_id, None)
+        else:
+            self.slot_appearances[slot_id] = appearance
+        return True, "ok"
+
+    def build_looks(self) -> Dict[str, dict]:
+        """`looks` for the players on the pitch, once all of them exist."""
+        looks = {}
+        for slot_id, entity_id in self.entity_by_slot().items():
+            if self.slot_assignments[slot_id] is None:
+                looks[entity_id] = {"key": slot_id, "appearance": self.slot_appearances.get(slot_id)}
+            else:
+                looks[entity_id] = {"key": entity_id, "appearance": self.players[entity_id].get("appearance")}
+        return looks
+
     def create_startup(self, roles: List[Dict[str, str]], time_limit: Optional[float]) -> None:
         """Line the players up for the start of the game. `roles`: startup role -> player id, for team 0 and team 1."""
         self.last_startup_message = None
@@ -377,6 +438,7 @@ class GameRoom:
             "cpu_skill": self.cpu_skill,
             "startup_roles": self.startup_roles,
             "startup_time_limit": self.startup_time_limit,
+            "slot_appearances": self.slot_appearances,
         }
 
     def lobby_players(self) -> List[Dict]:
@@ -796,7 +858,8 @@ async def websocket_lobby(websocket: WebSocket):
 
     Client messages (`type`): create_room, create_tutorial_room, list_rooms, join_room,
     attach_room_lobby (the room page reattaches after navigating), set_room_slot, update_player,
-    update_team_name, set_cpu_skill, set_startup_role, set_room_settings, start_game.
+    update_team_name, set_cpu_skill, set_startup_role, set_room_settings,
+    set_appearance, start_game.
 
     Server messages: room_created, rooms_list, join_successful / join_failed,
     attach_successful / attach_failed, start_successful / start_failed, update_failed, and
@@ -1108,9 +1171,9 @@ async def websocket_lobby(websocket: WebSocket):
                     **room.lobby_state(),
                 })
 
-            elif message_type in ("set_startup_role", "set_room_settings"):
-                # Who starts where (anyone in the room, for either team) and the time limit of the
-                # startup (room creator only), both until the game starts.
+            elif message_type in ("set_startup_role", "set_room_settings", "set_appearance"):
+                # Who starts where (anyone in the room, for either team), the time limit of the
+                # startup (room creator only) and the look of a player, all until the game starts.
                 room_id = message.get("room_id")
                 player_id = message.get("player_id")
                 room = lobby_manager.get_room(room_id)
@@ -1125,6 +1188,8 @@ async def websocket_lobby(websocket: WebSocket):
                     success, reason = False, "The game has already started"
                 elif message_type == "set_startup_role":
                     success, reason = room.set_startup_role(str(message.get("slot")), str(message.get("startup_role")))
+                elif message_type == "set_appearance":
+                    success, reason = room.set_appearance(player_id, str(message.get("slot")), message.get("appearance"))
                 elif player_id != room.creator_player_id:
                     success, reason = False, "Only the room creator can change the time limit"
                 else:
@@ -1285,6 +1350,7 @@ async def websocket_lobby(websocket: WebSocket):
                     # this map so the two can never diverge, and no player is added or removed
                     # once the game has started.
                     room.player_index_by_id = {pid: i for i, pid in enumerate(room.game_state.players)}
+                    room.looks = room.build_looks()
                     # Every human slot player starts out controlling its own entity.
                     room.controlled_player_by_player = {
                         pid: pid
@@ -1434,6 +1500,8 @@ async def websocket_game(websocket: WebSocket, room_id: str, player_id: str):
                 "paused": room.pause_state_message(),
                 "team_names": room.team_names,
                 "human_names": room.human_names(),
+                # how the players look in the 3D views
+                "looks": room.looks,
                 # the line-up before the game, None once it runs
                 "startup": room.startup.message() if room.is_starting_up() else None,
                 # charge bars of a throw at full strength (one per tick)

@@ -899,7 +899,99 @@ body.ingame .room-container { padding-top: 8px; }
     cursor: pointer;
 }
 
+/* Pen of a slot and the popup to edit a player's appearance (appearance_editor.js) */
+.slot-box { position: relative; }
+
+.appearance-btn {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    width: 36px;
+    height: 36px;
+    border: none;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.75);
+    color: #203050;
+    font-size: 1.25rem;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.appearance-btn:hover:not(:disabled) { background: #ffffff; box-shadow: 0 1px 5px rgba(0, 0, 0, 0.25); }
+.appearance-btn:focus-visible { outline: 2px solid #3f6bff; }
+.appearance-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+
+.appearance-editor {
+    display: flex;
+    flex-direction: column;
+    max-width: 780px;
+    height: 720px;
+    overflow: hidden;
+}
+
+.appearance-body { display: flex; flex: 1; gap: 20px; min-height: 0; }
+.appearance-side { flex: 0 0 300px; }
+.appearance-side .hint { margin: 6px 0 10px; text-align: center; }
+
+.appearance-canvas {
+    display: block;
+    width: 100%;
+    height: 330px;
+    border-radius: 8px;
+    cursor: grab;
+    touch-action: none;
+}
+.appearance-canvas:active { cursor: grabbing; }
+
+.appearance-tools,
+.appearance-actions { display: flex; gap: 10px; }
+.appearance-tools .btn { flex: 1; }
+.appearance-actions { justify-content: flex-end; padding-top: 14px; }
+.appearance-editor .btn { margin: 0; padding: 9px 16px; font-size: 0.95rem; }
+
+.appearance-controls { flex: 1; min-width: 0; overflow-y: auto; padding-right: 10px; }
+.appearance-label { flex: 0 0 116px; font-size: 0.9rem; color: #33405f; }
+
+.appearance-slider,
+.appearance-choice { display: flex; align-items: center; gap: 10px; min-height: 32px; }
+.appearance-slider input { flex: 1; min-width: 0; margin: 0; padding: 0; }
+.appearance-options { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 0; }
+
+.appearance-swatch,
+.appearance-option { border: 2px solid #ffffff; box-shadow: 0 0 0 1px #aab3c9; cursor: pointer; }
+.appearance-swatch { width: 28px; height: 28px; padding: 0; border-radius: 50%; }
+.appearance-option { padding: 4px 10px; border-radius: 6px; background: #f1f3f7; color: #203050; font: inherit; font-size: 0.85rem; }
+.appearance-swatch[aria-pressed="true"],
+.appearance-option[aria-pressed="true"] { box-shadow: 0 0 0 3px #3f6bff; }
+.appearance-swatch:focus-visible,
+.appearance-option:focus-visible { outline: 2px solid #203050; outline-offset: 3px; }
+
+@media (pointer: coarse) {
+    .appearance-slider { min-height: 42px; }
+    .appearance-swatch { width: 36px; height: 36px; }
+}
+
+/* Upright phones: the picture stays above the controls */
+@media (max-width: 640px) {
+    .appearance-editor { height: 100%; padding: 14px; }
+    .appearance-body { flex-direction: column; gap: 10px; }
+    .appearance-side { flex: none; }
+    .appearance-side .hint { display: none; }
+    .appearance-canvas { height: 30vh; margin-bottom: 8px; }
+}
+
+@media (orientation: landscape) and (max-height: 500px) {
+    .appearance-btn { top: 3px; right: 3px; width: 28px; height: 28px; font-size: 1rem; }
+    .appearance-editor { height: 100%; padding: 10px 14px; }
+    .appearance-editor h2 { margin-bottom: 6px; font-size: 1rem; }
+    .appearance-side { flex-basis: 210px; }
+    .appearance-side .hint { display: none; }
+    .appearance-canvas { height: calc(100vh - 190px); margin-bottom: 8px; }
+    .appearance-actions { padding-top: 6px; }
+}
+
 /* In the settings menu of a running game: it has the language itself, and the start is over. */
 body.ingame .room-bar,
+body.ingame .appearance-btn,
 body.ingame .startup-switches { display: none; }
 body.ingame { padding-left: 0; }

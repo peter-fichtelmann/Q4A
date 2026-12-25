@@ -1,6 +1,7 @@
 // Heads of the player figures: face, hair and headband. Everything that tells one from another is
-// drawn from random distributions that are seeded with the hash of the room's and the player's id.
-// Every client and every 3D view therefore shows the same head without anything being sent.
+// drawn from random distributions that are seeded with the hash of the room's and the player's id,
+// so every client and every 3D view shows the same head. Only what players set themselves in the
+// popup of the game room is sent (State.looks).
 //
 // A head is one smooth surface on which nose, cheeks and chin are soft bumps, with lidded eyes,
 // brows, lips, ears and a hair shell. All of it is merged into one mesh with vertex colours, in two
@@ -13,35 +14,55 @@ export const HEAD_SCALE = 0.145;
 
 // --- Distributions ------------------------------------------------------------------------
 // [mean, spread]: bell-shaped, never further than `spread` from the mean. Head units and rad.
-const FACE_WIDTH = [1, 0.06];          // of the whole head, relative
-const FACE_LENGTH = [1, 0.05];
-const JAW_WIDTH = [0.05, 0.05];
-const CHIN_DEPTH = [0.075, 0.035];
-const CHEEKS = [0.045, 0.02];
-const EYE_SPACING = [0.37, 0.025];     // from the middle of the face
-const EYE_Y = [0.02, 0.02];
-const EYE_WIDTH = [1.05, 0.09];        // relative
-const EYE_LENGTH = [1.05, 0.07];
-const EYE_LID = [0.5, 0.07];           // rad the upper lid is open
-const EYE_TILT = [0.02, 0.07];         // outer corners up
-const NOSE_WIDTH = [1, 0.28];          // relative
-const NOSE_LENGTH = [0.21, 0.05];      // from the bridge to the tip
-const NOSE_DEPTH = [0.15, 0.035];
-const EAR_WIDTH = [0.13, 0.03];
-const EAR_LENGTH = [0.2, 0.045];
-const EAR_OUT = [0.12, 0.1];           // rad away from the head at the top
-const MOUTH_WIDTH = [0.3, 0.05];       // half of it
-const MOUTH_Y = [-0.56, 0.03];
-const MOUTH_RISE = [0.045, 0.022];     // the corners: from almost neutral to a slight smile
-const LIP_THICKNESS = [1, 0.35];       // relative
-const BROW_Y = [0.263, 0.01];
-const BROW_ARCH = [0.022, 0.014];
-const BROW_PEAK = [0.59, 0.08];        // where along the brow it is highest
-const BROW_TILT = [0, 0.014];
-const BROW_THICKNESS = [0.036, 0.01];
-const BROW_LENGTH = [0.35, 0.035];
-const BROW_START = [0.185, 0.025];     // from the middle of the face
-const BROW_UNEVEN = [0, 0.005];
+// These are also the sliders of the appearance popup in the game room (appearance_editor.js, which
+// has their labels), from mean - spread to mean + spread.
+export const FEATURES = {
+  head: {
+    faceWidth: [1, 0.06],         // of the whole head, relative
+    faceLength: [1, 0.05],
+    jaw: [0.05, 0.05],
+    chin: [0.075, 0.035],
+    cheeks: [0.045, 0.02],
+  },
+  eyes: {
+    eyeX: [0.37, 0.025],          // from the middle of the face
+    eyeY: [0.02, 0.02],
+    eyeWidth: [1.05, 0.09],       // relative
+    eyeLength: [1.05, 0.07],
+    lid: [0.5, 0.07],             // rad the upper lid is open
+    eyeTilt: [0.02, 0.07],        // outer corners up
+  },
+  brows: {
+    browStart: [0.185, 0.025],    // from the middle of the face
+    browY: [0.263, 0.01],
+    browLength: [0.35, 0.035],
+    browThickness: [0.036, 0.01],
+    browArch: [0.022, 0.014],
+    browPeak: [0.59, 0.08],       // where along the brow it is highest
+    browTilt: [0, 0.014],
+    browUneven: [0, 0.005],
+  },
+  nose: {
+    noseWidth: [1, 0.28],         // relative
+    noseLength: [0.21, 0.05],     // from the bridge to the tip
+    noseDepth: [0.15, 0.035],
+  },
+  ears: {
+    earWidth: [0.13, 0.03],
+    earLength: [0.2, 0.045],
+    earOut: [0.12, 0.1],          // rad away from the head at the top
+  },
+  mouth: {
+    mouthWidth: [0.3, 0.05],      // half of it
+    mouthY: [-0.56, 0.03],
+    mouthRise: [0.045, 0.022],    // the corners: from almost neutral to a slight smile
+    lips: [1, 0.35],              // thickness, relative
+  },
+  glasses: {
+    glassesWidth: [0.26, 0.025],  // half of a lens
+    glassesHeight: [0.215, 0.03],
+  },
+};
 
 // [value, weight]
 const SKIN_TONES = [
@@ -59,6 +80,11 @@ const DYED_COLOURS = [
   ['#2f6fd6', 1], ['#ee5fa7', 1], ['#8a4fd0', 1], ['#24a5cf', 1],
 ];
 const HAIR_STYLES = [['short', 4], ['curly', 3], ['bob', 2], ['bun', 3]];
+const GLASSES_SHARE = 1 / 6; // of the players: 2 of 12 on average
+const GLASSES = [['round', 1], ['square', 1]];
+const FRAME_COLOURS = [
+  ['#26242a', 3], ['#5b3a22', 3], ['#9a7b45', 2], ['#8f969c', 2], ['#a3262e', 1], ['#27508f', 1],
+];
 // ------------------------------------------------------------------------------------------
 
 // Half axes of the head.
@@ -111,10 +137,40 @@ function randomFrom(seed) {
   };
 }
 
-/** Everything that tells one head from another. */
-export function drawFeatures(seed) {
+/** What can be chosen for the parts of a look that are no sliders. `brows` are also the lashes. */
+export const CHOICES = {
+  skin: SKIN_TONES.map(([value]) => value),
+  style: HAIR_STYLES.map(([value]) => value),
+  hair: [...HAIR_COLOURS, ...DYED_COLOURS].map(([value]) => value),
+  brows: HAIR_COLOURS.map(([value]) => value),
+  iris: IRIS_COLOURS.map(([value]) => value),
+  glasses: ['none', ...GLASSES.map(([value]) => value)],
+  frame: FRAME_COLOURS.map(([value]) => value),
+};
+
+/**
+ * Seed of the random look of a player in a room (32 bit FNV-1a, then mixed: ids that differ in one
+ * character share nothing). `key`: the player's id, or the slot of a computer player. With the room,
+ * as seekers and the flag runner have the same ids in every match.
+ */
+export function lookSeed(roomId, key) {
+  const text = `${roomId}:${key}`;
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  h = Math.imul(h ^ (h >>> 16), 0x85ebca6b);
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+  return (h ^ (h >>> 16)) >>> 0;
+}
+
+/**
+ * The look of a player: one of CHOICES each, and where in its range every feature is, from -1 to 1.
+ * Drawn at random from `seed`; valid parts of `appearance` (what was set in the game room) replace that.
+ */
+export function createLook(seed, appearance = null) {
   const random = randomFrom(seed);
-  const bell = ([mean, spread]) => mean + spread * ((random() + random() + random()) / 1.5 - 1);
   const pick = (options) => {
     let left = random() * options.reduce((sum, option) => sum + option[1], 0);
     for (const [value, weight] of options) {
@@ -125,22 +181,34 @@ export function drawFeatures(seed) {
   };
   const naturalHair = pick(HAIR_COLOURS);
   const dyedHair = pick(DYED_COLOURS);
-  return {
+  const look = {
     skin: pick(SKIN_TONES), iris: pick(IRIS_COLOURS), style: pick(HAIR_STYLES),
-    naturalHair, // of brows and lashes, also when the hair is dyed
     hair: random() < DYED_SHARE ? dyedHair : naturalHair,
-    faceWidth: bell(FACE_WIDTH), faceLength: bell(FACE_LENGTH),
-    jaw: bell(JAW_WIDTH), chin: bell(CHIN_DEPTH), cheeks: bell(CHEEKS),
-    eyeX: bell(EYE_SPACING), eyeY: bell(EYE_Y), eyeWidth: bell(EYE_WIDTH), eyeLength: bell(EYE_LENGTH),
-    lid: bell(EYE_LID), eyeTilt: bell(EYE_TILT),
-    noseWidth: bell(NOSE_WIDTH), noseLength: bell(NOSE_LENGTH), noseDepth: bell(NOSE_DEPTH),
-    earWidth: bell(EAR_WIDTH), earLength: bell(EAR_LENGTH), earOut: bell(EAR_OUT),
-    mouthWidth: bell(MOUTH_WIDTH), mouthY: bell(MOUTH_Y), mouthRise: bell(MOUTH_RISE), lips: bell(LIP_THICKNESS),
-    browY: bell(BROW_Y), browArch: bell(BROW_ARCH), browPeak: bell(BROW_PEAK), browTilt: bell(BROW_TILT),
-    browThickness: bell(BROW_THICKNESS), browLength: bell(BROW_LENGTH), browStart: bell(BROW_START),
-    browUneven: bell(BROW_UNEVEN),
-    blinkPhase: random() * BLINK_PERIOD,
+    brows: naturalHair, // also when the hair is dyed
   };
+  for (const group of Object.values(FEATURES)) {
+    for (const name of Object.keys(group)) {
+      look[name] = (random() + random() + random()) / 1.5 - 1;
+      const value = appearance && appearance[name];
+      if (typeof value === 'number' && Math.abs(value) <= 1) look[name] = value;
+    }
+  }
+  const shape = pick(GLASSES);
+  look.glasses = random() < GLASSES_SHARE ? shape : 'none';
+  look.frame = pick(FRAME_COLOURS);
+  for (const [name, options] of Object.entries(CHOICES)) {
+    if (appearance && options.includes(appearance[name])) look[name] = appearance[name];
+  }
+  return look;
+}
+
+/** A look with its features in head units and rad. */
+function measure(look) {
+  const f = { ...look };
+  for (const group of Object.values(FEATURES)) {
+    for (const [name, [mean, spread]] of Object.entries(group)) f[name] = mean + spread * look[name];
+  }
+  return f;
 }
 
 // --- Surfaces -----------------------------------------------------------------------------
@@ -324,7 +392,7 @@ function addLid(merger, f, detail, matrix) {
     new THREE.Color(f.skin), matrix);
   const lashes = new THREE.TorusGeometry(EYE_RADIUS + 0.013, 0.011, detail.around, detail.cap, Math.PI);
   lashes.rotateX(Math.PI / 2);
-  merger.add(lashes, mix(f.naturalHair, LASH_SHADE, 0.75), matrix);
+  merger.add(lashes, mix(f.brows, LASH_SHADE, 0.75), matrix);
 }
 
 /** Matrix of an eye: the ball sits in the head, looking straight ahead. */
@@ -361,7 +429,7 @@ function addEye(merger, f, detail, matrix) {
 }
 
 function addBrows(merger, f, surface, detail) {
-  const colour = mix(f.naturalHair, BROW_SHADE, 0.3);
+  const colour = mix(f.brows, BROW_SHADE, 0.3);
   const peak = Math.log(0.5) / Math.log(f.browPeak);
   for (const side of [1, -1]) {
     const points = list(detail.along, (t) => surface.at(
@@ -404,6 +472,36 @@ function addHair(merger, f, surface, detail) {
   }
 }
 
+/** Glasses with clear lenses, so only the frame is there. */
+function addGlasses(merger, f, surface, detail) {
+  if (f.glasses === 'none') return;
+  const colour = new THREE.Color(f.frame);
+  const y = f.eyeY - 0.03;
+  const front = surface.at(f.eyeX, f.eyeY).z + 0.17; // clear of the open eyelids
+  const bow = (x) => front - 0.35 * Math.max(0, x - f.eyeX) ** 1.5; // the outer edges bend back
+  const tube = (points, closed, segments, radius) => merger.add(
+    new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points, closed), segments, radius, detail.around, closed), colour);
+  const roundness = f.glasses === 'round' ? 1 : 0.45; // exponent of the outline, 1 is an ellipse
+  const bend = (value) => Math.sign(value) * Math.abs(value) ** roundness;
+  const corners = detail.details ? 32 : 12;
+  for (const side of [1, -1]) {
+    tube(Array.from({ length: corners }, (_, i) => {
+      const angle = (i / corners) * 2 * Math.PI;
+      const x = f.eyeX + f.glassesWidth * bend(Math.cos(angle));
+      return vec(side * x, y + f.glassesHeight * bend(Math.sin(angle)), bow(x));
+    }), true, corners * 2, 0.019);
+    // Over the ear.
+    const outer = f.eyeX + f.glassesWidth;
+    tube([
+      vec(side * outer, y + 0.08, bow(outer)), vec(side * (outer + 0.09), y + 0.08, bow(outer) - 0.1),
+      vec(side * 0.95, 0.07, 0.45), vec(side * 1.06, 0.08, 0), vec(side * 1.04, -0.02, -0.16),
+    ], false, detail.along, 0.018);
+  }
+  const inner = f.eyeX - f.glassesWidth;
+  const ridge = Math.max(front, surface.at(0, y + 0.1).z + 0.03);
+  tube([vec(inner, y + 0.05, front), vec(0, y + 0.1, ridge), vec(-inner, y + 0.05, front)], false, detail.along, 0.018);
+}
+
 /** The whole head but the headband; without the upper eyelids if they are to move. */
 function headGeometry(f, detail, withLids) {
   const surface = headSurface(f);
@@ -418,6 +516,7 @@ function headGeometry(f, detail, withLids) {
   addBrows(merger, f, surface, detail);
   addMouth(merger, f, surface, detail);
   addHair(merger, f, surface, detail);
+  addGlasses(merger, f, surface, detail);
   return merger.build();
 }
 
@@ -460,8 +559,8 @@ let ghostMaterial = null;
 // --- Head ---------------------------------------------------------------------------------
 
 /**
- * Head of one figure, looking toward +Z, around the origin: { group, band, skin, setPlayer(seed),
- * setGhost(ghost), blink(seconds), dispose() }. The headband's material is up to the caller.
+ * Head of one figure, looking toward +Z, around the origin: { group, band, setLook(look),
+ * setGhost(ghost), blink(seconds), dispose() }. `look`: see createLook(). The headband's material is up to the caller.
  */
 export function createHead(ghostOpacity) {
   if (!ghostMaterial) {
@@ -475,6 +574,7 @@ export function createHead(ghostOpacity) {
   let fine = null; // built when the head is first large in the picture
   let lids = [];
   let features = null;
+  let blinkPhase = 0; // s
   let ghost = false;
   levels.add(coarse);
   group.add(levels, band);
@@ -531,10 +631,10 @@ export function createHead(ghostOpacity) {
 
   return {
     group, band,
-    get skin() { return features.skin; },
-    setPlayer(seed) {
+    setLook(look) {
       dropFine();
-      features = drawFeatures(seed);
+      if (!features) blinkPhase = Math.random() * BLINK_PERIOD;
+      features = measure(look);
       coarse.geometry.dispose();
       coarse.geometry = headGeometry(features, COARSE, true);
       band.geometry = bandGeometry(features.style);
@@ -549,7 +649,7 @@ export function createHead(ghostOpacity) {
     blink(seconds) {
       // Through the lid of a ghost the eyeball shines: closing it would look like staring.
       if (!fine || !fine.visible || ghost) return;
-      const phase = (seconds + features.blinkPhase) % BLINK_PERIOD;
+      const phase = (seconds + blinkPhase) % BLINK_PERIOD;
       const closed = Math.max(0, 1 - Math.abs(phase - (BLINK_PERIOD - 2 * BLINK_TIME)) / BLINK_TIME);
       for (const lid of lids) lid.rotation.x = -features.lid + (features.lid + 0.5) * closed;
     },
