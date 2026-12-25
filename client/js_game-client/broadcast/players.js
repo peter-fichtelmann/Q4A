@@ -6,6 +6,8 @@
 // stay at the true 2D position.
 import * as THREE from './three.js';
 import { Config } from '../config.js';
+import { State } from '../state.js';
+import { createFaceGeometry } from './faces.js';
 import { teamLetter, roleName, isDodgeball, isHeld } from '../palette.js';
 
 const FLAG_RUNNER_ID = '__flag_runner__';
@@ -24,6 +26,7 @@ const SHOULDER_X = 0.25;
 const UPPER_ARM_LEN = 0.29;
 const FOREARM_LEN = 0.28; // elbow to hand centre
 const HEAD_Y = 0.74; // above the hip pivot
+const HEAD_RADIUS = 0.15;
 const BALL_REACH_GAP = 0.13; // hand stops at the ball's surface, not its centre
 
 // The stick between the legs. Held in front with one hand while running; the thighs keep it when
@@ -128,7 +131,7 @@ const GEO = {
   shorts: new THREE.BoxGeometry(0.4, 0.26, 0.26),
   torso: new THREE.CapsuleGeometry(0.17, 0.26, 4, 10),
   neck: new THREE.CylinderGeometry(0.06, 0.07, 0.12, 8),
-  head: new THREE.SphereGeometry(0.15, 12, 10),
+  head: new THREE.SphereGeometry(HEAD_RADIUS, 12, 10),
   hair: new THREE.SphereGeometry(0.158, 12, 6, 0, Math.PI * 2, 0, Math.PI * 0.5),
   band: new THREE.CylinderGeometry(0.174, 0.174, 0.09, 16, 1, true),
   upperArm: new THREE.CapsuleGeometry(0.06, 0.2, 3, 8),
@@ -162,12 +165,22 @@ function bodyMaterial(colour, ghost) {
   return ghost ? entry.ghost : entry.solid;
 }
 
+// Faces bring their colours along per vertex.
+const faceMaterial = new THREE.MeshLambertMaterial({ vertexColors: true });
+const ghostFaceMaterial = new THREE.MeshLambertMaterial({
+  vertexColors: true, transparent: true, opacity: GHOST_OPACITY, depthWrite: false,
+});
+
+/** 32 bit hash (FNV-1a, then mixed: ids that differ in one character share nothing). */
 function hashString(s) {
   let h = 2166136261;
   for (let i = 0; i < s.length; i++) {
     h ^= s.charCodeAt(i);
     h = Math.imul(h, 16777619);
   }
+  h = Math.imul(h ^ (h >>> 16), 0x85ebca6b);
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+  h ^= h >>> 16;
   return h >>> 0;
 }
 
@@ -347,6 +360,8 @@ export function createFigure() {
   part(GEO.head, 'skin', head, 0, 0, 0, true);
   part(GEO.hair, 'hair', head, 0, 0.02, -0.012);
   const band = part(GEO.band, 'band', head, 0, 0.045, 0);
+  const face = new THREE.Mesh(new THREE.BufferGeometry(), faceMaterial); // its geometry comes with the id
+  head.add(face);
 
   function arm(side) {
     const shoulder = new THREE.Group();
@@ -402,7 +417,7 @@ export function createFigure() {
   root.add(icon);
 
   return {
-    root: root, body: body, hips: hips, torso: torso, neck: neck, head: head, band: band,
+    root: root, body: body, hips: hips, torso: torso, neck: neck, head: head, band: band, face: face,
     flagPivot: flagPivot, stick: stick, arms: [armL, armR], legs: [legL, legR], slots: slots, casters: casters,
     selectRing: selectRing, immuneRing: immuneRing, dome: dome, icon: icon,
     // Look and animation state.
@@ -450,11 +465,14 @@ function applyLook(figure, player, frame, isFlagRunner) {
   }
   const id = String(player.id !== undefined ? player.id : FLAG_RUNNER_ID);
   if (figure.styledId !== id) {
-    const h = hashString(id);
+    // With the room: seekers and the flag runner have the same ids in every match.
+    const h = hashString(`${State.roomId}:${id}`);
     figure.skinColour = SKIN_TONES[h % SKIN_TONES.length];
     figure.hairColour = HAIR_COLOURS[(h >>> 8) % HAIR_COLOURS.length];
     figure.seed = h || 1;
     figure.stickSide = h % 5 === 0 ? -1 : 1; // most throw with the right hand
+    figure.face.geometry.dispose();
+    figure.face.geometry = createFaceGeometry(h, figure.skinColour, HEAD_RADIUS);
   }
   const ghostChanged = figure.ghost !== ghost;
   if (!ghostChanged && figure.styledId === id && figure.jerseyColour === jersey
@@ -476,6 +494,7 @@ function applyLook(figure, player, frame, isFlagRunner) {
   setSlot(figure, 'dark', DARK, ghost);
   setSlot(figure, 'flag', FLAG_COLOUR, ghost);
   setSlot(figure, 'stick', STICK_COLOUR, ghost);
+  figure.face.material = ghost ? ghostFaceMaterial : faceMaterial;
   figure.band.visible = !isFlagRunner;
   figure.flagPivot.visible = isFlagRunner;
   figure.stick.visible = !isFlagRunner;
@@ -1334,7 +1353,8 @@ export function createPlayers() {
     if (figure.seen === frameNo) return;
     figure.root.visible = false;
     if (id === FLAG_RUNNER_ID) return;
-    // Geometries and materials are shared, so there is nothing to dispose.
+    // All other geometries and the materials are shared.
+    figure.face.geometry.dispose();
     group.remove(figure.root);
     pool.delete(id);
   }
