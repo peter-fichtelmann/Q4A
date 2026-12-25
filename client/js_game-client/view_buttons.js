@@ -33,8 +33,7 @@ function makeButton(id, glyph, title, top) {
   const btn = document.createElement('button');
   btn.id = id;
   btn.textContent = glyph;
-  btn.title = title;
-  btn.setAttribute('aria-label', title);
+  I18N.mark(btn, { title, 'aria-label': title });
   btn.style.cssText = buttonStyle(top);
   document.body.appendChild(btn);
   return btn;

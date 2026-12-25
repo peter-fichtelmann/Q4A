@@ -1,5 +1,7 @@
 // Tutorial step runner: drives sections/steps defined as data, persists
 // progress across page navigations, and handles skip/exit on every step.
+// The steps are written in English; every text is translated here (or in bubble_engine.js) when it
+// is shown, and the bubble on screen is built anew when the language changes.
 
 import { showBubble, showHero, showHighlight, showHighlights, clearAll, isSmallScreen } from './bubble_engine.js';
 
@@ -40,24 +42,57 @@ function progressLabel(sectionId, stepIndex, stepCount) {
     if (isSmallScreen()) {
         return `🐾 ${sectionNumber}/${SECTION_ORDER.length} · ${stepIndex + 1}/${stepCount}`;
     }
-    return `🐾 ${SECTION_LABELS[sectionId] || sectionId} ${sectionNumber}/${SECTION_ORDER.length} · Step ${stepIndex + 1}/${stepCount}`;
+    return `🐾 ${I18N.t(SECTION_LABELS[sectionId] || sectionId)} ${sectionNumber}/${SECTION_ORDER.length} · ${I18N.t('Step')} ${stepIndex + 1}/${stepCount}`;
 }
 
 function resolve(value, context) {
     return (typeof value === 'function') ? value(context) : value;
 }
 
-/**
- * The view was switched or turned: texts may describe the picture (functions of the context),
- * and everything is elsewhere on screen now. `refresh` updates the texts. Returns a stop function.
- */
-function onViewChanged(bubble, refresh) {
-    const listener = () => {
-        refresh();
-        if (bubble.reposition) bubble.reposition();
-    };
-    document.addEventListener('view-changed', listener);
-    return () => document.removeEventListener('view-changed', listener);
+/** A text field of a step (string, lines or a function of the context) in the chosen language. */
+function resolveText(value, context) {
+    return I18N.t(resolve(value, context));
+}
+
+/** Call `listener` at every `eventName` of the document. Returns a stop function. */
+function onDocumentEvent(eventName, listener) {
+    document.addEventListener(eventName, listener);
+    return () => document.removeEventListener(eventName, listener);
+}
+
+/** Show a step's congratulation bubble; `onContinue` runs once its button was pressed. */
+function showSuccess(step, context, currentAnchor, onContinue) {
+    let bubble = null;
+    const text = () => resolveText(step.success.text, context);
+    const quip = () => resolveText(step.success.quip, context);
+
+    function show() {
+        bubble = showBubble({
+            text: text(),
+            quip: quip(),
+            getAnchorRect: currentAnchor ? () => currentAnchor(context) : null,
+            getObstacles: context.getObstacles,
+            getCriticalRects: context.getCriticalRects,
+            isCameraMoving: context.isCameraMoving,
+            buttons: [{
+                label: 'Continue ›',
+                onClick: () => {
+                    stopViewUpdates();
+                    stopLanguageUpdates();
+                    bubble.close();
+                    onContinue();
+                },
+            }],
+        });
+    }
+    show();
+    // The view was switched or turned: texts may describe the picture, and everything is
+    // elsewhere on screen now.
+    const stopViewUpdates = onDocumentEvent('view-changed', () => {
+        bubble.setText(text(), quip());
+        bubble.reposition();
+    });
+    const stopLanguageUpdates = onDocumentEvent('language-changed', () => { bubble.close(); show(); });
 }
 
 /**
@@ -67,7 +102,7 @@ function onViewChanged(bubble, refresh) {
  *
  * Step fields:
  *   id, hero?: bool
- *   text: string[] | (ctx) => string[]   (<= 2 short lines; asked again when the view changes)
+ *   text: string[] | (ctx) => string[]   (<= 2 short lines; asked again when the view or the language changes)
  *   quip?: string | fn
  *   when?: (ctx) => bool                  (false → step silently skipped)
  *   anchor?: (ctx) => rect|null           (bubble target, also highlighted)
@@ -107,13 +142,21 @@ function runStep(step, context, progress) {
         let unsubscribe = null;
         let currentAnchor = step.anchor || null;
         let stopViewUpdates = null;
+        let stopLanguageUpdates = null;
         // what the bubble says right now, unresolved: progress events replace it
         let currentText = { text: step.text, quip: step.quip };
         let currentHint = null;
 
+        /** Put the hint that is due into the bubble; a dynamic one goes first. */
+        function updateHint() {
+            if (!bubble.setHint) return; // hero cards have no hint
+            const dynamicHint = step.dynamicHint ? step.dynamicHint(context) : null;
+            bubble.setHint(resolveText(dynamicHint || currentHint, context));
+        }
+
         function showHint(hint) {
             currentHint = hint;
-            bubble.setHint(resolve(hint, context));
+            updateHint();
         }
 
         function cleanup() {
@@ -125,35 +168,23 @@ function runStep(step, context, progress) {
             if (hintTimer) clearTimeout(hintTimer);
             if (unsubscribe) unsubscribe();
             if (stopViewUpdates) stopViewUpdates();
+            if (stopLanguageUpdates) stopLanguageUpdates();
         }
 
         function finish(result) {
             if (finished) return;
             cleanup();
             if (result === 'done' && step.success) {
-                const successBubble = showBubble({
-                    text: resolve(step.success.text, context),
-                    quip: resolve(step.success.quip, context),
-                    getAnchorRect: currentAnchor ? () => currentAnchor(context) : null,
-                    getObstacles: context.getObstacles,
-                    getCriticalRects: context.getCriticalRects,
-                    isCameraMoving: context.isCameraMoving,
-                    buttons: [{
-                        label: 'Continue ›',
-                        onClick: () => { stop(); successBubble.close(); resolveStep('done'); },
-                    }],
-                });
-                const stop = onViewChanged(successBubble, () => successBubble.setText(
-                    resolve(step.success.text, context), resolve(step.success.quip, context)));
+                showSuccess(step, context, currentAnchor, () => resolveStep('done'));
                 return;
             }
             resolveStep(result);
         }
 
         const baseOptions = {
-            text: resolve(step.text, context),
-            quip: resolve(step.quip, context),
-            progress,
+            text: resolveText(step.text, context),
+            quip: resolveText(step.quip, context),
+            progress: progress(),
             getObstacles: context.getObstacles,
             getCriticalRects: () => {
                 const rects = context.getCriticalRects ? context.getCriticalRects() : [];
@@ -208,21 +239,15 @@ function runStep(step, context, progress) {
             }
         } else if (step.interaction === 'client') {
             bubble = show(baseOptions);
-            let staticHint = null;
             pollTimer = setInterval(() => {
                 if (finished) return;
                 if (step.cancel && step.cancel(context)) { finish('skip-step'); return; }
-                if (step.dynamicHint && bubble.setHint) {
-                    bubble.setHint(step.dynamicHint(context) || staticHint);
-                }
+                if (step.dynamicHint) updateHint();
                 if (step.check && step.check(context)) finish('done');
             }, 150);
             if (step.hint && bubble.setHint) {
                 hintTimer = setTimeout(() => {
-                    if (!finished) {
-                        staticHint = resolve(step.hint.text, context);
-                        bubble.setHint((step.dynamicHint && step.dynamicHint(context)) || staticHint);
-                    }
+                    if (!finished) showHint(step.hint.text);
                 }, step.hint.afterMs || 12000);
             }
         } else if (step.interaction === 'server') {
@@ -239,7 +264,7 @@ function runStep(step, context, progress) {
                     if (update) {
                         if (update.text && bubble.setText) {
                             currentText = { text: update.text, quip: update.quip };
-                            bubble.setText(resolve(update.text, context), resolve(update.quip, context));
+                            bubble.setText(resolveText(update.text, context), resolveText(update.quip, context));
                         }
                         if (update.hint && bubble.setHint) {
                             showHint(update.hint);
@@ -264,12 +289,21 @@ function runStep(step, context, progress) {
             }, step.hint.afterMs || 12000);
         }
 
-        if (bubble && bubble.setText) {
-            stopViewUpdates = onViewChanged(bubble, () => {
-                bubble.setText(resolve(currentText.text, context), resolve(currentText.quip, context));
-                if (currentHint) bubble.setHint(resolve(currentHint, context));
-            });
-        }
+        // See showSuccess; hero cards stand in the middle and never describe the picture.
+        stopViewUpdates = onDocumentEvent('view-changed', () => {
+            if (!bubble.setText) return;
+            bubble.setText(resolveText(currentText.text, context), resolveText(currentText.quip, context));
+            updateHint();
+            bubble.reposition();
+        });
+        stopLanguageUpdates = onDocumentEvent('language-changed', () => {
+            baseOptions.text = resolveText(currentText.text, context);
+            baseOptions.quip = resolveText(currentText.quip, context);
+            baseOptions.progress = progress();
+            bubble.close();
+            bubble = show(baseOptions);
+            updateHint();
+        });
     });
 }
 
@@ -347,7 +381,7 @@ export async function runSections(sections, context) {
 
         const step = section.steps[stepIndex];
         saveState({ active: true, section: section.id, step: stepIndex });
-        const progress = progressLabel(section.id, stepIndex, section.steps.length);
+        const progress = () => progressLabel(section.id, stepIndex, section.steps.length);
         const result = await runStep(step, context, progress);
         if (step.onLeave && result !== 'done-silent') step.onLeave(context, result);
 

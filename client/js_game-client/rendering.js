@@ -401,10 +401,10 @@ function drawFollowedPlayer(ctx, gs) {
   const player = gs.players && gs.players[followedPlayerId()];
   if (!player) return;
   const team = teamLetter(player.team) === 'A' ? 0 : 1;
-  const parts = [State.teamNames[team], roleName(player)];
-  if (State.showNames && State.humanNames[player.id]) parts.unshift(State.humanNames[player.id]);
-  if (player.is_knocked_out) parts.push('knocked out, back to hoops');
-  else if (player.dodgeball_immunity) parts.push('immune');
+  const parts = [State.teamNames[team], I18N.t(roleName(player))];
+  if (State.showNames && State.humanNames[player.id]) parts.unshift(I18N.playerName(State.humanNames[player.id]));
+  if (player.is_knocked_out) parts.push(I18N.t('knocked out, back to hoops'));
+  else if (player.dodgeball_immunity) parts.push(I18N.t('immune'));
   ctx.save();
   ctx.font = `bold ${Math.max(12, Math.round(Config.CANVAS_HEIGHT / 50))}px sans-serif`;
   ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
@@ -445,7 +445,7 @@ function drawHud(ctx, gs) {
       ctx.font = `${Math.max(9, Math.round(0.75 * Config.PLAYER_RADIUS * local))}px sans-serif`;
       ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
       if (in3d) { ctx.globalAlpha = player.is_knocked_out ? 0.45 : 0.9; ctx.fillStyle = '#ffffff'; ctx.shadowColor = 'rgba(0,0,0,0.8)'; ctx.shadowBlur = 3; }
-      ctx.fillText(humanName, anchor.x, bottom); ctx.restore();
+      ctx.fillText(I18N.playerName(humanName), anchor.x, bottom); ctx.restore();
     }
   }
 

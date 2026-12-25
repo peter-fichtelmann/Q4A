@@ -60,10 +60,11 @@ export function ensureClaimButton() {
   injectPulseStyle();
   const btn = document.createElement('button');
   btn.id = 'claimButton';
-  btn.title = 'Claim the third dodgeball (C)';
-  btn.innerHTML = State.isTouchDevice
-    ? 'CLAIM'
-    : 'CLAIM <span style="opacity: 0.7; font-size: 12px;">[C]</span>';
+  I18N.mark(btn, { title: 'Claim the third dodgeball (C)' });
+  const label = document.createElement('span');
+  I18N.mark(label, { text: 'CLAIM' });
+  btn.appendChild(label);
+  if (!State.isTouchDevice) btn.insertAdjacentHTML('beforeend', '<span style="opacity: 0.7; font-size: 12px;">[C]</span>');
   btn.style.cssText = 'position: fixed; right: 24px; bottom: calc(24px + env(safe-area-inset-bottom, 0px)); '
     + 'z-index: 1000; min-width: 88px; height: 88px; border-radius: 44px; padding: 0 16px; '
     + 'display: none; align-items: center; justify-content: center; gap: 6px; '

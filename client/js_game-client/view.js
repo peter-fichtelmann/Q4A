@@ -93,7 +93,7 @@ export async function setView(mode, { remember = true } = {}) {
       console.warn('3D view unavailable', err);
       wantMode = 'topdown';
       rememberMode('topdown');
-      showNotice('The 3D view is not available in this browser.');
+      showNotice(I18N.t('The 3D view is not available in this browser.'));
     }
   }
   // Maybe switched on to another view while it was loading.

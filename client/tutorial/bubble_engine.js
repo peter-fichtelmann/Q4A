@@ -69,8 +69,8 @@ function buildFooter(options) {
         const el = document.createElement('button');
         el.className = 'tut-nav';
         el.textContent = symbol;
-        el.dataset.tip = tip;
-        el.setAttribute('aria-label', tip);
+        el.dataset.tip = I18N.t(tip);
+        el.setAttribute('aria-label', I18N.t(tip));
         if (onClick) el.addEventListener('click', onClick);
         else el.disabled = true;
         footer.appendChild(el);
@@ -142,7 +142,7 @@ function polygonRects(polygon) {
  * options:
  *   text: string[] (<= 2 short lines)
  *   quip: optional string
- *   buttons: [{label, kind: 'primary'|'secondary', onClick}]
+ *   buttons: [{label, kind: 'primary'|'secondary', onClick}]  (label in English, translated here)
  *   progress: optional string ("Section 2/4 · Step 1/5")
  *   onSkipStep / onSkipSection / onExit: optional callbacks (footer icon actions)
  *   showPrevStep / showPrevSection: render the ‹ / ‹‹ controls
@@ -196,7 +196,7 @@ export function showBubble(options) {
         options.buttons.forEach((button) => {
             const el = document.createElement('button');
             el.className = 'tut-btn' + (button.kind === 'secondary' ? ' tut-btn-secondary' : '');
-            el.textContent = button.label;
+            el.textContent = I18N.t(button.label);
             el.addEventListener('click', button.onClick);
             actions.appendChild(el);
         });
@@ -484,7 +484,7 @@ export function showHero(options) {
         options.buttons.forEach((button) => {
             const el = document.createElement('button');
             el.className = 'tut-btn' + (button.kind === 'secondary' ? ' tut-btn-secondary' : '');
-            el.textContent = button.label;
+            el.textContent = I18N.t(button.label);
             el.addEventListener('click', button.onClick);
             actions.appendChild(el);
         });

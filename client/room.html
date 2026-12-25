@@ -3,60 +3,61 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Quadball - Room Lobby</title>
+    <title data-i18n>Quadball - Room Lobby</title>
     <link rel="stylesheet" href="/client/styles.css">
 </head>
 <body>
     <div id="policyBanner" class="policy-banner hidden" role="alert">
         <span id="policyBannerText"></span>
-        <button type="button" class="policy-banner-close" onclick="hidePolicyBanner()" aria-label="Dismiss">&times;</button>
+        <button type="button" class="policy-banner-close" onclick="hidePolicyBanner()" aria-label="Dismiss" data-i18n-aria-label>&times;</button>
     </div>
     <div class="container room-container">
-        <h1>Room Lobby</h1>
-        <h3 class="subtitle">Configure teams and roles before starting</h3>
+        <div class="language-toggle"></div>
+        <h1 data-i18n>Room Lobby</h1>
+        <h3 class="subtitle" data-i18n>Configure teams and roles before starting</h3>
 
         <div class="room-status">
-            <h3>Room ID</h3>
+            <h3 data-i18n>Room ID</h3>
             <p>
                 <strong id="roomId"></strong>
-                <button onclick="copyRoomId()" class="btn btn-small">Copy Room ID</button>
+                <button onclick="copyRoomId()" class="btn btn-small" data-i18n>Copy Room ID</button>
             </p>
-            <p class="hint">Share this Room ID with players from the main lobby page.</p>
+            <p class="hint" data-i18n>Share this Room ID with players from the main lobby page.</p>
         </div>
 
-        <p class="room-hint">Drag and drop your player box to team and position of your dreams</p>
+        <p class="room-hint" data-i18n>Drag and drop your player box to team and position of your dreams</p>
 
         <div class="room-board">
             <section class="board-column">
                 <h2 id="teamAName" class="team-name">Team A</h2>
                 <div id="teamASkill" class="cpu-skill" role="group" data-team="0"
-                     aria-label="Skill level of this team's computer controlled players"
-                     title="Sets the skill level of this team's computer controlled players">
-                    <span class="cpu-skill-label">Computer skill</span>
+                     aria-label="Skill level of this team's computer controlled players" data-i18n-aria-label
+                     title="Sets the skill level of this team's computer controlled players" data-i18n-title>
+                    <span class="cpu-skill-label" data-i18n>Computer skill</span>
                     <div class="cpu-skill-options">
-                        <button type="button" class="cpu-skill-btn" data-level="low" aria-pressed="false">Low</button>
-                        <button type="button" class="cpu-skill-btn" data-level="medium" aria-pressed="false">Medium</button>
-                        <button type="button" class="cpu-skill-btn" data-level="high" aria-pressed="false">High</button>
+                        <button type="button" class="cpu-skill-btn" data-level="low" aria-pressed="false" data-i18n>Low</button>
+                        <button type="button" class="cpu-skill-btn" data-level="medium" aria-pressed="false" data-i18n>Medium</button>
+                        <button type="button" class="cpu-skill-btn" data-level="high" aria-pressed="false" data-i18n>High</button>
                     </div>
                 </div>
                 <div id="teamASlots" class="slot-grid"></div>
             </section>
 
             <section class="board-column center-column">
-                <h2>Spectators</h2>
+                <h2 data-i18n>Spectators</h2>
                 <div id="spectatorDropzone" class="spectator-dropzone"></div>
             </section>
 
             <section class="board-column">
                 <h2 id="teamBName" class="team-name">Team B</h2>
                 <div id="teamBSkill" class="cpu-skill" role="group" data-team="1"
-                     aria-label="Skill level of this team's computer controlled players"
-                     title="Sets the skill level of this team's computer controlled players">
-                    <span class="cpu-skill-label">Computer skill</span>
+                     aria-label="Skill level of this team's computer controlled players" data-i18n-aria-label
+                     title="Sets the skill level of this team's computer controlled players" data-i18n-title>
+                    <span class="cpu-skill-label" data-i18n>Computer skill</span>
                     <div class="cpu-skill-options">
-                        <button type="button" class="cpu-skill-btn" data-level="low" aria-pressed="false">Low</button>
-                        <button type="button" class="cpu-skill-btn" data-level="medium" aria-pressed="false">Medium</button>
-                        <button type="button" class="cpu-skill-btn" data-level="high" aria-pressed="false">High</button>
+                        <button type="button" class="cpu-skill-btn" data-level="low" aria-pressed="false" data-i18n>Low</button>
+                        <button type="button" class="cpu-skill-btn" data-level="medium" aria-pressed="false" data-i18n>Medium</button>
+                        <button type="button" class="cpu-skill-btn" data-level="high" aria-pressed="false" data-i18n>High</button>
                     </div>
                 </div>
                 <div id="teamBSlots" class="slot-grid"></div>
@@ -64,13 +65,15 @@
         </div>
 
         <div class="actions">
-            <button id="startBtn" onclick="startGame()" class="btn btn-primary hidden">Start Game</button>
-            <button onclick="goBackToLobby()" class="btn btn-secondary">Back To Main Lobby</button>
+            <button id="startBtn" onclick="startGame()" class="btn btn-primary hidden" data-i18n>Start Game</button>
+            <button onclick="goBackToLobby()" class="btn btn-secondary" data-i18n>Back To Main Lobby</button>
         </div>
 
         <div id="status" class="status"></div>
     </div>
 
+    <script src="/client/i18n/i18n.js"></script>
+    <script src="/client/i18n/de.js"></script>
     <script src="/client/client_palette.js"></script>
     <script src="/client/room_client.js"></script>
     <script src="/client/tutorial/loader.js"></script>

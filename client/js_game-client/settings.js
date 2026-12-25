@@ -1,5 +1,5 @@
 // In-game settings menu. Opening it pauses the game for everybody; it offers this
-// player's audio volume, toggles for the throw assist, the human players' names and the
+// player's language, audio volume, toggles for the throw assist, the human players' names and the
 // broadcast camera, a way into the room lobby (positions and teams, spectating, computer
 // skill) and leaving the game. The tutorial has no settings menu.
 //
@@ -76,14 +76,37 @@ const VIEW_NAMES = {
   player: "Player's eyes (3D)",
 };
 
+/** The language of this player; choosing another one builds the open menu anew. */
+function languageRow() {
+  const label = el('label', 'display: flex; align-items: center; gap: 8px;');
+  label.appendChild(el('span', '', I18N.t('Language')));
+  const select = el('select', 'flex: 1; padding: 6px; font-size: 15px;');
+  select.id = 'languageSelect';
+  for (const { code, name } of I18N.languages()) {
+    const option = el('option', '', name);
+    option.value = code;
+    select.appendChild(option);
+  }
+  select.value = I18N.language;
+  select.addEventListener('change', () => {
+    I18N.setLanguage(select.value);
+    panel.remove();
+    buildPanel();
+  });
+  label.appendChild(select);
+  return label;
+}
+
 /** Build the menu; it is built anew each time it opens and shows the current settings. */
 function buildPanel() {
+  const { t } = I18N;
   panel = el('div', OVERLAY_CSS);
   panel.id = 'settingsPanel';
   const card = el('div', CARD_CSS);
-  card.appendChild(el('h2', 'margin: 0 0 14px 0;', 'Settings'));
+  card.appendChild(el('h2', 'margin: 0 0 14px 0;', t('Settings')));
+  card.appendChild(languageRow());
 
-  card.appendChild(el('div', 'margin-bottom: 6px;', 'Volume'));
+  card.appendChild(el('div', 'margin: 14px 0 6px 0;', t('Volume')));
   const slider = el('input', 'width: 100%;');
   slider.type = 'range';
   slider.min = '0';
@@ -98,7 +121,7 @@ function buildPanel() {
   assistBox.checked = throwAssist;
   assistBox.addEventListener('change', () => setThrowAssist(assistBox.checked));
   assistLabel.appendChild(assistBox);
-  assistLabel.appendChild(el('span', '', 'Throw assist (corrects passes, beats and shots by a few degrees)'));
+  assistLabel.appendChild(el('span', '', t('Throw assist (corrects passes, beats and shots by a few degrees)')));
   card.appendChild(assistLabel);
 
   const namesLabel = el('label', 'display: flex; align-items: center; gap: 8px; margin-top: 10px; cursor: pointer;');
@@ -107,15 +130,15 @@ function buildPanel() {
   namesBox.checked = State.showNames;
   namesBox.addEventListener('change', () => setShowNames(namesBox.checked));
   namesLabel.appendChild(namesBox);
-  namesLabel.appendChild(el('span', '', 'Show names of human players above their players'));
+  namesLabel.appendChild(el('span', '', t('Show names of human players above their players')));
   card.appendChild(namesLabel);
 
   // The picture of the pitch (view.js); the game itself is the same in all of them.
   const viewLabel = el('label', 'display: flex; align-items: center; gap: 8px; margin-top: 10px;');
-  viewLabel.appendChild(el('span', '', 'Camera (key V)'));
+  viewLabel.appendChild(el('span', '', t('Camera (key V)')));
   const viewSelect = el('select', 'flex: 1; padding: 6px; font-size: 15px;');
   for (const mode of View.VIEW_MODES) {
-    const option = el('option', '', VIEW_NAMES[mode]);
+    const option = el('option', '', t(VIEW_NAMES[mode]));
     option.value = mode;
     viewSelect.appendChild(option);
   }
@@ -125,15 +148,15 @@ function buildPanel() {
   viewLabel.appendChild(viewSelect);
   card.appendChild(viewLabel);
 
-  const lobbyBtn = el('button', BTN_CSS, 'Change game room (teams, positions & computer skill)');
+  const lobbyBtn = el('button', BTN_CSS, t('Change game room (teams, positions & computer skill)'));
   lobbyBtn.addEventListener('click', showLobby);
   card.appendChild(lobbyBtn);
 
-  const resumeBtn = el('button', BTN_CSS + 'background: #2e7d4f;', 'Resume game');
+  const resumeBtn = el('button', BTN_CSS + 'background: #2e7d4f;', t('Resume game'));
   resumeBtn.addEventListener('click', closeMenu);
   card.appendChild(resumeBtn);
 
-  const leaveBtn = el('button', BTN_CSS, 'Leave game');
+  const leaveBtn = el('button', BTN_CSS, t('Leave game'));
   leaveBtn.addEventListener('click', () => {
     if (State.gameSocket) State.gameSocket.close();
     window.location.href = '/';
@@ -151,7 +174,7 @@ function showLobby() {
   card.style.display = 'none';
   const wrap = el('div', CARD_CSS + 'width: min(1000px, 96vw); height: 90vh; padding: 10px; display: flex; flex-direction: column;');
   wrap.id = 'settingsLobbyWrap';
-  const back = el('button', BTN_CSS + 'width: auto; margin: 0 0 8px 0; align-self: flex-start;', '← Back to settings');
+  const back = el('button', BTN_CSS + 'width: auto; margin: 0 0 8px 0; align-self: flex-start;', I18N.t('← Back to settings'));
   back.addEventListener('click', () => {
     wrap.remove();
     lobbyFrame = null;
@@ -194,13 +217,13 @@ export function applyPauseState(message) {
     return;
   }
   if (menuOpen) return;
-  const who = (message.by && message.by.length) ? message.by.join(', ') : 'A player';
+  const who = (message.by && message.by.length) ? message.by.map(I18N.playerName).join(', ') : I18N.t('A player');
   if (!pausedBanner) {
     pausedBanner = el('div', OVERLAY_CSS + 'pointer-events: auto; font-size: 22px; text-align: center;');
     pausedBanner.id = 'pausedBanner';
     document.body.appendChild(pausedBanner);
   }
-  pausedBanner.textContent = `Game paused – ${who} is in the settings menu`;
+  pausedBanner.textContent = I18N.t('Game paused – {who} is in the settings menu', { who });
 }
 
 let toggleListenerAdded = false;
@@ -215,7 +238,7 @@ export function ensureSettingsButton() {
   const btn = document.createElement('button');
   btn.id = 'settingsButton';
   btn.innerHTML = '⚙';
-  btn.title = 'Settings (Esc)';
+  I18N.mark(btn, { title: 'Settings (Esc)' });
   btn.style.cssText = buttonStyle(SETTINGS_BUTTON_TOP);
   onActivate(btn, toggleMenu);
   document.body.appendChild(btn);

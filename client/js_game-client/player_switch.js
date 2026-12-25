@@ -75,7 +75,7 @@ export function ensureButtons() {
     const btn = document.createElement('button');
     btn.id = spec.id;
     btn.innerHTML = spec.glyph;
-    btn.title = spec.title;
+    I18N.mark(btn, { title: spec.title });
     btn.style.cssText = buttonStyle(spec.top);
     btn.addEventListener('mouseenter', () => {
       btn.style.borderColor = 'rgba(255,255,255,0.6)';
@@ -141,7 +141,7 @@ export function showForbidden(mode, reason) {
   const text = REASON_MESSAGES[reason];
   if (text) {
     const spec = BUTTONS.find((entry) => entry.mode === mode);
-    note = messageElement(text, spec ? spec.top : 58);
+    note = messageElement(I18N.t(text), spec ? spec.top : 58);
     document.body.appendChild(note);
   }
 

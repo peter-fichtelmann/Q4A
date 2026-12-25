@@ -430,7 +430,7 @@ input:focus, select:focus {
 }
 
 .player-name-input {
-    width: 75%;
+    width: 95%;
     margin: 0 auto;
     border: 1px solid #6a7899;
     border-radius: 4px;
@@ -707,3 +707,40 @@ body.ingame .room-status,
 body.ingame .subtitle,
 body.ingame h1 { display: none; }
 body.ingame .room-container { padding-top: 8px; }
+
+
+/* Language buttons above the lobby and the game room (filled by i18n/i18n.js) */
+.language-toggle {
+    display: flex;
+    justify-content: flex-end;
+    margin-bottom: 10px;
+}
+
+.language-btn {
+    padding: 6px 12px;
+    border: 1px solid #b9c2dd;
+    margin-left: -1px;
+    background: white;
+    color: #4a5578;
+    font-family: inherit;
+    font-size: 0.85rem;
+    font-weight: bold;
+    cursor: pointer;
+}
+
+.language-btn:first-child { border-radius: 5px 0 0 5px; }
+.language-btn:last-child { border-radius: 0 5px 5px 0; }
+
+.language-btn.active {
+    background: #667eea;
+    border-color: #667eea;
+    color: white;
+}
+
+.language-btn:focus-visible {
+    outline: 2px solid #3f6bff;
+    outline-offset: 2px;
+}
+
+/* The settings menu around the embedded room lobby has the language itself. */
+body.ingame .language-toggle { display: none; }

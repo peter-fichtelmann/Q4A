@@ -139,8 +139,8 @@ const sections = [
                 success: {
                     text: (ctx) => {
                         const player = myPlayer();
-                        const name = player ? player.name : 'Trainee';
-                        return [`${name}, huh? Sounds dangerous. I like it.`];
+                        const name = player ? I18N.playerName(player.name) : I18N.t('Trainee');
+                        return I18N.t(['{name}, huh? Sounds dangerous. I like it.'], { name });
                     },
                 },
             },

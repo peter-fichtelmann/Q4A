@@ -1,16 +1,10 @@
 // Lobby entry point: renders the tutorial button above Create/Join Room and
-// creates a private tutorial room via its own lobby websocket.
-
-function updateStatus(message, type) {
-    const status = document.getElementById('status');
-    if (!status) return;
-    status.textContent = message;
-    status.className = `status ${type || 'info'}`;
-}
+// creates a private tutorial room via its own lobby websocket. updateStatus is a global of
+// lobby_client.js.
 
 function startTutorial(button) {
     button.disabled = true;
-    updateStatus('Summoning Coach Donatella…', 'info');
+    window.updateStatus('Summoning Coach Donatella…', 'info');
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const socket = new WebSocket(`${protocol}//${window.location.host}/ws/lobby`);
 
@@ -45,7 +39,7 @@ function startTutorial(button) {
 
     socket.onerror = () => {
         button.disabled = false;
-        updateStatus('Could not start the tutorial. Please try again.', 'error');
+        window.updateStatus('Could not start the tutorial. Please try again.', 'error');
     };
 }
 
@@ -58,12 +52,12 @@ function renderButton() {
 
     const button = document.createElement('button');
     button.className = 'tut-lobby-btn';
-    button.innerHTML = '🐾 Play the Tutorial';
+    I18N.mark(button, { text: '🐾 Play the Tutorial' });
     button.addEventListener('click', () => startTutorial(button));
 
     const hint = document.createElement('div');
     hint.className = 'tut-lobby-hint';
-    hint.textContent = 'New to Q4A? Mascot Donatella will show you the ropes.';
+    I18N.mark(hint, { text: 'New to Q4A? Mascot Donatella will show you the ropes.' });
 
     wrapper.appendChild(button);
     wrapper.appendChild(hint);

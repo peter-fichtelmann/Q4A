@@ -400,10 +400,16 @@ const cameraSwitchStep = {
     allCameras: true,
     anchor: () => A.domRect('#viewToggleButton'),
     quip: QUIPS.surroundings,
-    text: (ctx) => [
-        cameraTour(ctx).seen.size === 2 ? 'There is one more camera.' : 'Let us look through the next one.',
-        ctx.isTouch ? 'Tap 🎥 to switch!' : 'Press V (or click 🎥) to switch!',
-    ],
+    text: (ctx) => {
+        if (cameraTour(ctx).seen.size === 2) {
+            return ctx.isTouch
+                ? ['There is one more camera.', 'Tap 🎥 to switch!']
+                : ['There is one more camera.', 'Press V (or click 🎥) to switch!'];
+        }
+        return ctx.isTouch
+            ? ['Let us look through the next one.', 'Tap 🎥 to switch!']
+            : ['Let us look through the next one.', 'Press V (or click 🎥) to switch!'];
+    },
     interaction: 'client',
     onEnter: (ctx) => {
         stageCameraTour(ctx);
@@ -454,13 +460,16 @@ const cameraTourSteps = [
         when: (ctx) => !cameraTour(ctx).skipped && cameraMode() !== cameraTour(ctx).start,
         allCameras: true,
         anchor: () => A.domRect('#viewToggleButton'),
-        text: (ctx) => ['Those are all three. Switch once more', `with ${ctx.isTouch ? '🎥' : 'V or 🎥'} and you are back at the first.`],
+        text: (ctx) => (ctx.isTouch
+            ? ['Those are all three. Switch once more', 'with 🎥 and you are back at the first.']
+            : ['Those are all three. Switch once more', 'with V or 🎥 and you are back at the first.']),
         interaction: 'client',
         onEnter: stageCameraTour,
         check: (ctx) => cameraMode() === cameraTour(ctx).start,
         success: {
-            text: (ctx) => [`${ctx.isTouch ? '🎥 switches' : 'V or 🎥 switches'} whenever you like. Only the`,
-                'view through your eyes waits for real matches.'],
+            text: (ctx) => (ctx.isTouch
+                ? ['🎥 switches whenever you like. Only the', 'view through your eyes waits for real matches.']
+                : ['V or 🎥 switches whenever you like. Only the', 'view through your eyes waits for real matches.']),
             quip: QUIPS.meow,
         },
     },
@@ -571,16 +580,18 @@ const sections = [
                 // the blue bar only shows while a throw charges: point at its place
                 anchor: () => A.throwBarRect(),
                 quip: QUIPS.paws,
-                text: (ctx) => ['This blue bar shows your throw strength.',
-                    ctx.isTouch ? 'Run, then tap the right side: a soft throw!' : 'Run, then click (or tap Space): a soft throw!'],
+                text: (ctx) => ctx.isTouch
+                    ? ['This blue bar shows your throw strength.', 'Run, then tap the right side: a soft throw!']
+                    : ['This blue bar shows your throw strength.', 'Run, then click (or tap Space): a soft throw!'],
                 interaction: 'server',
                 progressUpdates: {
                     retry: { hint: 'Out of bounds! Stay on the pitch and try again.' },
                     dropped: { hint: 'Dropped! The ball flies where you run, so keep moving as you throw.' },
                     too_hard: { hint: 'That was a hard one. Let go sooner, before the bar is half full.' },
                     soft_done: {
-                        text: (ctx) => ['Soft: only a bit of blue. Now hold',
-                            `${ctx.isTouch ? 'the right side' : 'click (or Space)'} until the bar is full!`],
+                        text: (ctx) => ctx.isTouch
+                            ? ['Soft: only a bit of blue. Now hold', 'the right side until the bar is full!']
+                            : ['Soft: only a bit of blue. Now hold', 'click (or Space) until the bar is full!'],
                         hint: 'You get the ball back in a moment. A full bar throws by itself.',
                     },
                     too_soft: { hint: 'Not full yet. Keep holding until the ball leaves by itself.' },

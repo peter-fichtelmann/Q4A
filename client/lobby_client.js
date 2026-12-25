@@ -31,7 +31,7 @@ function handleLobbyMessage(message) {
         isCreator = true;
         document.getElementById('roomId').textContent = message.room_id;
         document.getElementById('roomStatus').classList.remove('hidden');
-        updateStatus(`Room created! Room ID: ${message.room_id}`);
+        updateStatus('Room created! Room ID: {roomId}', 'info', { roomId: message.room_id });
         redirectToRoomLobby(message.room_id, message.player_id, true);
     } else if (message.type === 'join_successful') {
         currentRoom = message.room_id;
@@ -39,7 +39,7 @@ function handleLobbyMessage(message) {
         updateStatus('Joined room successfully!');
         redirectToRoomLobby(message.room_id, message.player_id, false);
     } else if (message.type === 'join_failed') {
-        updateStatus('Failed to join room: ' + message.error, 'error');
+        updateStatus('Failed to join room: {error}', 'error', { error: message.error });
     } else if (message.type === 'rooms_list') {
         displayAvailableRooms(message.rooms);
     }
@@ -104,15 +104,19 @@ function loadAvailableRooms() {
     }));
 }
 
+// The rooms of the last list from the server, to redraw them in another language.
+let availableRooms = null;
+
 /** Fill the room list, which is part of the join modal (the inline join form has none). */
 function displayAvailableRooms(rooms) {
+    availableRooms = rooms;
     const container = document.getElementById('availableRooms');
     if (!container) return;
 
     container.innerHTML = '';
     
     if (rooms.length === 0) {
-        container.innerHTML = '<p>No available rooms</p>';
+        container.innerHTML = `<p>${I18N.t('No available rooms')}</p>`;
         return;
     }
     
@@ -120,9 +124,10 @@ function displayAvailableRooms(rooms) {
         const div = document.createElement('div');
         div.className = 'room-item';
         div.innerHTML = `
-            <p><strong>${room.creator_name}'s Room</strong> (${room.players_count}/${room.max_players})</p>
-            <button onclick="selectRoom('${room.room_id}')" class="btn btn-small">Select</button>
+            <p><strong></strong> (${room.players_count}/${room.max_players})</p>
+            <button onclick="selectRoom('${room.room_id}')" class="btn btn-small">${I18N.t('Select')}</button>
         `;
+        div.querySelector('strong').textContent = I18N.t("{name}'s Room", { name: I18N.playerName(room.creator_name) });
         container.appendChild(div);
     });
 }
@@ -187,12 +192,32 @@ function hideInlineJoin() {
     if (inline) inline.classList.add('hidden');
 }
 
-/** Show a status line; `type` ('info' | 'success' | 'error') is added to it as a CSS class. */
-function updateStatus(message, type = 'info') {
+// The status line on screen, { message, type, params }, to redraw it in another language.
+let currentStatus = null;
+
+/**
+ * Show a status line in the chosen language. `message` is the English text, with {placeholders}
+ * for `params`; params.error is a message of the server and gets translated too.
+ * `type` ('info' | 'success' | 'error') is added to the line as a CSS class.
+ */
+function updateStatus(message, type = 'info', params = {}) {
+    currentStatus = { message, type, params };
+    renderStatus();
+}
+
+function renderStatus() {
     const status = document.getElementById('status');
-    status.textContent = message;
+    if (!status || !currentStatus) return;
+
+    const { message, type, params } = currentStatus;
+    status.textContent = I18N.t(message, { ...params, error: I18N.t(params.error) });
     status.className = `status ${type}`;
 }
+
+document.addEventListener('language-changed', () => {
+    renderStatus();
+    if (availableRooms) displayAvailableRooms(availableRooms);
+});
 
 // Connect to lobby on page load
 window.addEventListener('load', () => {

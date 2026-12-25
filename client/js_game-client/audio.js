@@ -227,8 +227,12 @@ export function noteKnockouts(players) {
 // Referee voice (penalty turnovers, inbounding, flag catch verdict).
 
 // Speech voices carry no gender, so it is guessed from the voice name.
-const FEMALE_VOICE_HINTS = ['female', 'woman', 'zira', 'samantha', 'victoria', 'karen', 'moira', 'tessa', 'fiona', 'hazel', 'susan', 'catherine', 'jenny', 'aria', 'libby', 'sonia', 'natasha', 'emma', 'serena', 'allison', 'ava', 'kate', 'linda', 'heather', 'michelle', 'clara', 'eva', 'katja', 'hedda', 'anna', 'amy', 'joanna', 'salli', 'kimberly', 'ivy', 'kendra'];
-const MALE_VOICE_HINTS = ['male', 'man', 'david', 'mark', 'daniel', 'alex', 'fred', 'george', 'guy', 'ryan', 'james', 'thomas', 'oliver', 'arthur', 'aaron', 'rishi', 'tom', 'stefan', 'conrad', 'christopher', 'eric', 'brian', 'matthew', 'justin', 'joey', 'william', 'gordon', 'lee', 'richard', 'paul'];
+const FEMALE_VOICE_HINTS = ['female', 'woman', 'zira', 'samantha', 'victoria', 'karen', 'moira', 'tessa', 'fiona', 'hazel', 'susan', 'catherine', 'jenny', 'aria', 'libby', 'sonia', 'natasha', 'emma', 'serena', 'allison', 'ava', 'kate', 'linda', 'heather', 'michelle', 'clara', 'eva', 'amy', 'joanna', 'salli', 'kimberly', 'ivy', 'kendra',
+  // German
+  'katja', 'hedda', 'anna', 'amala', 'seraphina', 'petra', 'marlene', 'vicki', 'helena', 'gisela', 'elke', 'louisa', 'klarissa', 'maja', 'tanja', 'ingrid', 'leni', 'hannah'];
+const MALE_VOICE_HINTS = ['male', 'man', 'david', 'mark', 'daniel', 'alex', 'fred', 'george', 'guy', 'ryan', 'james', 'thomas', 'oliver', 'arthur', 'aaron', 'rishi', 'tom', 'christopher', 'eric', 'brian', 'matthew', 'justin', 'joey', 'william', 'gordon', 'lee', 'richard', 'paul',
+  // German
+  'stefan', 'conrad', 'killian', 'florian', 'markus', 'hans', 'ralf', 'bernd', 'christoph', 'kasper', 'klaus', 'jonas', 'jan', 'karsten', 'michael', 'martin', 'yannick', 'viktor'];
 // Pitch used to tell the genders apart when no matching voice is installed.
 const FALLBACK_PITCH = { female: 1.35, male: 0.75 };
 
@@ -237,10 +241,25 @@ function nameMatches(name, hints) {
   return hints.some((hint) => words.includes(hint));
 }
 
-/** An installed English voice and the pitch to use for `gender`; `voice` is null without any. */
-function pickVoice(gender) {
-  const synth = window.speechSynthesis;
-  const voices = synth.getVoices().filter((voice) => /^en/i.test(voice.lang));
+/** The voices that speak `language` ('en', 'de', ...); their tags look like de-DE, on Android de_DE. */
+function voicesFor(language) {
+  return window.speechSynthesis.getVoices().filter((voice) => voice.lang.toLowerCase().split(/[-_]/)[0] === language);
+}
+
+/**
+ * The language to speak: the one on screen, or English when the browser has voices but none for it
+ * (an English voice reading out another language is hard to follow). Without a voice list, which
+ * some browsers load late, the browser is left to find a voice.
+ */
+function spokenLanguage() {
+  const language = I18N.language;
+  if (window.speechSynthesis.getVoices().length === 0 || voicesFor(language).length > 0) return language;
+  return 'en';
+}
+
+/** A voice for `language` and the pitch to use for `gender`; `voice` is null without any. */
+function pickVoice(gender, language) {
+  const voices = voicesFor(language);
   const hints = gender === 'female' ? FEMALE_VOICE_HINTS : MALE_VOICE_HINTS;
   // 'female' contains 'male', so whole words are compared and female names are excluded for men.
   const matching = voices.filter((voice) => nameMatches(voice.name, hints)
@@ -249,13 +268,17 @@ function pickVoice(gender) {
   return { voice: voices[0] || null, pitch: FALLBACK_PITCH[gender] };
 }
 
-/** Say `text` in a randomly chosen male or female voice, unless muted. */
-export function speak(text) {
+/**
+ * Speak in a randomly chosen male or female voice, unless muted. `buildText` gets the translation
+ * function t(english, params) of the language that is spoken and returns the text.
+ */
+export function speak(buildText) {
   if (muted || typeof window === 'undefined' || !window.speechSynthesis) return;
   const gender = Math.random() < 0.5 ? 'female' : 'male';
-  const { voice, pitch } = pickVoice(gender);
-  const utterance = new SpeechSynthesisUtterance(text);
-  if (voice) { utterance.voice = voice; utterance.lang = voice.lang; } else { utterance.lang = 'en-US'; }
+  const language = spokenLanguage();
+  const { voice, pitch } = pickVoice(gender, language);
+  const utterance = new SpeechSynthesisUtterance(buildText((text, params) => I18N.tIn(language, text, params)));
+  if (voice) { utterance.voice = voice; utterance.lang = voice.lang; } else { utterance.lang = I18N.speechTag(language); }
   utterance.pitch = pitch;
   utterance.volume = masterVolume;
   window.speechSynthesis.speak(utterance);
@@ -287,7 +310,7 @@ export function setMuted(nextMuted) {
 function updateMuteButton() {
   if (!muteButton) return;
   muteButton.innerHTML = muted ? '🔇' : '🔊';
-  muteButton.title = muted ? 'Unmute' : 'Mute';
+  I18N.mark(muteButton, { title: muted ? 'Unmute' : 'Mute' });
 }
 
 /** Create the mute button on the first call. */

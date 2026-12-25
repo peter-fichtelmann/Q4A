@@ -59,7 +59,7 @@ function handleLobbyMessage(message) {
     } else if (message.type === 'players_updated') {
         applyRoomState(message.players || [], message.slots || {}, message.team_names, message.cpu_skill);
     } else if (message.type === 'attach_failed') {
-        updateStatus(`Unable to attach to room: ${message.error}`, 'error');
+        updateStatus('Unable to attach to room: {error}', 'error', { error: message.error });
     } else if (message.type === 'update_failed') {
         if (message.reason === 'language_policy') {
             showPolicyBanner(message.error);
@@ -158,7 +158,7 @@ function renderTeamNames(force) {
         input.className = 'team-name-input';
         input.maxLength = 24;
         input.value = teamNames[team];
-        input.title = 'Rename team';
+        input.title = I18N.t('Rename team');
 
         const submit = () => {
             const newName = (input.value || '').trim();
@@ -234,7 +234,7 @@ function buildSlotElement(slotId, playersById) {
     } else {
         const empty = document.createElement('div');
         empty.className = 'slot-empty';
-        empty.textContent = 'Drop here';
+        empty.textContent = I18N.t('Drop here');
         wrapper.appendChild(empty);
     }
 
@@ -254,16 +254,17 @@ function buildPlayerCard(player) {
         nameInput.type = 'text';
         nameInput.className = 'player-name-input';
         nameInput.maxLength = 32;
-        nameInput.value = player.name || '';
-        nameInput.placeholder = 'Enter name';
+        const shownName = I18N.playerName(player.name) || '';
+        nameInput.value = shownName;
+        nameInput.placeholder = I18N.t('Enter name');
 
         const submitName = () => {
             const newName = (nameInput.value || '').trim();
             if (!newName) {
-                nameInput.value = player.name || '';
+                nameInput.value = shownName;
                 return;
             }
-            if (newName === (player.name || '')) return;
+            if (newName === shownName) return;
             updatePlayerName(newName);
         };
 
@@ -280,7 +281,7 @@ function buildPlayerCard(player) {
         nameInput.addEventListener('blur', submitName);
         card.appendChild(nameInput);
     } else {
-        card.textContent = player.name;
+        card.textContent = I18N.playerName(player.name);
     }
 
     if (draggable) {
@@ -574,8 +575,9 @@ let policyBannerTimer = null;
 function showPolicyBanner(message) {
     const banner = document.getElementById('policyBanner');
     if (!banner) return;
-    document.getElementById('policyBannerText').textContent = message
-        || 'That name goes against our language policy. Please choose another one.';
+    I18N.mark(document.getElementById('policyBannerText'), {
+        text: message || 'That name goes against our language policy. Please choose another one.',
+    });
     banner.classList.remove('hidden');
     clearTimeout(policyBannerTimer);
     policyBannerTimer = setTimeout(hidePolicyBanner, POLICY_BANNER_MS);
@@ -587,13 +589,33 @@ function hidePolicyBanner() {
     if (banner) banner.classList.add('hidden');
 }
 
-function updateStatus(message, type = 'info') {
-    const status = document.getElementById('status');
-    if (!status) return;
+// The status line on screen, { message, type, params }, to redraw it in another language.
+let currentStatus = null;
 
-    status.textContent = message;
+/**
+ * Show a status line in the chosen language. `message` is the English text, with {placeholders}
+ * for `params`; params.error is a message of the server and gets translated too.
+ * `type` ('info' | 'success' | 'error') is added to the line as a CSS class.
+ */
+function updateStatus(message, type = 'info', params = {}) {
+    currentStatus = { message, type, params };
+    renderStatus();
+}
+
+function renderStatus() {
+    const status = document.getElementById('status');
+    if (!status || !currentStatus) return;
+
+    const { message, type, params } = currentStatus;
+    status.textContent = I18N.t(message, { ...params, error: I18N.t(params.error) });
     status.className = `status ${type}`;
 }
+
+document.addEventListener('language-changed', () => {
+    renderStatus();
+    renderTeamNames(true);
+    renderBoard();
+});
 
 window.addEventListener('load', () => {
     const params = getRequiredParams();
