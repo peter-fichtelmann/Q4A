@@ -472,24 +472,34 @@ function addHair(merger, f, surface, detail) {
   }
 }
 
-/** Glasses with clear lenses, so only the frame is there. */
-function addGlasses(merger, f, surface, detail) {
-  if (f.glasses === 'none') return;
-  const colour = new THREE.Color(f.frame);
+/**
+ * Where the glasses sit: the height of their middle, the depth of the lenses, how far a point at x
+ * is bent back, and the outline of a lens as `corners` points.
+ */
+function glassesShape(f, surface) {
   const y = f.eyeY - 0.03;
   const front = surface.at(f.eyeX, f.eyeY).z + 0.17; // clear of the open eyelids
   const bow = (x) => front - 0.35 * Math.max(0, x - f.eyeX) ** 1.5; // the outer edges bend back
-  const tube = (points, closed, segments, radius) => merger.add(
-    new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points, closed), segments, radius, detail.around, closed), colour);
   const roundness = f.glasses === 'round' ? 1 : 0.45; // exponent of the outline, 1 is an ellipse
   const bend = (value) => Math.sign(value) * Math.abs(value) ** roundness;
+  const outline = (side, corners) => Array.from({ length: corners }, (_, i) => {
+    const angle = (i / corners) * 2 * Math.PI;
+    const x = f.eyeX + f.glassesWidth * bend(Math.cos(angle));
+    return vec(side * x, y + f.glassesHeight * bend(Math.sin(angle)), bow(x));
+  });
+  return { y, front, bow, outline };
+}
+
+/** The frame of the glasses; the lenses are a mesh of their own, see lensGeometry(). */
+function addGlasses(merger, f, surface, detail) {
+  if (f.glasses === 'none') return;
+  const colour = new THREE.Color(f.frame);
+  const { y, front, bow, outline } = glassesShape(f, surface);
+  const tube = (points, closed, segments, radius) => merger.add(
+    new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points, closed), segments, radius, detail.around, closed), colour);
   const corners = detail.details ? 32 : 12;
   for (const side of [1, -1]) {
-    tube(Array.from({ length: corners }, (_, i) => {
-      const angle = (i / corners) * 2 * Math.PI;
-      const x = f.eyeX + f.glassesWidth * bend(Math.cos(angle));
-      return vec(side * x, y + f.glassesHeight * bend(Math.sin(angle)), bow(x));
-    }), true, corners * 2, 0.019);
+    tube(outline(side, corners), true, corners * 2, 0.019);
     // Over the ear.
     const outer = f.eyeX + f.glassesWidth;
     tube([
@@ -500,6 +510,35 @@ function addGlasses(merger, f, surface, detail) {
   const inner = f.eyeX - f.glassesWidth;
   const ridge = Math.max(front, surface.at(0, y + 0.1).z + 0.03);
   tube([vec(inner, y + 0.05, front), vec(0, y + 0.1, ridge), vec(-inner, y + 0.05, front)], false, detail.along, 0.018);
+}
+
+/** Both lenses, slightly domed. uv: -1..1 from edge to edge of a lens. */
+function lensGeometry(f) {
+  const { y, front, outline } = glassesShape(f, headSurface(f));
+  const corners = 32;
+  const positions = [];
+  const uvs = [];
+  const indices = [];
+  for (const side of [1, -1]) {
+    const middle = positions.length / 3;
+    positions.push(side * f.eyeX, y, front + 0.02);
+    uvs.push(0, 0);
+    for (const point of outline(side, corners)) {
+      positions.push(point.x, point.y, point.z);
+      uvs.push((point.x - side * f.eyeX) / f.glassesWidth, (point.y - y) / f.glassesHeight);
+    }
+    for (let i = 0; i < corners; i++) {
+      const a = middle + 1 + i;
+      const b = middle + 1 + ((i + 1) % corners);
+      // Mirrored on the other side, so the order turns around there.
+      if (side > 0) indices.push(middle, a, b); else indices.push(middle, b, a);
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setIndex(indices);
+  return geometry;
 }
 
 /** The whole head but the headband; without the upper eyelids if they are to move. */
@@ -553,6 +592,38 @@ function headMaterial(options) {
   return material;
 }
 
+// Clear glass: a faint shine, stronger toward the edge, and two slanted reflections that wander over
+// the lens when the head turns. Nowhere so strong that it hides the eye.
+const lensMaterial = new THREE.ShaderMaterial({
+  transparent: true,
+  depthWrite: false,
+  vertexShader: `
+    varying vec2 vUv;
+    varying float vShift;
+    void main() {
+      vUv = uv;
+      vec4 mv = modelViewMatrix * vec4(position, 1.0);
+      vec3 view = normalize(-mv.xyz);
+      vec3 right = normalize(modelViewMatrix[0].xyz);
+      vec3 up = normalize(modelViewMatrix[1].xyz);
+      vShift = 1.3 * dot(view, right) + 0.8 * dot(view, up);
+      gl_Position = projectionMatrix * mv;
+    }`,
+  fragmentShader: `
+    varying vec2 vUv;
+    varying float vShift;
+    float streak(float at, float middle, float halfWidth) {
+      return 1.0 - smoothstep(halfWidth * 0.6, halfWidth, abs(at - middle));
+    }
+    void main() {
+      float across = 0.8 * vUv.x - 0.6 * vUv.y + vShift;
+      float shine = max(streak(across, -0.55, 0.2), 0.7 * streak(across, -0.2, 0.07));
+      float edge = smoothstep(0.55, 1.0, max(abs(vUv.x), abs(vUv.y)));
+      gl_FragColor = vec4(vec3(0.86, 0.94, 1.0), 0.06 + 0.08 * edge + 0.3 * shine);
+      #include <colorspace_fragment>
+    }`,
+});
+
 const solidMaterial = headMaterial({});
 let ghostMaterial = null;
 
@@ -573,6 +644,7 @@ export function createHead(ghostOpacity) {
   const band = new THREE.Mesh(new THREE.BufferGeometry(), solidMaterial);
   let fine = null; // built when the head is first large in the picture
   let lids = [];
+  let lenses = null; // of the fine level only; null without glasses
   let features = null;
   let blinkPhase = 0; // s
   let ghost = false;
@@ -584,11 +656,19 @@ export function createHead(ghostOpacity) {
     mesh.castShadow = !ghost;
   }
 
+  function ghostFine() {
+    if (!fine) return;
+    for (const part of [fine, ...lids]) applyGhost(part);
+    if (lenses) lenses.visible = !ghost; // the reflections would stand out from the faint head
+  }
+
   function dropFine() {
     if (!fine) return;
     levels.remove(fine);
     fine.geometry.dispose();
     lids[0].geometry.dispose(); // both share it
+    if (lenses) lenses.geometry.dispose();
+    lenses = null;
     fine = null;
     lids = [];
   }
@@ -608,8 +688,12 @@ export function createHead(ghostOpacity) {
       fine.add(eye);
       return lid;
     });
+    if (features.glasses !== 'none') {
+      lenses = new THREE.Mesh(lensGeometry(features), lensMaterial);
+      fine.add(lenses);
+    }
     levels.add(fine);
-    fine.traverse((part) => { if (part.isMesh) applyGhost(part); });
+    ghostFine();
     fine.updateWorldMatrix(false, true); // the renderer has already updated the others
   }
 
@@ -644,7 +728,7 @@ export function createHead(ghostOpacity) {
       ghost = on;
       if (on) for (const lid of lids) lid.rotation.x = -features.lid;
       applyGhost(coarse);
-      if (fine) fine.traverse((part) => { if (part.isMesh) applyGhost(part); });
+      ghostFine();
     },
     blink(seconds) {
       // Through the lid of a ghost the eyeball shines: closing it would look like staring.
