@@ -1,4 +1,4 @@
-// The language of the client, as window.I18N. A classic script that all three pages load first,
+// The language of the client, as window.I18N. A classic script that all pages load first,
 // followed by one file per language besides English (de.js), so that the classic lobby and room
 // scripts and the ES modules of the game and the tutorial can use it.
 //
@@ -8,7 +8,7 @@
 // the texts that were forgotten.
 //
 // Adding a language: write client/i18n/<code>.js like de.js and add its script tag below that
-// of de.js in lobby.html, room.html and game.html. The toggles list it by themselves.
+// of de.js in lobby.html, tutorial.html, room.html and game.html. The toggles list it by themselves.
 
 (function () {
     const STORAGE_KEY = 'q4a_language';

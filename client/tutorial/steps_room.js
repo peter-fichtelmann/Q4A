@@ -1,11 +1,18 @@
-// Room-page tutorial: Section 1 (introduction) + Section 2 (game_room).
+// Room-page tutorial: introduction + game_room.
 // Relies on room_client.js globals (setPlayerSlot, startGame) and its
 // 'q4a:room_state' CustomEvent for interaction detection.
 
-import { runSections, saveState, clearState } from './engine.js';
+import { runSections, saveState, clearState, currentPart, returnToTutorialRoom, askWhatNext, FREE_PLAY } from './engine.js';
+import { COMPLETE } from './parts.js';
 import { QUIPS } from './donatella.js';
+import { introductionSection } from './steps_introduction.js';
 
 const TARGET_SLOT = 'team_a_chaser_1';
+
+const partId = currentPart();
+// Played on its own, the game room part ends where the complete tutorial goes on to the game.
+const startGame = window.startGame;
+if (partId !== COMPLETE) window.startGame = () => { if (context.finishPart) context.finishPart(); };
 
 function domRect(selector) {
     const el = document.querySelector(selector);
@@ -40,30 +47,13 @@ function myPlayer() {
 }
 
 function persistHandoffToGamePage() {
+    if (partId !== COMPLETE) return;
     // The Start click navigates away; make sure the game page resumes at Controls.
     saveState({ active: true, section: 'controls', step: 0 });
 }
 
 const sections = [
-    {
-        id: 'introduction',
-        steps: [
-            {
-                id: 'meet_donatella',
-                hero: true,
-                quip: QUIPS.meow,
-                text: ["I'm Donatella — lynx, mascot, legend.", "And you, trainee, are my next champion."],
-                interaction: 'next',
-            },
-            {
-                id: 'objective',
-                hero: true,
-                quip: QUIPS.stepByStep,
-                text: ['Quadball is a fast-paced team sport.', 'With 4 balls and 4 different positions it will never be the same.'],
-                interaction: 'next',
-            },
-        ],
-    },
+    introductionSection,
     {
         id: 'game_room',
         onSkip: () => {
@@ -171,7 +161,23 @@ const sections = [
     },
 ];
 
+async function leavePart(result) {
+    if (result !== 'finished' || await askWhatNext(partId) !== FREE_PLAY) {
+        returnToTutorialRoom(partId, result === 'finished');
+        return;
+    }
+    // the page may still be connecting to the room
+    while (!myPlayer()) await new Promise((done) => { setTimeout(done, 100); });
+    if (!mySlot()) window.setPlayerSlot(TARGET_SLOT);
+    saveState({ active: true, section: FREE_PLAY, step: 0 });
+    startGame();
+}
+
 runSections(sections, context).then((result) => {
+    if (partId !== COMPLETE) {
+        leavePart(result);
+        return;
+    }
     if (result === 'exit') {
         clearState();
     }

@@ -1,5 +1,6 @@
-// Tutorial loader (classic script, included on lobby/room/game pages).
-// No-op unless the tutorial is active; on the lobby it only wires the entry button.
+// Tutorial loader (classic script, included on lobby/tutorial/room/game pages).
+// No-op on the room and game pages unless the tutorial is active; the lobby gets its entry
+// button and the tutorial room its parts to pick from.
 (function () {
     function tutorialState() {
         try {
@@ -23,15 +24,16 @@
     var active = (state && state.active) || params.get('tutorial') === '1';
 
     function start() {
-        if (path === '/' || path === '/index.html') {
-            // The tutorial never passes through the lobby (its button saves fresh state
-            // only once its room exists), so state here is left over from a tutorial
+        var tutorialRoom = path === '/tutorial';
+        if (tutorialRoom || path === '/' || path === '/index.html') {
+            // No part of the tutorial goes on here after loading the page (the tutorial room
+            // saves fresh state once a part starts), so state here is left over from a tutorial
             // abandoned without Exit and would take over the next normal room.
             try {
                 sessionStorage.removeItem('q4a_tutorial');
             } catch (e) { /* ignore */ }
             injectCss();
-            import('/client/tutorial/lobby_tutorial.js');
+            import(tutorialRoom ? '/client/tutorial/tutorial_room.js' : '/client/tutorial/lobby_tutorial.js');
         } else if (path.indexOf('/room') === 0 && active) {
             injectCss();
             import('/client/tutorial/steps_room.js');

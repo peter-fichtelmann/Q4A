@@ -68,7 +68,7 @@ You should see output indicating the server is running. The game will be availab
 1. Open your web browser
 2. Go to `http://localhost:8000`
 3. Create a room, drag your player to a team and position in the room lobby, and start the game! Choose your starting position on the sideline and confirm that you are ready. Others join with your room ID; the computer plays the free positions.
-4. New to quadball? Click **Play the Tutorial** in the main lobby — Donatella will guide you through the rules step by step.
+4. New to quadball? Click **Play the Tutorial** in the main lobby and pick the complete tutorial or one part of it (lobby, game room, controls, start of the game, rules) — Donatella will guide you through it step by step. Afterwards you can go on in free play or return to the tutorial room.
 
 ### Stopping the Server
 Press `Ctrl+C` in the terminal where the server is running to stop it.
@@ -189,7 +189,8 @@ The message types are listed in the docstrings of the two WebSocket handlers in 
 - `name_filter/` — foul-language check for player and team names, with its word lists
 - `tools/` — scripts for development (see below)
 - `client/` — browser client, served at `/client`; plain JavaScript without a build step
-	- `lobby.html` / `lobby_client.js` — main lobby: create or join a room, start the tutorial
+	- `lobby.html` / `lobby_client.js` — main lobby: create or join a room, open the tutorial room
+	- `tutorial.html` — tutorial room: pick the complete tutorial or a part of it
 	- `room.html` / `room_client.js` — room lobby: teams, positions, names, computer skill, starting roles and room settings
 	- `game.html` — game page, loads `js_game-client/main.js`
 	- `styles.css`, `client_palette.js` — shared styles and colors

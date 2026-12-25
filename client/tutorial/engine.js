@@ -4,15 +4,16 @@
 // is shown, and the bubble on screen is built anew when the language changes.
 
 import { showBubble, showHero, showHighlight, showHighlights, clearAll, isSmallScreen } from './bubble_engine.js';
+import { COMPLETE, PARTS } from './parts.js';
+import { QUIPS } from './donatella.js';
 
 const STORAGE_KEY = 'q4a_tutorial';
 
-// Global section order across both pages (for the progress indicator).
-export const SECTION_ORDER = ['introduction', 'game_room', 'controls', 'rules'];
 export const SECTION_LABELS = {
     introduction: 'Introduction',
     game_room: 'Game Room',
     controls: 'Controls',
+    startup: 'Start of the game',
     rules: 'Rules',
 };
 
@@ -24,9 +25,10 @@ export function loadState() {
     }
 }
 
+/** Save the progress: { active, section, step, part }. Without `part` the current one goes on. */
 export function saveState(state) {
     try {
-        sessionStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+        sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ part: currentPart(), ...state }));
     } catch (e) { /* ignore */ }
 }
 
@@ -36,13 +38,57 @@ export function clearState() {
     } catch (e) { /* ignore */ }
 }
 
-function progressLabel(sectionId, stepIndex, stepCount) {
-    const sectionNumber = SECTION_ORDER.indexOf(sectionId) + 1;
+/** Id of the part of the tutorial (parts.js) that is being played. */
+export function currentPart() {
+    const { part } = loadState() || {};
+    return Object.prototype.hasOwnProperty.call(PARTS, part) ? part : COMPLETE;
+}
+
+/** Go to the game page of a tutorial room for a match without lessons (see steps_game.js). */
+export const FREE_PLAY = 'free_play';
+
+/** After the last step of a part: resolves with FREE_PLAY or 'tutorial_room', as the trainee picks. */
+export function askWhatNext(partId) {
+    return new Promise((resolveChoice) => {
+        let card = null;
+        function choose(choice) {
+            stopLanguageUpdates();
+            card.close();
+            resolveChoice(choice);
+        }
+        function show() {
+            card = showHero({
+                quip: I18N.t(QUIPS.meow),
+                text: I18N.t(['Finished: {part}.', 'Play freely now, or pick another part?'], { part: I18N.t(PARTS[partId].label) }),
+                buttons: [
+                    { label: '🐾 Free play', onClick: () => choose(FREE_PLAY) },
+                    { label: 'Back to the tutorial room', kind: 'secondary', onClick: () => choose('tutorial_room') },
+                ],
+            });
+        }
+        const stopLanguageUpdates = onDocumentEvent('language-changed', () => { card.close(); show(); });
+        show();
+    });
+}
+
+/** Leave a part for the tutorial room, to pick the next one. */
+export function returnToTutorialRoom(partId, finished) {
+    clearState();
+    window.location.replace(finished ? `/tutorial?finished=${partId}` : '/tutorial');
+}
+
+function progressLabel(partId, sectionId, stepIndex, stepCount) {
+    const { label, sections } = PARTS[partId];
+    if (sections.length === 1) {
+        const steps = `${stepIndex + 1}/${stepCount}`;
+        return isSmallScreen() ? `🐾 ${steps}` : `🐾 ${I18N.t(label)} · ${I18N.t('Step')} ${steps}`;
+    }
+    const sectionNumber = sections.indexOf(sectionId) + 1;
     // Compact on phones so the skip links keep their full width in the footer.
     if (isSmallScreen()) {
-        return `🐾 ${sectionNumber}/${SECTION_ORDER.length} · ${stepIndex + 1}/${stepCount}`;
+        return `🐾 ${sectionNumber}/${sections.length} · ${stepIndex + 1}/${stepCount}`;
     }
-    return `🐾 ${I18N.t(SECTION_LABELS[sectionId] || sectionId)} ${sectionNumber}/${SECTION_ORDER.length} · ${I18N.t('Step')} ${stepIndex + 1}/${stepCount}`;
+    return `🐾 ${I18N.t(SECTION_LABELS[sectionId] || sectionId)} ${sectionNumber}/${sections.length} · ${I18N.t('Step')} ${stepIndex + 1}/${stepCount}`;
 }
 
 function resolve(value, context) {
@@ -217,6 +263,10 @@ function runStep(step, context, progress) {
             }
         }
         attachAnchor();
+        context.finishPart = () => {
+            context.partFinished = true; // for a press while the success bubble is open
+            finish('finish-part');
+        };
         if (step.extraHighlight) {
             extraHighlight = showHighlights(() => {
                 const rects = step.extraHighlight(context);
@@ -308,17 +358,22 @@ function runStep(step, context, progress) {
 }
 
 /**
- * Run a list of sections on the current page.
- * sections: [{id, steps, onSkip?}]
+ * Run the sections of the current page that belong to the part being played.
+ * pageSections: [{id, steps, onSkip?}]
  * context.crossPageBack?: (sectionId, position) => void  — navigate to a section
  *   hosted on another page (position: 0 for its first step, 'last' for its last).
+ * context.finishPart() (set by the running step) ends the part early, as finished.
  * Returns 'finished' | 'exit' | 'navigating'.
  */
-export async function runSections(sections, context) {
+export async function runSections(pageSections, context) {
     const saved = loadState() || {};
-    // Where this page's sections sit in the whole-tutorial order, so we know
+    const partId = currentPart();
+    const sectionOrder = PARTS[partId].sections;
+    const sections = pageSections.filter((section) => sectionOrder.includes(section.id));
+    if (!sections.length) return 'exit'; // the part is played on another page
+    // Where this page's sections sit in the order of the whole part, so we know
     // whether an earlier section lives on a *different* page.
-    const firstGlobalIndex = SECTION_ORDER.indexOf(sections[0].id);
+    const firstGlobalIndex = sectionOrder.indexOf(sections[0].id);
     const canCrossBack = firstGlobalIndex > 0 && typeof context.crossPageBack === 'function';
 
     let sectionIndex = 0;
@@ -332,7 +387,7 @@ export async function runSections(sections, context) {
             startStep = (saved.step === 'last')
                 ? Math.max(0, sections[found].steps.length - 1)
                 : (saved.step || 0);
-        } else if (SECTION_ORDER.indexOf(saved.section) > SECTION_ORDER.indexOf(sections[sections.length - 1].id)) {
+        } else if (sectionOrder.indexOf(saved.section) > sectionOrder.indexOf(sections[sections.length - 1].id)) {
             return 'finished'; // saved progress is beyond this page's sections
         }
     }
@@ -342,7 +397,7 @@ export async function runSections(sections, context) {
     function goToPreviousSection(atLastStep) {
         if (sectionIndex > 0) return false; // handled in-page by the caller
         if (!canCrossBack) return false;
-        context.crossPageBack(SECTION_ORDER[firstGlobalIndex - 1], atLastStep ? 'last' : 0);
+        context.crossPageBack(sectionOrder[firstGlobalIndex - 1], atLastStep ? 'last' : 0);
         return true;
     }
 
@@ -374,17 +429,18 @@ export async function runSections(sections, context) {
         }
 
         // ‹ is available unless we are at the very first step of the whole
-        // tutorial; ‹‹ unless we are already in its first section. Both may
+        // part; ‹‹ unless we are already in its first section. Both may
         // cross to an earlier page when this page hosts a later section.
         context.hasPrevStep = !(sectionIndex === 0 && stepIndex === 0) || canCrossBack;
         context.hasPrevSection = sectionIndex > 0 || canCrossBack;
 
         const step = section.steps[stepIndex];
         saveState({ active: true, section: section.id, step: stepIndex });
-        const progress = () => progressLabel(section.id, stepIndex, section.steps.length);
+        const progress = () => progressLabel(partId, section.id, stepIndex, section.steps.length);
         const result = await runStep(step, context, progress);
         if (step.onLeave && result !== 'done-silent') step.onLeave(context, result);
 
+        if (context.partFinished) return 'finished';
         if (result === 'exit') {
             clearState();
             clearAll();

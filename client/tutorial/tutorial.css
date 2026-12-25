@@ -344,6 +344,68 @@
     color: #666;
 }
 
+/* ---- tutorial room: one button per part ---- */
+
+.tutorial-parts {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+}
+
+.tutorial-part {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 16px 18px;
+    border: 2px solid #b9a2e8;
+    border-radius: 10px;
+    background: #f7f4ff;
+    color: #1c2333;
+    font-family: inherit;
+    text-align: left;
+    cursor: pointer;
+    transition: transform 0.15s ease, border-color 0.15s ease;
+}
+
+.tutorial-part:hover:enabled {
+    border-color: #764ba2;
+    transform: translateY(-2px);
+}
+
+.tutorial-part:disabled {
+    opacity: 0.6;
+    cursor: default;
+}
+
+.tutorial-part-label {
+    font-size: 1.05rem;
+    font-weight: 700;
+}
+
+.tutorial-part-text {
+    font-size: 0.85rem;
+}
+
+.tutorial-part[data-part="complete"] {
+    grid-column: 1 / -1;
+    border-color: transparent;
+    color: #ffffff;
+    background: linear-gradient(135deg, #9a6b30, #764ba2) border-box;
+}
+
+/* no gap beside the last one */
+.tutorial-part:last-child:nth-child(even) {
+    grid-column: 1 / -1;
+}
+
+.tutorial-back {
+    text-decoration: none;
+}
+
+@media (max-width: 520px) {
+    .tutorial-parts { grid-template-columns: 1fr; }
+}
+
 /* ---- small screens: compact bubbles and smaller text ----
    isSmallScreen() in bubble_engine.js has a smaller limit of its own (700 x 520 px). */
 

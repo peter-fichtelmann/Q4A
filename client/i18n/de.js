@@ -42,6 +42,23 @@ window.I18N.register('de', {
         'Connection error. Please refresh the page.': 'Verbindungsfehler. Bitte lade die Seite neu.',
         '🐾 Play the Tutorial': '🐾 Tutorial spielen',
         'New to Q4A? Mascot Donatella will show you the ropes.': 'Neu bei Q4A? Maskottchen Donatella zeigt dir, wie es geht.',
+
+        // ---- tutorial room (tutorial.html, tutorial/tutorial_room.js, tutorial/parts.js) ----
+        'Quadball - Tutorial Room': 'Quadball - Tutorialraum',
+        'Tutorial Room': 'Tutorialraum',
+        'Play it all or pick a part': 'Spiel alles oder such dir einen Teil aus',
+        'Complete tutorial': 'Komplettes Tutorial',
+        'All parts, one after the other.': 'Alle Teile nacheinander.',
+        'Lobby': 'Lobby',
+        'Meet Donatella and quadball.': 'Lerne Donatella und Quadball kennen.',
+        'Positions, computer skill, your name and the start.': 'Positionen, Computerstärke, dein Name und der Start.',
+        'Game - Controls': 'Spiel - Steuerung',
+        'Move, pass, score, tackle and the cameras.': 'Laufen, passen, Goals erzielen, tackeln und die Kameras.',
+        'Game - Start': 'Spiel - Start',
+        'The line-up and "Sticks up!" at the start of each game.': 'Die Aufstellung und "Sticks up!" zu Beginn jedes Spiels.',
+        'Game - Rules': 'Spiel - Regeln',
+        'Positions, beats, fouls and the flag runner.': 'Positionen, Beats, Fouls und Flagläufer:in.',
+        'Finished: {part}. Which part is next?': 'Geschafft: {part}. Welcher Teil kommt als Nächstes?',
         'Summoning Coach Donatella…': 'Coach Donatella wird gerufen …',
         'Could not start the tutorial. Please try again.': 'Das Tutorial konnte nicht gestartet werden. Bitte versuche es noch einmal.',
 
@@ -469,6 +486,7 @@ window.I18N.register('de', {
         'The claim ends once you hold the ball,\nor when there is no third dodgeball anymore.': 'Die Immunität endet, sobald du den Ball hast\noder es keinen dritten Dodgeball mehr gibt.',
         'You have earned your headband, trainee.\nNow go make this lynx proud!': 'Du hast dir dein Stirnband verdient, Trainee.\nJetzt mach diesen Luchs stolz!',
         '🐾 Free play': '🐾 Freies Spiel',
-        'Back to lobby': 'Zurück zur Lobby',
+        'Back to the tutorial room': 'Zurück zum Tutorialraum',
+        'Finished: {part}.\nPlay freely now, or pick another part?': 'Geschafft: {part}.\nJetzt frei spielen oder einen anderen Teil aussuchen?',
     },
 });
