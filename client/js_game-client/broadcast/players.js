@@ -7,7 +7,7 @@
 import * as THREE from './three.js';
 import { Config } from '../config.js';
 import { State } from '../state.js';
-import { createFaceGeometry } from './faces.js';
+import { createHead } from './faces.js';
 import { teamLetter, roleName, isDodgeball, isHeld } from '../palette.js';
 
 const FLAG_RUNNER_ID = '__flag_runner__';
@@ -25,8 +25,7 @@ const SHOULDER_Y = 0.5; // above the hip pivot
 const SHOULDER_X = 0.25;
 const UPPER_ARM_LEN = 0.29;
 const FOREARM_LEN = 0.28; // elbow to hand centre
-const HEAD_Y = 0.74; // above the hip pivot
-const HEAD_RADIUS = 0.15;
+const HEAD_Y = 0.785; // above the hip pivot
 const BALL_REACH_GAP = 0.13; // hand stops at the ball's surface, not its centre
 
 // The stick between the legs. Held in front with one hand while running; the thighs keep it when
@@ -120,8 +119,6 @@ export const SHIELD_ICON_TOP = SHIELD_ICON_Y + SHIELD_ICON_HEIGHT / 2;
 const GHOST_OPACITY = 0.4;
 const RING_Y = 0.04;
 
-const SKIN_TONES = ['#ffdbac', '#f1c27d', '#e0ac69', '#c68642', '#a86b3c', '#8d5524'];
-const HAIR_COLOURS = ['#1a1208', '#2b1d0e', '#4a3018', '#6b4423', '#a0522d', '#d8b26a'];
 const DARK = '#222222';
 const FLAG_COLOUR = '#ffffff';
 const STICK_COLOUR = '#dcdcdc';
@@ -130,10 +127,7 @@ const STICK_COLOUR = '#dcdcdc';
 const GEO = {
   shorts: new THREE.BoxGeometry(0.4, 0.26, 0.26),
   torso: new THREE.CapsuleGeometry(0.17, 0.26, 4, 10),
-  neck: new THREE.CylinderGeometry(0.06, 0.07, 0.12, 8),
-  head: new THREE.SphereGeometry(HEAD_RADIUS, 12, 10),
-  hair: new THREE.SphereGeometry(0.158, 12, 6, 0, Math.PI * 2, 0, Math.PI * 0.5),
-  band: new THREE.CylinderGeometry(0.174, 0.174, 0.09, 16, 1, true),
+  neck: new THREE.CylinderGeometry(0.066, 0.078, 0.16, 12),
   upperArm: new THREE.CapsuleGeometry(0.06, 0.2, 3, 8),
   forearm: new THREE.CapsuleGeometry(0.052, 0.18, 3, 8),
   hand: new THREE.SphereGeometry(0.06, 8, 6),
@@ -164,12 +158,6 @@ function bodyMaterial(colour, ghost) {
   }
   return ghost ? entry.ghost : entry.solid;
 }
-
-// Faces bring their colours along per vertex.
-const faceMaterial = new THREE.MeshLambertMaterial({ vertexColors: true });
-const ghostFaceMaterial = new THREE.MeshLambertMaterial({
-  vertexColors: true, transparent: true, opacity: GHOST_OPACITY, depthWrite: false,
-});
 
 /** 32 bit hash (FNV-1a, then mixed: ids that differ in one character share nothing). */
 function hashString(s) {
@@ -308,7 +296,7 @@ function makeGroundRing(geometry, material, order) {
 
 /** Builds one figure facing local +Z, feet at y = 0. Pose it with updateFigure. */
 export function createFigure() {
-  const slots = { jersey: [], shorts: [], skin: [], hair: [], band: [], dark: [], flag: [], stick: [] };
+  const slots = { jersey: [], shorts: [], skin: [], band: [], dark: [], flag: [], stick: [] };
   const casters = [];
 
   // Only the parts that shape the shadow cast one: the rest would just cost draw calls.
@@ -357,11 +345,9 @@ export function createFigure() {
   const head = new THREE.Group();
   head.position.y = HEAD_Y;
   torso.add(head);
-  part(GEO.head, 'skin', head, 0, 0, 0, true);
-  part(GEO.hair, 'hair', head, 0, 0.02, -0.012);
-  const band = part(GEO.band, 'band', head, 0, 0.045, 0);
-  const face = new THREE.Mesh(new THREE.BufferGeometry(), faceMaterial); // its geometry comes with the id
-  head.add(face);
+  const face = createHead(GHOST_OPACITY);
+  head.add(face.group);
+  slots.band.push(face.band);
 
   function arm(side) {
     const shoulder = new THREE.Group();
@@ -417,11 +403,11 @@ export function createFigure() {
   root.add(icon);
 
   return {
-    root: root, body: body, hips: hips, torso: torso, neck: neck, head: head, band: band, face: face,
+    root: root, body: body, hips: hips, torso: torso, neck: neck, head: head, face: face,
     flagPivot: flagPivot, stick: stick, arms: [armL, armR], legs: [legL, legR], slots: slots, casters: casters,
     selectRing: selectRing, immuneRing: immuneRing, dome: dome, icon: icon,
     // Look and animation state.
-    jerseyColour: '', shortsColour: '', bandColour: '', skinColour: '', hairColour: '',
+    jerseyColour: '', shortsColour: '', bandColour: '', skinColour: '',
     ghost: null, isFlagRunner: false, styledId: null, seed: 1,
     yaw: 0, headingSet: false, headX: 0, headY: 0, gaitX: 0, gaitY: 0, phase: 0, running: false, runBlend: 0, idle: 0,
     near: 0, // smoothed closeness of the duel flag runner <-> seeker, 0..1
@@ -467,12 +453,10 @@ function applyLook(figure, player, frame, isFlagRunner) {
   if (figure.styledId !== id) {
     // With the room: seekers and the flag runner have the same ids in every match.
     const h = hashString(`${State.roomId}:${id}`);
-    figure.skinColour = SKIN_TONES[h % SKIN_TONES.length];
-    figure.hairColour = HAIR_COLOURS[(h >>> 8) % HAIR_COLOURS.length];
     figure.seed = h || 1;
     figure.stickSide = h % 5 === 0 ? -1 : 1; // most throw with the right hand
-    figure.face.geometry.dispose();
-    figure.face.geometry = createFaceGeometry(h, figure.skinColour, HEAD_RADIUS);
+    figure.face.setPlayer(h);
+    figure.skinColour = figure.face.skin;
   }
   const ghostChanged = figure.ghost !== ghost;
   if (!ghostChanged && figure.styledId === id && figure.jerseyColour === jersey
@@ -490,12 +474,11 @@ function applyLook(figure, player, frame, isFlagRunner) {
   setSlot(figure, 'shorts', shorts, ghost);
   setSlot(figure, 'band', band, ghost);
   setSlot(figure, 'skin', figure.skinColour, ghost);
-  setSlot(figure, 'hair', figure.hairColour, ghost);
   setSlot(figure, 'dark', DARK, ghost);
   setSlot(figure, 'flag', FLAG_COLOUR, ghost);
   setSlot(figure, 'stick', STICK_COLOUR, ghost);
-  figure.face.material = ghost ? ghostFaceMaterial : faceMaterial;
-  figure.band.visible = !isFlagRunner;
+  figure.face.setGhost(ghost);
+  figure.face.band.visible = !isFlagRunner;
   figure.flagPivot.visible = isFlagRunner;
   figure.stick.visible = !isFlagRunner;
   for (let i = 0; i < figure.casters.length; i++) figure.casters[i].castShadow = !ghost;
@@ -1281,6 +1264,7 @@ export function updateFigure(figure, player, frame, isFlagRunner, ctx) {
   figure.torso.rotation.set(pose.leanX, pose.twist, pose.leanZ);
   // Keep looking ahead despite the lean.
   figure.head.rotation.x = -0.6 * (pose.leanX + pose.pitch);
+  figure.face.blink((frame.nowMs || 0) / 1000);
 
   if (isFlagRunner) {
     // The sock hangs clear of the shorts and trails behind the movement.
@@ -1355,7 +1339,7 @@ export function createPlayers() {
     figure.root.visible = false;
     if (id === FLAG_RUNNER_ID) return;
     // All other geometries and the materials are shared.
-    figure.face.geometry.dispose();
+    figure.face.dispose();
     group.remove(figure.root);
     pool.delete(id);
   }
