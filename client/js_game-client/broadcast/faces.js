@@ -50,12 +50,13 @@ const SKIN_TONES = [
 const IRIS_COLOURS = [
   ['#7a4a28', 50], ['#4f86b8', 22], ['#5c8a62', 16], ['#7d8a86', 12],
 ];
+// No hair in the colour of a headband (white, black, keeper green), or roles are hard to tell apart.
 const HAIR_COLOURS = [
-  ['#2a1d18', 3], ['#3f2716', 3], ['#4a2e1a', 3], ['#6b4224', 3], ['#9a4a28', 2], ['#b98a48', 2], ['#d9ae62', 2],
+  ['#5a3820', 4], ['#4e2f1b', 4], ['#6b4224', 3], ['#9a4a28', 2], ['#b98a48', 2], ['#d9ae62', 2],
 ];
 const DYED_SHARE = 1 / 6; // of the players, instead of a natural colour: 2 of 12 on average
 const DYED_COLOURS = [
-  ['#2fa35a', 1], ['#2f6fd6', 1], ['#ee5fa7', 1], ['#8a4fd0', 1], ['#22b3b0', 1],
+  ['#2f6fd6', 1], ['#ee5fa7', 1], ['#8a4fd0', 1], ['#24a5cf', 1],
 ];
 const HAIR_STYLES = [['short', 4], ['curly', 3], ['bob', 2], ['bun', 3]];
 // ------------------------------------------------------------------------------------------
@@ -293,7 +294,9 @@ function createMerger() {
 
 function addSkin(merger, f, surface, detail) {
   const base = new THREE.Color(f.skin);
-  const blush = mix(base, '#e0503c', 0.2 + 0.24 * base.getHSL({}).l);
+  // Much weaker on darker skin, where the same share of red stands out far more.
+  const lightness = base.getHSL({}, THREE.SRGBColorSpace).l;
+  const blush = mix(base, '#e0503c', 0.36 * smooth(0.15, 0.85, lightness));
   const colour = new THREE.Color();
   merger.add(closedSurface(detail.head, 0.55, surface.point), (x, y, z) => {
     if (z <= 0) return base;
