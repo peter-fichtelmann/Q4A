@@ -14,6 +14,27 @@ let teamNames = ['Team A', 'Team B'];
 // Skill level of the computer controlled players of team 0 and team 1.
 let cpuSkill = ['medium', 'medium'];
 const CPU_SKILL_ELEMENT_IDS = ['teamASkill', 'teamBSkill'];
+// Startup role -> slot id that has it, for team 0 and team 1 (who starts where, see core/game_startup.py).
+let startupRoles = [{}, {}];
+// Seconds the players have to choose a position or be ready before the game, null for no limit.
+let startupTimeLimit = 20;
+const DEFAULT_STARTUP_TIME_LIMIT = 20;
+// Startup roles that a position can have (same as STARTUP_ROLE_POSITIONS on the server).
+const STARTUP_ROLES_OF_POSITION = {
+    chaser: ['volleyball_runner', 'offensive'],
+    keeper: ['volleyball_runner', 'offensive'],
+    beater: ['dodgeball_runner'],
+};
+const STARTUP_ROLE_LABELS = {
+    volleyball_runner: 'Volleyball runner',
+    dodgeball_runner: 'Dodgeball runner',
+    offensive: "Starts in opponents' half",
+};
+const STARTUP_ROLE_TITLES = {
+    volleyball_runner: 'Runs for the volleyball at the start of the game. One player per team: switch it on for someone else to change it.',
+    dodgeball_runner: 'Runs for the dodgeball on the midline at the start of the game. One player per team: switch it on for someone else to change it.',
+    offensive: "Starts the game in the half of the opponents. One player per team: switch it on for someone else to change it.",
+};
 
 function getRequiredParams() {
     const params = new URLSearchParams(window.location.search);
@@ -53,11 +74,11 @@ function handleLobbyMessage(message) {
         currentPlayerId = message.player_id;
         isCreator = Boolean(message.is_creator);
         renderRoomHeader();
-        applyRoomState(message.players || [], message.slots || {}, message.team_names, message.cpu_skill);
+        applyRoomState(message);
         toggleStartButton();
         updateStatus('Connected to room lobby.', 'success');
     } else if (message.type === 'players_updated') {
-        applyRoomState(message.players || [], message.slots || {}, message.team_names, message.cpu_skill);
+        applyRoomState(message);
     } else if (message.type === 'attach_failed') {
         updateStatus('Unable to attach to room: {error}', 'error', { error: message.error });
     } else if (message.type === 'update_failed') {
@@ -70,6 +91,8 @@ function handleLobbyMessage(message) {
         if (message.field === 'name') renderBoard();
         if (message.field === 'team_name') renderTeamNames(true);
         if (message.field === 'cpu_skill') renderCpuSkill();
+        if (message.field === 'set_startup_role') renderBoard();
+        if (message.field === 'set_room_settings') renderRoomSettings(true);
     } else if (message.type === 'start_failed') {
         updateStatus(message.error || 'Failed to start game.', 'error');
     } else if (message.type === 'start_successful') {
@@ -88,12 +111,18 @@ function renderRoomHeader() {
     if (roomIdEl) roomIdEl.textContent = currentRoom || '';
 }
 
-/** Store and draw a room state from the server; the tutorial listens to 'q4a:room_state'. */
-function applyRoomState(players, slots, names, skill) {
+/** Store and draw the room state in a server message; the tutorial listens to 'q4a:room_state'. */
+function applyRoomState(message) {
+    const { team_names: names, cpu_skill: skill, startup_roles: roles, startup_time_limit: timeLimit } = message;
+    const players = message.players || [];
+    const slots = message.slots || {};
     roomPlayers = players;
     roomSlots = slots;
     if (Array.isArray(names) && names.length === 2) teamNames = names;
     if (Array.isArray(skill) && skill.length === 2) cpuSkill = skill;
+    if (Array.isArray(roles) && roles.length === 2) startupRoles = roles;
+    if (timeLimit !== undefined) startupTimeLimit = timeLimit;
+    renderRoomSettings(false);
     renderTeamNames(false);
     renderCpuSkill();
     renderBoard();
@@ -238,7 +267,82 @@ function buildSlotElement(slotId, playersById) {
         wrapper.appendChild(empty);
     }
 
+    const switches = buildStartupSwitches(slotId);
+    if (switches) wrapper.appendChild(switches);
     return wrapper;
+}
+
+/**
+ * The switches of a slot for its startup roles, null for seekers. Everyone may use them, like the
+ * computer skill. Exactly one slot per team has each role, so one that is on cannot be switched
+ * off, only on for another slot.
+ */
+function buildStartupSwitches(slotId) {
+    const roles = STARTUP_ROLES_OF_POSITION[getRoleForSlot(slotId)];
+    if (!roles) return null;
+    const team = slotId.startsWith('team_a_') ? 0 : 1;
+    const container = document.createElement('div');
+    container.className = 'startup-switches';
+    roles.forEach((role) => {
+        const active = startupRoles[team][role] === slotId;
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'startup-switch';
+        button.dataset.startupRole = role;
+        button.setAttribute('role', 'switch');
+        button.setAttribute('aria-checked', active ? 'true' : 'false');
+        button.title = I18N.t(STARTUP_ROLE_TITLES[role]);
+        const track = document.createElement('span');
+        track.className = 'startup-switch-track';
+        const label = document.createElement('span');
+        label.textContent = I18N.t(STARTUP_ROLE_LABELS[role]);
+        button.append(track, label);
+        button.addEventListener('click', () => { if (!active) updateStartupRole(slotId, role); });
+        container.appendChild(button);
+    });
+    return container;
+}
+
+// --- Settings popup (button in the bar on the left) ---
+
+/** Show the room's time limit. An input that has focus is left alone unless `force`. */
+function renderRoomSettings(force) {
+    const limitOn = document.getElementById('startupLimitOn');
+    const seconds = document.getElementById('startupLimitSeconds');
+    const enabled = startupTimeLimit !== null;
+    limitOn.checked = enabled;
+    if (enabled && (force || document.activeElement !== seconds)) seconds.value = startupTimeLimit;
+    if (!seconds.value) seconds.value = DEFAULT_STARTUP_TIME_LIMIT;
+    limitOn.disabled = !isCreator;
+    seconds.disabled = !isCreator || !enabled;
+    document.getElementById('startupLimitHint').classList.toggle('hidden', isCreator);
+}
+
+function toggleRoomSettings(open) {
+    document.getElementById('roomSettings').classList.toggle('hidden', !open);
+    document.getElementById(open ? 'roomSettingsClose' : 'roomSettingsButton').focus();
+}
+
+function initRoomSettings() {
+    const backdrop = document.getElementById('roomSettings');
+    const limitOn = document.getElementById('startupLimitOn');
+    const seconds = document.getElementById('startupLimitSeconds');
+    document.getElementById('roomSettingsButton').addEventListener('click', () => toggleRoomSettings(true));
+    document.getElementById('roomSettingsClose').addEventListener('click', () => toggleRoomSettings(false));
+    backdrop.addEventListener('click', (event) => { if (event.target === backdrop) toggleRoomSettings(false); });
+    document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape' && !backdrop.classList.contains('hidden')) toggleRoomSettings(false);
+    });
+
+    const submit = () => {
+        // the allowed range is the one of the input in room.html, the server checks it again
+        const value = Math.round(Number(seconds.value)) || DEFAULT_STARTUP_TIME_LIMIT;
+        seconds.value = Math.min(Number(seconds.max), Math.max(Number(seconds.min), value));
+        updateRoomSettings(limitOn.checked ? Number(seconds.value) : null);
+    };
+    limitOn.addEventListener('change', submit);
+    seconds.addEventListener('change', submit);
+    renderRoomSettings(true);
 }
 
 /** A player's box. Only this client's own one can be dragged and has an input for the name. */
@@ -484,6 +588,30 @@ function updateCpuSkill(team, level) {
     }));
 }
 
+function updateStartupRole(slotId, role) {
+    if (!currentRoom || !currentPlayerId || !lobbySocket) return;
+
+    lobbySocket.send(JSON.stringify({
+        type: 'set_startup_role',
+        room_id: currentRoom,
+        player_id: currentPlayerId,
+        slot: slotId,
+        startup_role: role
+    }));
+}
+
+/** Set the time limit of the startup in seconds, null to switch it off (creator only). */
+function updateRoomSettings(timeLimit) {
+    if (!currentRoom || !currentPlayerId || !lobbySocket) return;
+
+    lobbySocket.send(JSON.stringify({
+        type: 'set_room_settings',
+        room_id: currentRoom,
+        player_id: currentPlayerId,
+        startup_time_limit: timeLimit
+    }));
+}
+
 /** 'team_a_chaser_1' -> 'Chaser 1' */
 function formatSlotLabel(slotId) {
     const parts = slotId.split('_');
@@ -620,6 +748,7 @@ document.addEventListener('language-changed', () => {
 window.addEventListener('load', () => {
     const params = getRequiredParams();
     initCpuSkillControls();
+    initRoomSettings();
 
     if (!params.roomId || !params.playerId) {
         updateStatus('Missing room_id or player_id in URL.', 'error');

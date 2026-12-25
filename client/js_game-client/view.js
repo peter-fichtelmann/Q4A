@@ -11,6 +11,7 @@
 import { Config } from './config.js';
 import { State } from './state.js';
 import { resizeCanvasToFit } from './viewport.js';
+import { isChoosingPosition } from './startup.js';
 
 /** In the order the camera button goes through them. */
 export const VIEW_MODES = ['topdown', 'broadcast', 'player'];
@@ -97,8 +98,23 @@ export async function setView(mode, { remember = true } = {}) {
     }
   }
   // Maybe switched on to another view while it was loading.
-  if (State.view.mode !== wantMode || mode === wantMode) applyMode(wantMode);
+  if (State.view.mode !== modeToShow() || mode === wantMode) applyMode(modeToShow());
   return State.view.mode;
+}
+
+/**
+ * The wanted view, but the broadcast camera instead of the player's eyes while the player chooses
+ * a starting position: moving along the sideline would turn the view away from its marks.
+ */
+function modeToShow() {
+  return wantMode === 'player' && isChoosingPosition() ? 'broadcast' : wantMode;
+}
+
+/** Call on every frame: changes over to and from the camera for choosing a starting position. */
+export function followStartup() {
+  if (!broadcast || wantMode !== 'player' || State.view.mode === 'topdown' || State.view.mode === modeToShow()) return;
+  applyMode(modeToShow());
+  if (State.view.mode === 'player') State.view.faceBall = true;
 }
 
 /**

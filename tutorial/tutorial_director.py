@@ -21,6 +21,9 @@ DODGE_WAVE_SECONDS_REAL = 8.0
 # Real seconds until the trainee gets the ball back after a throw in throw_strength_practice.
 THROW_RETURN_SECONDS_REAL = 1.5
 
+# Real seconds the game runs after "Sticks up!" until startup_practice counts as completed.
+STARTUP_RUN_SECONDS_REAL = 3.0
+
 
 class TutorialDirector:
     """
@@ -419,7 +422,7 @@ class TutorialDirector:
         if setup is None:
             logger.warning("Unknown tutorial scenario requested: %s", name)
             return []
-        undo_events = self._undo_dodge_waves()
+        undo_events = self._undo_dodge_waves() + self._end_startup()
         self.scenario = name
         self._phase = 0
         self._baseline = {}
@@ -452,6 +455,12 @@ class TutorialDirector:
         events = setup() or []
         logger.info("Tutorial scenario retried: %s (room=%s)", name, self.room.room_id)
         return events + [{"type": "tutorial_event", "event": "progress", "step": name, "detail": detail}]
+
+    def _end_startup(self) -> List[dict]:
+        """Call off a running line-up of startup_practice. Returns the message that hides it on the clients."""
+        was_running = self.room.is_starting_up()
+        self.room.startup = None
+        return [{"type": "startup", "phase": None}] if was_running else []
 
     def _volleyball_out_of_play(self) -> bool:
         """True when the volleyball left the practice flow (inbounding or turnover started)."""
@@ -863,6 +872,54 @@ class TutorialDirector:
     def _setup_lineup_all_positions(self):
         """The line-up used to explain all four headbands, seekers included."""
         return self._setup_lineup(include_seekers=True)
+
+    def _setup_startup_lineup(self):
+        """The line-up at the start of a match, standing still, to explain it. No check, the client moves on."""
+        events = self._swap_trainee_role(PlayerRole.CHASER)
+        self._strip_all_balls()
+        self._reset_balls_default()
+        self._line_up_for_startup()
+        self.room.startup = None # only its line-up is used here
+        self._set_ai('idle')
+        return events
+
+    def _line_up_for_startup(self):
+        """Create the startup of the room with the default starting roles; the trainee starts in the own half."""
+        roles = []
+        for team in (0, 1):
+            offensive = [player for player in self._cpu_players() if player.team == team and player.role == PlayerRole.CHASER][-1]
+            roles.append({
+                "volleyball_runner": self._cpu(team, PlayerRole.KEEPER).id,
+                "dodgeball_runner": self._cpu(team, PlayerRole.BEATER).id,
+                "offensive": offensive.id,
+            })
+        self.room.create_startup(roles, time_limit=None)
+
+    def _setup_startup_practice(self):
+        """One real startup without time limit; the trainee is a chaser choosing a position in the own half."""
+        events = self._swap_trainee_role(PlayerRole.CHASER)
+        self._strip_all_balls()
+        self._reset_balls_default()
+        self._line_up_for_startup()
+        self._baseline = {'phase': None, 'ticks_running': 0}
+        self._set_ai('free_play') # from "Sticks up!" on; nobody moves the computer players before
+        return events
+
+    def _check_startup_practice(self):
+        """Reports each phase of the startup once; success shortly after the game has started."""
+        startup = self.room.startup
+        if startup.is_active:
+            phase = startup.phase
+            if phase == startup.REMAINING and self.trainee.id not in startup.choosing_ids:
+                phase = 'position_set'
+            if phase == self._baseline['phase']:
+                return []
+            self._baseline['phase'] = phase
+            return [self._progress(phase)]
+        self._baseline['ticks_running'] += 1
+        if self._baseline['ticks_running'] >= STARTUP_RUN_SECONDS_REAL * Config.FPS:
+            return self._success()
+        return []
 
     def _setup_beat_practice(self):
         """The trainee is a beater holding a dodgeball, an opponent chaser strolls up and down as target."""

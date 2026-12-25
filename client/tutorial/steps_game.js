@@ -125,6 +125,12 @@ function opponent(predicate) {
     return A.findPlayer((p) => p.team !== me.team && (!predicate || predicate(p)));
 }
 
+/** The four runners of the line-up before the game, beside the midline. */
+function runnersRect() {
+    const config = A.config();
+    return config ? A.worldBoxRect(config.PITCH_LENGTH / 2 - 2, 0, config.PITCH_LENGTH / 2 + 2, 9) : null;
+}
+
 function ownCenterHoopId() {
     return `hoop_${traineeTeam()}_center`;
 }
@@ -889,6 +895,34 @@ const sections = [
                 },
                 success: {
                     text: ['Only your first touch is protected, and only in', 'your zone. Get it back later and you can be tackled.'],
+                },
+            },
+            {
+                id: 'startup_lineup',
+                scenario: 'startup_lineup',
+                anchor: () => runnersRect(),
+                quip: QUIPS.surroundings,
+                text: ['Every match starts on this sideline. At the midline:', 'the runners for the volleyball and the dodgeball.'],
+                interaction: 'next',
+                hint: { afterMs: 1, text: "One more player per team starts in the opponents' half, all others in their own." },
+            },
+            {
+                id: 'startup_practice',
+                scenario: 'startup_practice',
+                anchor: () => traineeRect(1.2),
+                quip: QUIPS.stepByStep,
+                text: ['Now for real! The two players starting in the', "opponents' half choose their positions first."],
+                interaction: 'server',
+                progressUpdates: {
+                    remaining: { text: ['Your turn! Pick a spot where the line is green', 'and confirm it.'] },
+                    position_set: { text: ['Good spot, and it is yours now.', 'The others get ready too.'] },
+                    ready_0: { text: ['The referee asks both teams if they are ready.', 'Yours is asked first: answer!'] },
+                    ready_1: { text: ['Now the other team …', 'Get ready to run!'] },
+                    sticks_down: { text: ['Listen to the referee: nobody moves', 'before "Sticks up!".'] },
+                },
+                success: {
+                    text: ['And off they go! From "Sticks up!" on', 'the clock runs and everything counts.'],
+                    quip: QUIPS.meow,
                 },
             },
             {

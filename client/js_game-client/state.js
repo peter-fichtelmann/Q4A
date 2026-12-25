@@ -37,6 +37,8 @@ export const State = {
   paused: false,
   pausedAtMs: 0,
   isTutorial: false,
+  // The latest `startup` message while the players line up before the game (startup.js), else null.
+  startup: null,
   // Display names of team 0 and team 1, set in the room lobby.
   teamNames: ['Team A', 'Team B'],
   // Entity id -> name of the human steering it; drawn above the player when showNames is on.

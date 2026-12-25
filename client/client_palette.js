@@ -20,7 +20,10 @@
         flagRunner: '#ffff00',
         selectedPlayer: '#ffff00',
         immunityShield: '#808080',
-        claimLine: '#ff0000'
+        claimLine: '#ff0000',
+        // starting positions before the game
+        positionAllowed: '#00e676',
+        positionForbidden: '#ff1744'
     };
 
     window.CLIENT_COLORS = CLIENT_COLORS;

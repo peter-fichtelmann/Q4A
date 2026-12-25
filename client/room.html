@@ -6,13 +6,40 @@
     <title data-i18n>Quadball - Room Lobby</title>
     <link rel="stylesheet" href="/client/styles.css">
 </head>
-<body>
+<body class="room-page">
+    <nav class="room-bar">
+        <button type="button" id="roomSettingsButton" class="room-bar-btn" aria-haspopup="dialog"
+                aria-label="Game room settings" data-i18n-aria-label
+                title="Game room settings" data-i18n-title>&#9881;</button>
+    </nav>
+    <div id="roomSettings" class="room-settings-backdrop hidden">
+        <div class="room-settings" role="dialog" aria-modal="true" aria-labelledby="roomSettingsTitle">
+            <button type="button" id="roomSettingsClose" class="room-settings-close" aria-label="Close" data-i18n-aria-label>&times;</button>
+            <h2 id="roomSettingsTitle" data-i18n>Game room settings</h2>
+            <section>
+                <h3 data-i18n>Language</h3>
+                <div class="language-toggle"></div>
+                <p class="hint" data-i18n>Only for you: in the main lobby, the game room and the game.</p>
+            </section>
+            <section>
+                <h3 data-i18n>Start of the game</h3>
+                <label class="room-settings-row">
+                    <input type="checkbox" id="startupLimitOn">
+                    <span data-i18n>Time limit for choosing a position and being ready</span>
+                </label>
+                <label class="room-settings-row">
+                    <input type="number" id="startupLimitSeconds" min="5" max="120" step="1" inputmode="numeric">
+                    <span data-i18n>seconds (5 to 120)</span>
+                </label>
+                <p id="startupLimitHint" class="hint" data-i18n>Only the room creator can change the time limit</p>
+            </section>
+        </div>
+    </div>
     <div id="policyBanner" class="policy-banner hidden" role="alert">
         <span id="policyBannerText"></span>
         <button type="button" class="policy-banner-close" onclick="hidePolicyBanner()" aria-label="Dismiss" data-i18n-aria-label>&times;</button>
     </div>
     <div class="container room-container">
-        <div class="language-toggle"></div>
         <h1 data-i18n>Room Lobby</h1>
         <h3 class="subtitle" data-i18n>Configure teams and roles before starting</h3>
 

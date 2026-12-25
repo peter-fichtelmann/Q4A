@@ -5,6 +5,7 @@ import { Config } from './config.js';
 import { State } from './state.js';
 import { updateViewport } from './viewport.js';
 import { updateMatchPopups, teamScoreText } from './match_popups.js';
+import { updateStartupBox, isChoosingPosition } from './startup.js';
 import { drawPenaltyAnnouncements } from './penalty_announcements.js';
 import { buildRenderableState } from './render_state.js';
 import { getColors, teamLetter, roleName, isHeld, isDodgeball, isVolleyball, dodgeballTeam } from './palette.js';
@@ -89,6 +90,41 @@ function drawClaimLine(ctx, gs, worldToScreen, xScale, color) {
     ctx.beginPath(); ctx.moveTo(from.x, from.y); ctx.lineTo(to.x, to.y); ctx.stroke();
     ctx.restore();
   }
+}
+
+// Before the game: the volleyball runner starting line, where the steered player may start (green)
+// or not (red) along the starting sideline, and a ring in the same colours around everybody choosing.
+function drawStartupMarks(ctx, gs, worldToScreen, xScale, colors) {
+  const { startup } = State;
+  if (!startup) return;
+  ctx.save();
+  const { y, half_length: halfLength } = startup.runner_line;
+  const lineStart = worldToScreen(Config.PITCH_LENGTH / 2 - halfLength, y); const lineEnd = worldToScreen(Config.PITCH_LENGTH / 2 + halfLength, y);
+  ctx.strokeStyle = '#000000'; ctx.lineWidth = Math.max(1, xScale / 15);
+  ctx.beginPath(); ctx.moveTo(lineStart.x, lineStart.y); ctx.lineTo(lineEnd.x, lineEnd.y); ctx.stroke();
+
+  if (isChoosingPosition()) {
+    const radius = Config.PLAYER_RADIUS;
+    const strip = (fromX, toX, color) => {
+      const from = worldToScreen(fromX, 0); const to = worldToScreen(toX, 2 * radius);
+      ctx.fillStyle = color; ctx.fillRect(from.x, from.y, to.x - from.x, to.y - from.y);
+    };
+    ctx.globalAlpha = 0.45;
+    strip(0, Config.PITCH_LENGTH, colors.positionForbidden);
+    ctx.globalAlpha = 0.9;
+    // the ranges are for the player's centre: widened, so that the whole player fits on the green
+    for (const [low, high] of startup.zones[gs.players[State.localPlayerId].team] || []) strip(low - radius, high + radius, colors.positionAllowed);
+  }
+  ctx.globalAlpha = 1;
+  ctx.lineWidth = 0.4 * Config.PLAYER_RADIUS * xScale;
+  for (const [id, allowed] of Object.entries(startup.choosing)) {
+    const player = gs.players[id];
+    if (!player) continue;
+    const at = worldToScreen(player.position.x, player.position.y);
+    ctx.strokeStyle = allowed ? colors.positionAllowed : colors.positionForbidden;
+    ctx.beginPath(); ctx.arc(at.x, at.y, 1.55 * Config.PLAYER_RADIUS * xScale, 0, Math.PI * 2); ctx.stroke();
+  }
+  ctx.restore();
 }
 
 // Light blue bars along the bottom of the screen, filled from left to right with each tick the steered
@@ -308,6 +344,7 @@ function drawTopDownWorld(ctx, gs) {
 
   // Under players and balls, so it reads as a lane on the pitch.
   drawClaimLine(ctx, gs, worldToScreen, xScale, colors.claimLine);
+  drawStartupMarks(ctx, gs, worldToScreen, xScale, colors);
 
   if (gs.players) {
     for (const player of Object.values(gs.players)) {
@@ -317,8 +354,10 @@ function drawTopDownWorld(ctx, gs) {
       const margin = (player.id === State.localPlayerId) ? 10 : 2;
       if (!isVisible(pos.x, pos.y, margin)) continue;
       const ps = worldToScreen(pos.x, pos.y); const px = ps.x, py = ps.y;
+      // knocked out, or choosing a starting position: no contact with others
+      const isGhost = player.is_knocked_out || Boolean(State.startup && player.id in State.startup.choosing);
       const colour = teamLetter(player.team) === 'A' ? colors.teamA : colors.teamB; let sizePx = Config.PLAYER_RADIUS * xScale;
-      ctx.fillStyle = colour; ctx.save(); if (player.is_knocked_out) ctx.globalAlpha = knocked_out_alpha; else ctx.globalAlpha = 1.0;
+      ctx.fillStyle = colour; ctx.save(); if (isGhost) ctx.globalAlpha = knocked_out_alpha; else ctx.globalAlpha = 1.0;
       ctx.beginPath(); ctx.arc(px, py, Math.max(2, sizePx), 0, Math.PI * 2); ctx.fill(); ctx.restore();
 
       const headbandW = 0.4 * Config.PLAYER_RADIUS * xScale; const headbandH = 1.25 * Config.PLAYER_RADIUS * yScale;
@@ -326,7 +365,7 @@ function drawTopDownWorld(ctx, gs) {
       const velMag = Math.hypot(vel.x * xScale || 0, vel.y * yScale || 0);
       const angle = velMag > 1e-3 ? Math.atan2(vel.y * yScale, vel.x * xScale) : 0;
       ctx.save(); ctx.translate(px, py); ctx.rotate(angle);
-      ctx.fillStyle = colors[role] || colors.chaser; if (player.is_knocked_out) ctx.globalAlpha = knocked_out_alpha; else ctx.globalAlpha = 1.0;
+      ctx.fillStyle = colors[role] || colors.chaser; if (isGhost) ctx.globalAlpha = knocked_out_alpha; else ctx.globalAlpha = 1.0;
       ctx.fillRect(-0.01 * headbandW, -0.5 * headbandH, Math.max(0.5, headbandW), Math.max(1, headbandH)); ctx.restore();
 
       if (player.dodgeball_immunity) drawImmunityShield(ctx, px, py, Math.max(2, sizePx) * 0.8, colors.immunityShield);
@@ -485,6 +524,8 @@ function drawHud(ctx, gs) {
   // The catching team's score keeps a star after it, here and in the popups.
   if (gs.score) { document.getElementById('score0').textContent = teamScoreText(gs, 0); document.getElementById('score1').textContent = teamScoreText(gs, 1); }
   updateMatchPopups(gs);
+  updateStartupBox();
+  View.followStartup();
   if (gs.game_time !== undefined) {
     const total = Math.floor(gs.game_time); const m = Math.floor(total / 60); const s = total % 60; document.getElementById('gameTime').textContent = `${m}:${s.toString().padStart(2, '0')}`;
   }

@@ -4,6 +4,7 @@
 import { State } from './state.js';
 import { sendPlayerInput, sendThrowStart, sendThrowEnd } from './network.js';
 import { canClaim, sendClaim } from './claim.js';
+import { isChoosingPosition } from './startup.js';
 import { screenToWorld, screenToPitchDirection, mouseEffort } from './view.js';
 
 // KeyboardEvent.key -> held down right now.
@@ -79,7 +80,9 @@ export function update() {
       let dx = mx - originX;
       let dy = my - originY;
       const effort = mouseEffort(State.mousePos.y);
-      if (effort !== null) {
+      if (isChoosingPosition()) {
+        dy = 0; // along the starting sideline only, however far down the cursor is
+      } else if (effort !== null) {
         const length = Math.hypot(dx, dy) || 1;
         dx *= effort / length; dy *= effort / length;
       }
