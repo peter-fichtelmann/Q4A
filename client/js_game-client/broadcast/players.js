@@ -97,8 +97,8 @@ const SEEKER_READY_NEAR = 1.6;
 const SEEKER_FACE_RANGE = 2.6; // seekers square up to the runner inside this
 const STAND_GRAB_RANGE = 1.3;
 const JUMP_GRAB_RANGE = 2.4;
-const STAND_GRAB_TIME = 0.55;
-const JUMP_GRAB_TIME = 0.7;
+const STAND_GRAB_TIME = 0.7;
+const JUMP_GRAB_TIME = 0.85;
 const CLOSE_JUMP_CHANCE = 0.35; // share of jumps among the attempts from close range
 const CLOSING_SPEED = 0.2; // m/s real, approach needed for a jump from further out
 const CATCH_GRAB_LEAD = 0.6 * STAND_GRAB_TIME; // the hand is at the flag this long after the grab began
@@ -106,6 +106,18 @@ const GRAB_COOLDOWN = 0.5;
 const GRAB_COOLDOWN_SPREAD = 0.5;
 const JUMP_HEIGHT = 0.35;
 const FLAG_GRIP = 0.2; // m down the sock where hands go for it
+// Keeping the two bodies out of each other: they touch at 0.8 m, less than two leaning figures need.
+const DUEL_CLOSE_FAR = 1.4; // from here on both straighten up ...
+const DUEL_CLOSE_NEAR = 0.8; // ... completely here
+const STAND_GRAB_BESIDE = 0.5; // m beside the runner's centre the seeker's body goes past
+const JUMP_GRAB_BESIDE = 0.6;
+const GRAB_SHORT = 0.35; // m the seeker's hips stop before the runner's
+const GRAB_WAY_BESIDE = 0.8; // m beside the runner's centre the hand goes past
+const EVADE_SHIFT = 0.18; // m the runner's body gives way to the other side
+const EVADE_TAU = 0.07; // s
+const MAX_SEPARATION = 0.6; // m a seeker's body is moved off the runner's at most
+const SEPARATION_TAU = 0.04; // s
+const SEPARATION_SPEED = 4; // m/s at most
 
 // Beat immunity.
 const SHIELD_POP_TIME = 0.2;
@@ -398,6 +410,9 @@ export function createFigure() {
     ghost: null, isFlagRunner: false, styledId: null, seed: 1,
     yaw: 0, headingSet: false, headX: 0, headY: 0, gaitX: 0, gaitY: 0, phase: 0, running: false, runBlend: 0, idle: 0,
     near: 0, // smoothed closeness of the duel flag runner <-> seeker, 0..1
+    close: 0, // the same for body contact
+    evade: 0, // -1..1, the flag runner's body gives way to a seeker
+    separation: 0, // m the body is moved off the flag runner's
     holdSide: 1, holdTarget: new THREE.Vector3(0, 1.2, 0.5), holdValid: false,
     stickSide: 1, riding: false, // the hand for the stick (1 left, -1 right); fast enough to hold it
     twoHands: 0, caughtTimer: 0, hadBall: false,
@@ -526,8 +541,10 @@ const pose = {
   squat: 0, wide: 0, leanX: 0, leanZ: 0, twist: 0,
   split: 0, splitSide: 1, // one foot forward (side) and one back, m
   offX: 0, offZ: 0, // body offset on the pitch, m
+  past: 0, // 0..1, a seeker's body goes past the flag runner's side
   hop: 0, pitch: 0, air: 0, // jump: height, whole-body pitch, legs trailing
   guard: 0, wrap: 0, grab: 0, reach: 0,
+  evade: 0, evadeSide: 1, // the flag runner's arm on this side makes room for a seeker coming past
   runs: 0, // 0 walking .. 1 running
   ready: 0, // free hands in front of the body
 };
@@ -827,14 +844,14 @@ function poseAttempt(figure) {
   const dist = Math.max(0.01, Math.sqrt(dx * dx + dz * dz));
   const fx = dx / dist;
   const fz = dz / dist;
-  // Aim the body beside the runner so that the arm has a free way round.
-  const ahead = dist - 0.35;
-  const beside = (figure.attempt === 1 ? 0.3 : 0.42) * side;
-  const scale = Math.min(1, MAX_LUNGE / Math.max(0.01, Math.sqrt(ahead * ahead + beside * beside)));
+  // Aim the body past the runner's side: it must not go through them, and the arm has a free way round.
+  const ahead = clamp(dist - GRAB_SHORT, 0, MAX_LUNGE);
+  const beside = (figure.attempt === 1 ? STAND_GRAB_BESIDE : JUMP_GRAB_BESIDE) * side;
   let body;
   if (figure.attempt === 1) {
     const u = figure.attemptTime / STAND_GRAB_TIME;
     body = ramp(0, 0.45, u) * (1 - ramp(0.62, 1, u));
+    pose.past = ramp(0, 0.35, u) * (1 - ramp(0.7, 1, u)); // sideways first, and back last
     pose.squat += 0.6 * body;
     pose.leanX += 0.95 * body;
     pose.split += 0.3 * body;
@@ -843,6 +860,7 @@ function poseAttempt(figure) {
   } else {
     const u = figure.attemptTime / JUMP_GRAB_TIME;
     body = ramp(0.06, 0.5, u) * (1 - ramp(0.72, 1, u));
+    pose.past = ramp(0, 0.38, u) * (1 - ramp(0.78, 1, u));
     const flight = clamp((u - 0.12) / 0.58, 0, 1);
     pose.hop = JUMP_HEIGHT * 4 * flight * (1 - flight);
     pose.air = ramp(0.1, 0.28, u) * (1 - ramp(0.58, 0.72, u));
@@ -856,9 +874,95 @@ function poseAttempt(figure) {
     pose.reach = ramp(0.12, 0.58, u) * (1 - 0.7 * ramp(0.7, 1, u));
   }
   pose.splitSide = side;
-  pose.twist -= 0.5 * side * body; // grabbing shoulder forward
-  pose.offX += body * scale * (fx * ahead + fz * beside);
-  pose.offZ += body * scale * (fz * ahead - fx * beside);
+  pose.twist += 0.5 * side * body; // grabbing shoulder forward
+  pose.offX += body * fx * ahead + pose.past * fz * beside;
+  pose.offZ += body * fz * ahead - pose.past * fx * beside;
+}
+
+/** The flag runner's body gives way to the side on which the seeker does not come past. */
+function poseEvade(figure, seeker, dt) {
+  let wanted = 0; // signed: toward the seeker's attemptSide
+  if (seeker && seeker.attempt) {
+    const u = seeker.attemptTime / (seeker.attempt === 2 ? JUMP_GRAB_TIME : STAND_GRAB_TIME);
+    wanted = seeker.attemptSide * figure.close * ramp(0, 0.4, u) * (1 - ramp(0.65, 1, u));
+  }
+  // Eased, as the other seeker may become the closest one at any time.
+  figure.evade += (wanted - figure.evade) * (1 - Math.exp(-dt / EVADE_TAU));
+  // Facing the seeker, the runner's left is the seeker's right.
+  pose.offX += figure.evade * EVADE_SHIFT * Math.cos(figure.yaw);
+  pose.offZ -= figure.evade * EVADE_SHIFT * Math.sin(figure.yaw);
+  pose.leanZ -= 0.15 * figure.evade;
+  pose.evade = Math.abs(figure.evade);
+  pose.evadeSide = figure.evade > 0 ? -1 : 1;
+}
+
+// Spheres that stand for a body without its arms: [part, height in it (m), radius (m)].
+const BODY_SPHERES = [
+  ['hips', 0, 0.17], ['torso', 0.17, 0.18], ['torso', 0.31, 0.19], ['torso', 0.45, 0.18], ['head', 0.04, 0.17],
+  ['thigh', -0.22, 0.1], ['thigh', -0.4, 0.1], ['shin', -0.2, 0.08],
+];
+
+function createBodySpheres() {
+  const spheres = [];
+  for (const [part, y, radius] of BODY_SPHERES) {
+    for (let i = 0; i < (part === 'thigh' || part === 'shin' ? 2 : 1); i++) {
+      spheres.push({ part: part, y: y, radius: radius, leg: i, at: new THREE.Vector3() });
+    }
+  }
+  return spheres;
+}
+
+const _seekerSpheres = createBodySpheres();
+
+/** Puts the spheres (createBodySpheres) where the posed figure's body is, in the world. */
+function placeBodySpheres(figure, spheres) {
+  figure.hips.updateWorldMatrix(true, false);
+  figure.torso.updateWorldMatrix(false, false);
+  figure.head.updateWorldMatrix(false, false);
+  for (const leg of figure.legs) {
+    leg.hip.updateWorldMatrix(false, false);
+    leg.knee.updateWorldMatrix(false, false);
+  }
+  for (const sphere of spheres) {
+    const leg = figure.legs[sphere.leg];
+    const node = sphere.part === 'thigh' ? leg.hip : (sphere.part === 'shin' ? leg.knee : figure[sphere.part]);
+    sphere.at.set(0, sphere.y, 0).applyMatrix4(node.matrixWorld);
+  }
+}
+
+/**
+ * Moves a seeker's posed body off the flag runner's where they would be inside each other: back,
+ * or sideways while it goes past. `runnerSpheres`: the runner's body, null without a runner nearby.
+ */
+function separateFromRunner(figure, runnerSpheres, dt) {
+  let wanted = 0;
+  const dx = figure.root.position.x - figure.runnerX;
+  const dz = figure.root.position.z - figure.runnerZ;
+  const dist = Math.max(0.01, Math.sqrt(dx * dx + dz * dz));
+  const side = pose.past * figure.attemptSide;
+  let ux = (1 - pose.past) * dx / dist - side * dz / dist;
+  let uz = (1 - pose.past) * dz / dist + side * dx / dist;
+  const length = Math.max(0.01, Math.sqrt(ux * ux + uz * uz));
+  ux /= length;
+  uz /= length;
+  if (runnerSpheres) {
+    placeBodySpheres(figure, _seekerSpheres);
+    for (const a of _seekerSpheres) {
+      for (const b of runnerSpheres) {
+        const reach = a.radius + b.radius;
+        const gap = reach * reach - a.at.distanceToSquared(b.at);
+        if (gap <= 0) continue;
+        // Way along (ux, uz) until the two spheres only touch.
+        const along = (a.at.x - b.at.x) * ux + (a.at.z - b.at.z) * uz;
+        wanted = Math.max(wanted, Math.sqrt(along * along + gap) - along);
+      }
+    }
+  }
+  wanted = Math.min(wanted, MAX_SEPARATION);
+  const step = (wanted - figure.separation) * (1 - Math.exp(-dt / SEPARATION_TAU));
+  figure.separation += clamp(step, -SEPARATION_SPEED * dt, SEPARATION_SPEED * dt);
+  figure.body.position.x += ux * figure.separation;
+  figure.body.position.z += uz * figure.separation;
 }
 
 /** Hand target (world) of a catch attempt: from the chest round the runner's side to the flag. */
@@ -876,9 +980,9 @@ function setGrabTarget(figure) {
   const b = 2 * t * (1 - t);
   const c = t * t;
   _target.set(
-    a * (x + fx * 0.55 + fz * side * 0.4) + b * (figure.runnerX + fz * side * 0.8) + c * figure.flagX,
+    a * (x + fx * 0.4 + fz * side * 0.3) + b * (figure.runnerX + fz * side * GRAB_WAY_BESIDE) + c * figure.flagX,
     a * 1.1 + b * (figure.flagY + 0.35) + c * figure.flagY,
-    a * (z + fz * 0.55 - fx * side * 0.4) + b * (figure.runnerZ - fx * side * 0.8) + c * figure.flagZ
+    a * (z + fz * 0.4 - fx * side * 0.3) + b * (figure.runnerZ - fx * side * GRAB_WAY_BESIDE) + c * figure.flagZ
   );
 }
 
@@ -971,7 +1075,7 @@ function poseLegs(figure, speed, moveF, moveS, squat) {
 
 /** Moves the hands' weights between stick and ball. `reaching`: both are on their way to a ball. */
 function updateGrips(figure, held, reaching, dt) {
-  if (figure.attempt) figure.stickSide = -figure.attemptSide;
+  if (figure.attempt) figure.stickSide = figure.attemptSide;
   else if (held) figure.stickSide = -figure.holdSide;
   // A seeker reaches for the flag with one hand only, at any speed.
   const busy = figure.tackling > 0 || reaching || (held && figure.caughtTimer > 0);
@@ -1069,7 +1173,8 @@ function poseArms(figure, held, reaching, run, moveF, dt) {
     }
     if (pose.guard > 0) {
       // Hands low in front, ready to fend off or to grab.
-      _target.set(side * 0.36, 0.2 + 0.04 * Math.sin(figure.idle * 5 + i * 2), 0.42);
+      const tuck = side === pose.evadeSide ? pose.evade : 0;
+      _target.set(side * (0.36 - 0.2 * tuck), 0.2 + 0.04 * Math.sin(figure.idle * 5 + i * 2), 0.42 - 0.08 * figure.close);
       const bend = solveReach(arm, _target, 0, 1, -0.6, -0.4);
       arm.shoulder.quaternion.slerp(_qIk, pose.guard);
       elbow += (bend - elbow) * pose.guard;
@@ -1088,7 +1193,7 @@ function poseArms(figure, held, reaching, run, moveF, dt) {
     if (pose.grab > 0) {
       let bend;
       let weight = pose.grab;
-      if (side === figure.attemptSide) {
+      if (side === -figure.attemptSide) { // the arm next to the runner
         setGrabTarget(figure);
         _target.applyMatrix4(_toTorso);
         bend = solveReach(arm, _target, 0, 1, 0.5, 0);
@@ -1153,7 +1258,8 @@ function updateMarkers(figure, player, frame, dt) {
 
 /**
  * Poses one figure from a player (or the flag runner) for this frame. ctx (optional):
- * { runner, seeker: figures or null, flag: world position of the runner's flag, balls: of the game state }.
+ * { runner, seeker: figures or null, flag: world position of the runner's flag, runnerSpheres: the
+ * runner's body (placeBodySpheres), balls: of the game state }.
  */
 export function updateFigure(figure, player, frame, isFlagRunner, ctx) {
   const dt = frame.dt || 0;
@@ -1180,14 +1286,19 @@ export function updateFigure(figure, player, frame, isFlagRunner, ctx) {
 
   // Closeness of the flag duel.
   let near = 0;
+  let close = 0;
   if (isFlagRunner && ctx && ctx.seeker) {
     const dx = ctx.seeker.root.position.x - pos.x;
     const dz = ctx.seeker.root.position.z - pos.y;
-    near = ramp(RUNNER_SQUAT_FAR, RUNNER_SQUAT_NEAR, Math.sqrt(dx * dx + dz * dz));
+    const dist = Math.sqrt(dx * dx + dz * dz);
+    near = ramp(RUNNER_SQUAT_FAR, RUNNER_SQUAT_NEAR, dist);
+    close = ramp(DUEL_CLOSE_FAR, DUEL_CLOSE_NEAR, dist);
   } else if (isSeeker && figure.runnerDist >= 0 && !player.is_knocked_out) {
     near = ramp(SEEKER_READY_FAR, SEEKER_READY_NEAR, figure.runnerDist);
+    close = ramp(DUEL_CLOSE_FAR, DUEL_CLOSE_NEAR, figure.runnerDist);
   }
   figure.near += (near - figure.near) * (1 - Math.exp(-6 * dt));
+  figure.close += (close - figure.close) * (1 - Math.exp(-8 * dt));
 
   // Movement as it is drawn, so that the feet do not slide; smoothed as a vector, so a change
   // of direction passes through a short step instead of a jump of the legs.
@@ -1226,16 +1337,19 @@ export function updateFigure(figure, player, frame, isFlagRunner, ctx) {
   pose.wrap = 0;
   pose.grab = 0;
   pose.reach = 0;
+  pose.past = 0;
+  pose.evade = 0;
   pose.ready = isFlagRunner || player.is_knocked_out ? 0 : ramp(RIDE_SPEED, 0.2, speed);
   if (isFlagRunner) {
     pose.squat = figure.near;
     pose.wide = figure.near;
-    pose.leanX += 0.42 * figure.near;
+    pose.leanX += 0.42 * figure.near - 0.24 * figure.close;
     pose.guard = ramp(0, 0.6, figure.near);
+    poseEvade(figure, ctx && ctx.seeker, dt);
   } else if (isSeeker) {
     pose.squat = 0.35 * figure.near;
     pose.wide = 0.35 * figure.near;
-    pose.leanX += 0.2 * figure.near;
+    pose.leanX += 0.2 * figure.near - 0.15 * figure.close;
     pose.guard = 0.8 * figure.near;
     poseAttempt(figure);
   }
@@ -1261,6 +1375,10 @@ export function updateFigure(figure, player, frame, isFlagRunner, ctx) {
     figure.flagPivot.rotation.z = -0.35 * run * moveS + 0.06 * Math.sin(figure.idle * 3);
   }
 
+  if (isSeeker) {
+    const duel = figure.runnerDist >= 0 && figure.runnerDist < SEEKER_FACE_RANGE && !player.is_knocked_out;
+    separateFromRunner(figure, duel ? ctx.runnerSpheres : null, dt);
+  }
   poseArms(figure, held, reaching, run, moveF, dt);
   updateMarkers(figure, player, frame, dt);
 }
@@ -1274,7 +1392,7 @@ export function createPlayers() {
   group.name = 'players';
   const pool = new Map();
   const active = []; // figures on the pitch this frame, without the flag runner
-  const ctx = { runner: null, seeker: null, flag: new THREE.Vector3(), balls: null };
+  const ctx = { runner: null, seeker: null, flag: new THREE.Vector3(), runnerSpheres: createBodySpheres(), balls: null };
   let frameNo = 0;
 
   /** Pooled figure of a player, already standing at this frame's position. */
@@ -1372,6 +1490,7 @@ export function createPlayers() {
       updateFigure(runner, gs.flag_runner, frame, true, ctx);
       runner.flagPivot.updateWorldMatrix(true, false);
       ctx.flag.set(0, -FLAG_GRIP, 0).applyMatrix4(runner.flagPivot.matrixWorld);
+      placeBodySpheres(runner, ctx.runnerSpheres);
       ctx.runner = runner;
     }
     // Tackled players before the others: a tackler's hands go to their drawn back.
