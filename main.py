@@ -5,6 +5,7 @@ and game WebSockets, and runs the game loop (rules, computer players, state broa
 from typing import Any, Dict, List, Optional
 import asyncio
 import contextlib
+import gzip
 import random
 import re
 import uuid
@@ -14,6 +15,8 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Response
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+from pathlib import Path
+from starlette.datastructures import Headers
 from datetime import datetime, timedelta
 import os
 import struct
@@ -66,11 +69,33 @@ class RevalidatedStaticFiles(StaticFiles):
     the cached audio.js does not export yet).
     """
 
+    COMPRESSED_SUFFIXES = (".js", ".css", ".html", ".json", ".svg")
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._compressed: Dict[str, tuple[str, bytes]] = {} # file path -> (its ETag, gzipped content)
+
     async def get_response(self, path, scope):
-        """The file response with `Cache-Control: no-cache` added."""
+        """The file response with `Cache-Control: no-cache` added, text files gzipped if the browser takes that."""
         response = await super().get_response(path, scope)
+        if isinstance(response, FileResponse) and str(response.path).endswith(self.COMPRESSED_SUFFIXES):
+            headers = Headers(scope=scope)
+            if scope["method"] == "GET" and "range" not in headers and "gzip" in headers.get("accept-encoding", ""):
+                response = await self._gzipped(response)
+            response.headers["Vary"] = "Accept-Encoding"
         response.headers["Cache-Control"] = "no-cache"
         return response
+
+    async def _gzipped(self, response: FileResponse) -> Response:
+        """`response` with gzipped content, which is kept until the file changes."""
+        file_path, etag = str(response.path), response.headers["etag"]
+        known_etag, content = self._compressed.get(file_path, (None, b""))
+        if known_etag != etag:
+            content = await asyncio.to_thread(lambda: gzip.compress(Path(file_path).read_bytes()))
+            self._compressed[file_path] = (etag, content)
+        return Response(content, media_type=response.media_type, headers={
+            "Content-Encoding": "gzip", "ETag": etag, "Last-Modified": response.headers["last-modified"],
+        })
 
 
 # Serve static files
