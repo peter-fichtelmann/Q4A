@@ -277,7 +277,9 @@ python tools/cpu_ab_benchmark.py --skill-a high --skill-b low --seeds 1-5
 
 ## License
 
-The code may be used, changed and shared for non-commercial purposes, on terms based on the MIT License; ask before any commercial use. The sounds, three.js and the word lists of the name filter have their own licenses. See [LICENSE](LICENSE) and the credits in the main lobby.
+The code may be used, changed and shared for non-commercial purposes, on terms based on the MIT License; ask before any commercial use. The sounds, the music, three.js and the word lists of the name filter have their own licenses. See [LICENSE](LICENSE) and the credits in the main lobby.
+
+Music: "[Battle Theme A](https://opengameart.org/content/battle-theme-a)" by cynicmusic / The Cynic Project, [cynicmusic.com](https://cynicmusic.com) [pixelsphere.org](https://pixelsphere.org)
 
 ## How to Contribute
 
