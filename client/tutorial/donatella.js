@@ -38,7 +38,7 @@ function imageWithFallback(container, src, emojiSize) {
     container.appendChild(img);
 }
 
-// Small round avatar used inside speech bubbles.
+// Small round avatar used inside speech bubbles and in the tutorial room.
 export function avatarEl() {
     const el = document.createElement('div');
     el.className = 'tut-avatar';
@@ -46,7 +46,7 @@ export function avatarEl() {
     return el;
 }
 
-// Large image used on hero cards (intro / graduation).
+// Large image used on hero cards (graduation / end of a part).
 export function heroImageEl() {
     const el = document.createElement('div');
     el.className = 'tut-hero-image';

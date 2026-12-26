@@ -344,7 +344,54 @@
     color: #666;
 }
 
-/* ---- tutorial room: one button per part ---- */
+/* ---- tutorial room: Donatella's greeting and one button per part ---- */
+
+.tutorial-intro {
+    display: flex;
+    align-items: center;
+    gap: 22px;
+    margin: 20px 0 26px;
+}
+
+.tutorial-intro .tut-avatar {
+    width: 130px;
+    height: 130px;
+}
+
+.tutorial-intro-bubble {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    padding: 14px 18px;
+    border: 2px solid #b9a2e8;
+    border-radius: 12px;
+    background: #ffffff;
+    color: #1c2333;
+    line-height: 1.35;
+    white-space: pre-line; /* the texts have line breaks */
+}
+
+/* points at Donatella */
+.tutorial-intro-bubble::before {
+    content: '';
+    position: absolute;
+    left: -9px;
+    top: calc(50% - 8px);
+    width: 14px;
+    height: 14px;
+    border: 2px solid #b9a2e8;
+    border-width: 0 0 2px 2px;
+    background: #ffffff;
+    transform: rotate(45deg);
+}
+
+.tutorial-intro-bubble .tut-text + .tut-text {
+    margin-top: 8px;
+}
+
+.tutorial-pick {
+    margin-bottom: 18px;
+}
 
 .tutorial-parts {
     display: grid;
@@ -404,6 +451,8 @@
 
 @media (max-width: 520px) {
     .tutorial-parts { grid-template-columns: 1fr; }
+    .tutorial-intro { gap: 14px; }
+    .tutorial-intro .tut-avatar { width: 64px; height: 64px; }
 }
 
 /* ---- small screens: compact bubbles and smaller text ----

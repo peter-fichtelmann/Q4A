@@ -1,9 +1,9 @@
-// Tutorial room page (tutorial.html): the trainee picks a part of the tutorial. All parts but
-// "Lobby", which is played right here, get a private room on the server first.
+// Tutorial room page (tutorial.html): Donatella introduces quadball and itself, and the
+// trainee picks a part of the tutorial, which gets a private room on the server.
 
-import { runSections, saveState, clearState, askWhatNext, FREE_PLAY } from './engine.js';
+import { saveState } from './engine.js';
 import { COMPLETE, PARTS } from './parts.js';
-import { introductionSection } from './steps_introduction.js';
+import { avatarEl, QUIPS } from './donatella.js';
 
 const TRAINEE_SLOT = 'team_a_chaser_1';
 
@@ -29,27 +29,13 @@ function setPartsDisabled(disabled) {
 }
 
 function startPart(partId) {
-    const part = PARTS[partId];
     setPartsDisabled(true);
-    if (part.page === 'tutorial') playHere(partId);
-    else createRoom(partId, part.sections[0], part.page);
+    createRoom(partId);
 }
 
-async function playHere(partId) {
-    updateStatus('');
-    saveState({ active: true, part: partId, section: PARTS[partId].sections[0], step: 0 });
-    const result = await runSections([introductionSection], {});
-    if (result === 'finished' && await askWhatNext(partId) === FREE_PLAY) {
-        createRoom(partId, FREE_PLAY, 'game');
-        return;
-    }
-    clearState();
-    setPartsDisabled(false);
-    if (result === 'finished') showFinished(partId);
-}
-
-/** Create a private tutorial room and go to its `page` ('room' | 'game') for a section of a part (or FREE_PLAY). */
-function createRoom(partId, section, page) {
+/** Create a private tutorial room and go to the page where the part begins. */
+function createRoom(partId) {
+    const { page, sections } = PARTS[partId];
     updateStatus('Summoning Coach Donatella…');
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const socket = new WebSocket(`${protocol}//${window.location.host}/ws/lobby`);
@@ -60,7 +46,7 @@ function createRoom(partId, section, page) {
     }
 
     function open(url) {
-        saveState({ active: true, part: partId, section, step: 0 });
+        saveState({ active: true, part: partId, section: sections[0], step: 0 });
         window.location.href = url;
     }
 
@@ -97,6 +83,24 @@ function showFinished(partId) {
     updateStatus('Finished: {part}. Which part is next?', 'success', partId);
 }
 
+/** Donatella and the speech bubble that greets everybody who enters the tutorial room. */
+function renderIntroduction() {
+    const bubble = document.createElement('div');
+    bubble.className = 'tutorial-intro-bubble';
+    const lines = [
+        { className: 'tut-quip', text: QUIPS.meow },
+        { className: 'tut-text', text: "I'm Donatella — lynx, mascot, legend.\nAnd you, trainee, are my next champion." },
+        { className: 'tut-text', text: 'Quadball is a fast-paced team sport.\nWith 4 balls and 4 different positions it will never be the same.' },
+    ];
+    for (const { className, text } of lines) {
+        const line = document.createElement('p');
+        line.className = className;
+        I18N.mark(line, { text });
+        bubble.appendChild(line);
+    }
+    document.getElementById('tutorialIntro').append(avatarEl(), bubble);
+}
+
 function renderParts() {
     const container = document.getElementById('tutorialParts');
     for (const [partId, part] of Object.entries(PARTS)) {
@@ -120,6 +124,7 @@ document.addEventListener('language-changed', renderStatus);
 // Back from the game to a page the browser kept as it was: its buttons are still disabled.
 window.addEventListener('pageshow', (event) => { if (event.persisted) window.location.reload(); });
 
+renderIntroduction();
 renderParts();
 // returnToTutorialRoom() (engine.js) tells which part was just finished
 const finished = new URLSearchParams(window.location.search).get('finished');

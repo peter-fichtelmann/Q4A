@@ -454,7 +454,7 @@ export function showBubble(options) {
 }
 
 /**
- * Show a centered hero card (intro / graduation).
+ * Show a centered hero card (graduation / end of a part).
  * options: {text, quip, buttons} and the footer options, all as in showBubble.
  * Returns handle {el, close()}: the text of a hero card cannot be changed.
  */
