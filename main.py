@@ -10,6 +10,7 @@ import random
 import re
 import uuid
 import json
+import mimetypes
 import secrets
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Response
 from fastapi.responses import FileResponse, JSONResponse
@@ -98,6 +99,8 @@ class RevalidatedStaticFiles(StaticFiles):
         })
 
 
+# Python knows it only from version 3.13 on
+mimetypes.add_type("image/webp", ".webp")
 # Serve static files
 app.mount("/client", RevalidatedStaticFiles(directory="client"), name="client")
 

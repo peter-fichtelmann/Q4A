@@ -1,7 +1,7 @@
 // Donatella the lynx: quips (in English, engine.js translates them) and image elements (with a placeholder when one fails to load).
 
-const AVATAR_SRC = '/client/tutorial/assets/donatella_avatar.png';
-const HERO_SRC = '/client/tutorial/assets/donatella_large.png';
+const AVATAR_SRC = '/client/tutorial/assets/donatella_avatar.webp';
+const HERO_SRC = '/client/tutorial/assets/donatella_large.webp';
 
 export const QUIPS = {
     surroundings: 'Lynx rule number one: always know your surroundings.',
