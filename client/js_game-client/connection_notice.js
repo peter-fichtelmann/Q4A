@@ -13,6 +13,7 @@ const BUTTON_STYLE = 'padding: 10px 18px; font-size: 16px; color: white; backgro
 const NOTICE_TEXTS = {
   reconnecting: 'Connection lost. Reconnecting …',
   gone: 'This game no longer exists.',
+  unauthorized: 'This link belongs to another player. Join the room from the lobby instead.',
 };
 
 let notice = null;

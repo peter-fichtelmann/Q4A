@@ -1,0 +1,103 @@
+Q4A Non-Commercial License (the MIT License, limited to non-commercial purposes)
+
+Copyright (c) 2026 Peter Fichtelmann
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to use,
+copy, modify, merge, publish, distribute, and/or sublicense copies of the
+Software for non-commercial purposes, and to permit persons to whom the
+Software is furnished to do so, subject to the following conditions:
+
+1. The above copyright notice and this permission notice shall be included in
+   all copies or substantial portions of the Software.
+
+2. Commercial use of the Software, or of works based on it, requires the prior
+   written permission of the copyright holder. Commercial use is any use
+   primarily intended for or directed towards commercial advantage or monetary
+   compensation, including selling the Software or access to it. Ask for
+   permission at https://github.com/peter-fichtelmann/Q4A/issues.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+This license does not cover the third-party material listed below, which stays
+under its own licenses.
+
+
+================================================================================
+THIRD-PARTY MATERIAL
+================================================================================
+
+Sounds
+------
+
+"CRWDReac-SOCCER_Millerntor Stadium Crowd Reaction General Ambience
+01_PHILIPP FEIT_FCSP 29.546_Sound Of Sankt Pauli" by itmightgetloud
+  Source:  https://freesound.org/s/829454/
+  License: CC0 1.0, https://creativecommons.org/publicdomain/zero/1.0/
+  Files:   client/assets/sound_effects/pitch_atmosphere/itmightgetloud-1.mp3, -2, -3
+           client/assets/sound_effects/event_sounds/score_goal.mp3, score_goal-2.mp3
+  Changes: cut from the recording and converted to MP3
+
+"Milan Derby (Milan vs Inter) at San Siro Stadium (48khz/24Bit)" by neilraouf
+  Source:  https://freesound.org/s/424354/
+  License: CC0 1.0, https://creativecommons.org/publicdomain/zero/1.0/
+  Files:   assets/sound_effects/424354__neilraouf__*.wav (original)
+           client/assets/sound_effects/pitch_atmosphere/neilraouf.mp3
+  Changes: the MP3 is cut from the original
+
+"Free Crowd Cheering Sounds" by Gregor Quendel (www.gregorquendel.com)
+  Source:  https://gregor-quendel.itch.io/free-crowd-cheering-sounds
+  License: CC BY 4.0, https://creativecommons.org/licenses/by/4.0/
+  Files:   assets/sound_effects/gregor_quendel_-_free_crowd_cheering_sounds_-_mp3/
+  Changes: none; the game does not play these files
+
+Word lists of the name filter
+-----------------------------
+
+name_filter/blacklist_external.txt is derived from the two lists below; the
+entries were normalised, deduplicated and filtered for player names.
+
+"List of Dirty, Naughty, Obscene, and Otherwise Bad Words" (LDNOOBW)
+  Copyright 2012-2020 Shutterstock, Inc.
+  Source:  https://github.com/LDNOOBW/List-of-Dirty-Naughty-Obscene-and-Otherwise-Bad-Words
+  License: CC BY 4.0, https://creativecommons.org/licenses/by/4.0/
+
+better_profanity
+  Copyright (c) 2018 The Python Packaging Authority
+  Source:  https://github.com/snguyenthanh/better_profanity
+  License: MIT License, see below
+
+Software
+--------
+
+three.js (client/vendor/three/)
+  Copyright (c) 2010-2026 three.js authors
+  Source:  https://threejs.org/
+  License: MIT License, see below
+
+MIT License (better_profanity and three.js)
+-------------------------------------------
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.

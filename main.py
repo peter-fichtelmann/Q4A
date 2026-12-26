@@ -4,15 +4,12 @@ and game WebSockets, and runs the game loop (rules, computer players, state broa
 """
 from typing import Any, Dict, List, Optional
 import asyncio
+import contextlib
 import random
 import re
 import uuid
 import json
 import secrets
-try:
-    import orjson as _orjson  # optional fast, compact serializer
-except Exception:
-    _orjson = None
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Response
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -45,7 +42,19 @@ import logging
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger('quadball')
 
-app = FastAPI(title="Quadball Game Server")
+@contextlib.asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Start the game loop shared by all rooms and load the name filter in the background; stop the loop at shutdown."""
+    game_loop = asyncio.create_task(game_loop_manager())
+    start_log_limit()
+    # Load the blacklist (and the profanity model when enabled, scikit-learn takes seconds) off the event loop,
+    # so the first name change does not stall the games.
+    asyncio.get_running_loop().run_in_executor(None, warm_up_name_filter)
+    yield
+    game_loop.cancel()
+
+
+app = FastAPI(title="Quadball Game Server", lifespan=lifespan)
 
 class RevalidatedStaticFiles(StaticFiles):
     """
@@ -71,7 +80,10 @@ DEFAULT_TEAM_NAMES = ("Team A", "Team B")
 MAX_PLAYER_NAME_LENGTH = 32
 MAX_TEAM_NAME_LENGTH = 24
 MAX_APPEARANCE_ENTRIES = 60
-WS_CLOSE_ROOM_NOT_FOUND = 4404 # close code of the game WebSocket, see network.js
+# Close codes of the game WebSocket, see network.js
+WS_CLOSE_ROOM_NOT_FOUND = 4404
+WS_CLOSE_UNAUTHORIZED = 4401
+AUTH_TIMEOUT_SECONDS = 10 # real time a new game connection has to send its token
 LANGUAGE_POLICY_ERROR = "That name goes against our language policy: foul language, slurs and hate symbols are not allowed. Please choose another one."
 
 
@@ -169,6 +181,11 @@ class GameRoom:
         # Tracks which player entry belongs to the room creator.
         self.creator_player_id: Optional[str] = None
         self.players: Dict[str, Dict] = {}
+        # Player id -> secret that proves to be this player. Everybody in the room sees the ids, so
+        # a token goes to its own player only and must not get into `players` or a broadcast.
+        self.player_tokens: Dict[str, str] = {}
+        # Ticks in a row that raised an exception, see game_loop_manager.
+        self.failed_ticks = 0
         # Players without a lobby connection before the start -> time.monotonic() when that was noticed.
         self.lobby_away_since: Dict[str, float] = {}
         self.game_started = False
@@ -511,7 +528,15 @@ class GameRoom:
             "role": "spectator",
             "appearance": appearance,
         }
+        self.player_tokens[player_id] = secrets.token_urlsafe(24)
         return player_id
+
+    def is_player(self, player_id: Any, token: Any) -> bool:
+        """Whether `token` is the one of this player of the room."""
+        if not isinstance(player_id, str) or not isinstance(token, str) or player_id not in self.players:
+            return False
+        expected = self.player_tokens.get(player_id)
+        return expected is not None and secrets.compare_digest(expected.encode(), token.encode("utf-8", "replace"))
 
     def remove_players_who_left(self) -> bool:
         """
@@ -531,6 +556,7 @@ class GameRoom:
         for player_id in gone:
             self.set_player_slot(player_id, None)
             del self.players[player_id]
+            self.player_tokens.pop(player_id, None)
             del self.lobby_away_since[player_id]
         if self.creator_player_id in gone:
             self.creator_player_id = next((player_id for player_id in self.players if player_id in self.player_to_client), None)
@@ -885,6 +911,7 @@ class LobbyManager:
             rematch_room.set_seeker_minutes(room.seeker_minutes)
         if player_id not in rematch_room.players:
             rematch_room.add_player(player["name"], player.get("appearance"), player_id)
+            rematch_room.player_tokens[player_id] = room.player_tokens[player_id] # the browser keeps using it
             slot = room.find_player_slot(player_id)
             if slot is not None and not rematch_room.game_started:
                 rematch_room.set_player_slot(player_id, slot) # refused if somebody else has it
@@ -913,6 +940,12 @@ lobby_manager = LobbyManager()
 async def root():
     """Serve lobby page"""
     return FileResponse("client/lobby.html")
+
+
+@app.get("/license")
+async def license_text():
+    """Serve the license of the game with those of the sounds and libraries in it, linked in the credits."""
+    return FileResponse("LICENSE", media_type="text/plain; charset=utf-8")
 
 
 @app.get("/tutorial")
@@ -1043,14 +1076,18 @@ async def websocket_lobby(websocket: WebSocket):
     update_team_name, set_cpu_skill, set_startup_role, set_room_settings,
     set_appearance, start_game.
 
+    room_created and join_successful bring the secret `player_token`, which attach_room_lobby has to
+    send. All messages about a player are only accepted on a connection that created, joined or
+    attached as this player.
+
     Server messages: room_created, rooms_list, join_successful / join_failed,
     attach_successful / attach_failed, start_successful / start_failed, update_failed, and
     players_updated to everybody in the room lobby after a change.
     """
     await websocket.accept()
     client_id = str(uuid.uuid4())
+    own_players: set[tuple[str, str]] = set() # (room id, player id) this connection may act for
 
-    
     try:
         while True:
             try:
@@ -1069,8 +1106,19 @@ async def websocket_lobby(websocket: WebSocket):
                 # skip invalid message and continue
                 continue
 
+            if not isinstance(message, dict):
+                continue
             message_type = message.get("type")
-            
+
+            if message_type not in ("create_room", "create_tutorial_room", "list_rooms", "join_room", "attach_room_lobby"):
+                ids = (message.get("room_id"), message.get("player_id"))
+                if not all(isinstance(value, str) for value in ids) or ids not in own_players:
+                    await websocket.send_json({
+                        "type": "start_failed" if message_type == "start_game" else "update_failed",
+                        "error": "Player not found in room",
+                    })
+                    continue
+
             if message_type in ("create_room", "create_tutorial_room"):
                 room_id, passkey = lobby_manager.create_room(client_id, "player 1")
                 # Add the creator as a player in the room so they appear in the waiting list
@@ -1086,12 +1134,14 @@ async def websocket_lobby(websocket: WebSocket):
                 # Track this websocket as a lobby connection for the room and map player->client
                 room.lobby_connections[client_id] = websocket
                 room.player_to_client[creator_player_id] = client_id
+                own_players.add((room_id, creator_player_id))
 
                 await websocket.send_json({
                     "type": "room_created",
                     "room_id": room_id,
                     "passkey": passkey,
                     "player_id": creator_player_id,
+                    "player_token": room.player_tokens[creator_player_id],
                     **room.lobby_state(),
                     "tutorial": room.is_tutorial,
                 })
@@ -1114,11 +1164,13 @@ async def websocket_lobby(websocket: WebSocket):
                     # Track this websocket as a lobby connection for the room and map player->client
                     room.lobby_connections[client_id] = websocket
                     room.player_to_client[player_id] = client_id
-                    
+                    own_players.add((room_id, player_id))
+
                     await websocket.send_json({
                         "type": "join_successful",
                         "room_id": room_id,
                         "player_id": player_id,
+                        "player_token": room.player_tokens[player_id],
                         **room.lobby_state(),
                     })
                     # Notify other lobby connections in the room about the new player
@@ -1143,10 +1195,11 @@ async def websocket_lobby(websocket: WebSocket):
                     await websocket.send_json({"type": "attach_failed", "error": "Room not found"})
                     continue
 
-                if player_id not in room.players:
+                if not room.is_player(player_id, message.get("player_token")):
                     await websocket.send_json({"type": "attach_failed", "error": "Player not found in room"})
                     continue
 
+                own_players.add((room_id, player_id))
                 room.lobby_connections[client_id] = websocket
                 room.player_to_client[player_id] = client_id
 
@@ -1202,82 +1255,31 @@ async def websocket_lobby(websocket: WebSocket):
                                 pass
 
             elif message_type == "update_player":
-                # Update a player's name, team or role inside a room (missing fields stay as they are)
+                # Rename a player. Team and role only change with set_room_slot, which checks them.
                 room_id = message.get("room_id")
                 player_id = message.get("player_id")
-                name = message.get("name")
-                team = message.get("team")
-                role = message.get("role")
-
                 room = lobby_manager.get_room(room_id)
+
                 if not room:
                     await websocket.send_json({"type": "update_failed", "error": "Room not found"})
-                else:
-                    player = room.players.get(player_id)
-                    if not player:
-                        await websocket.send_json({"type": "update_failed", "error": "Player not found in room"})
-                    else:
-                        if name is not None:
-                            name, name_error = await asyncio.to_thread(validate_display_name, name, MAX_PLAYER_NAME_LENGTH)
-                            if name_error:
-                                await websocket.send_json({"type": "update_failed", **name_error, "field": "name"})
-                                continue
-                        # Update fields in the room players dict
-                        if name is not None:
-                            player["name"] = name
-                            if player_id == getattr(room, "creator_player_id", None):
-                                room.creator_name = name
-                        if team is not None:
-                            player["team"] = team
-                        if role is not None:
-                            player["role"] = role
+                    continue
+                name, name_error = await asyncio.to_thread(validate_display_name, message.get("name", ""), MAX_PLAYER_NAME_LENGTH)
+                if name_error:
+                    await websocket.send_json({"type": "update_failed", **name_error, "field": "name"})
+                    continue
+                player = room.players.get(player_id)
+                if player is None:
+                    await websocket.send_json({"type": "update_failed", "error": "Player not found in room"})
+                    continue
 
-                        # Keep game-state entity in sync only when a valid team/role is provided.
-                        # This avoids creating default team-0/chaser entities from name-only updates.
-                        try:
-                            p_ent = room.game_state.get_player(player_id)
-                            if p_ent:
-                                if team is not None:
-                                    p_ent.team = int(team)
-                                if role is not None:
-                                    p_ent.role = PlayerRole(role)
-                                room.game_state.update_player(p_ent)
-                            else:
-                                parsed_team: Optional[int] = None
-                                try:
-                                    if team is not None:
-                                        parsed_team = int(team)
-                                except Exception:
-                                    parsed_team = None
-
-                                if parsed_team in (0, 1) and role in ("chaser", "keeper", "beater"):
-                                    new_ent = Player(
-                                        id=player_id,
-                                        team=parsed_team,
-                                        role=PlayerRole(role),
-                                        radius=Config.PLAYER_RADIUS,
-                                        position=Vector2(
-                                            200 if parsed_team == 0 else 1100,
-                                            360 + (len(room.game_state.get_players_by_team(parsed_team)) * 60)
-                                        ),
-                                        max_speed=Config.PLAYER_MAX_SPEED,
-                                        min_speed=Config.PLAYER_MIN_SPEED,
-                                        acceleration=Config.PLAYER_ACCELERATION,
-                                        deacceleration_rate=Config.PLAYER_DEACCELERATION_RATE,
-                                        min_dir=Config.PLAYER_MIN_DIR,
-                                        throw_velocity=Config.PLAYER_THROW_VELOCITY,
-                                        min_throw_velocity=Config.PLAYER_MIN_THROW_VELOCITY,
-                                    )
-                                    room.game_state.add_player(new_ent)
-                        except Exception:
-                            pass
-
-                        # Broadcast updated players list to lobby connections
-                        await broadcast_lobby(room, {
-                            "type": "players_updated",
-                            "room_id": room_id,
-                            **room.lobby_state(),
-                        })
+                player["name"] = name
+                if player_id == room.creator_player_id:
+                    room.creator_name = name
+                await broadcast_lobby(room, {
+                    "type": "players_updated",
+                    "room_id": room_id,
+                    **room.lobby_state(),
+                })
 
             elif message_type == "update_team_name":
                 room_id = message.get("room_id")
@@ -1632,10 +1634,21 @@ async def broadcast_lobby(room: GameRoom, message: dict):
         except KeyError:
             pass
 
+async def receive_game_auth(websocket: WebSocket, room: GameRoom, player_id: str) -> bool:
+    """Wait for the first message of a game connection; whether it has the token of the player."""
+    try:
+        message = json.loads(await asyncio.wait_for(websocket.receive_text(), AUTH_TIMEOUT_SECONDS))
+    except (asyncio.TimeoutError, WebSocketDisconnect, KeyError, ValueError):
+        return False
+    return isinstance(message, dict) and message.get("type") == "auth" and room.is_player(player_id, message.get("token"))
+
+
 @app.websocket("/ws/game/{room_id}/{player_id}")
 async def websocket_game(websocket: WebSocket, room_id: str, player_id: str):
     """
     Game connection of one player or spectator of a room.
+
+    The first client message must be {"type": "auth", "token": <player_token of the lobby>}.
 
     Client messages: binary frames with the steering direction (two little-endian float16, x and y),
     and JSON with `type` player_input (the same direction), throw_start, throw_end, claim,
@@ -1653,6 +1666,10 @@ async def websocket_game(websocket: WebSocket, room_id: str, player_id: str):
     if not room:
         # the client stops reconnecting on this code
         await websocket.close(code=WS_CLOSE_ROOM_NOT_FOUND, reason="Room not found")
+        return
+    if not await receive_game_auth(websocket, room, player_id):
+        with contextlib.suppress(RuntimeError): # the client may be gone already
+            await websocket.close(code=WS_CLOSE_UNAUTHORIZED, reason="Not a player of this room")
         return
 
     client_id = str(uuid.uuid4())
@@ -1948,10 +1965,7 @@ async def broadcast_to_room(room: GameRoom, message: dict):
         # other messages are infrequent; send JSON text and count bytes
         try:
             # prefer compact serialization for non-state messages
-            if _orjson is not None:
-                text_bytes = _orjson.dumps(message)
-            else:
-                text_bytes = json.dumps(message, separators=(',', ':'), ensure_ascii=False).encode('utf-8')
+            text_bytes = json.dumps(message, separators=(',', ':'), ensure_ascii=False).encode('utf-8')
         except Exception:
             # fallback to simple encoding
             text_bytes = json.dumps(message).encode('utf-8')
@@ -1988,15 +2002,6 @@ def start_log_limit() -> None:
     """Delete the oldest logs above Config.LOG_MAX_TOTAL_MB, off the event loop."""
     asyncio.get_running_loop().run_in_executor(None, limit_logs, set(lobby_manager.rooms))
 
-
-@app.on_event("startup")
-async def startup_event():
-    """Start the game loop shared by all rooms and load the name filter in the background"""
-    asyncio.create_task(game_loop_manager())
-    start_log_limit()
-    # Load the blacklist (and the profanity model when enabled, scikit-learn takes seconds) off the event loop,
-    # so the first name change does not stall the games.
-    asyncio.get_running_loop().run_in_executor(None, warm_up_name_filter)
 
 @app.get("/health-check")
 async def health_check():
@@ -2056,6 +2061,114 @@ def _log_cpu_step_profile_report(room: GameRoom) -> None:
             row['total_ms'],
         )
 
+async def tick_room(room: GameRoom, tick_counter: int, clock_tick: float, clock_tick_game: float,
+                    logic_update_times: List[float], cpu_player_times: List[float]) -> None:
+    """
+    Advance one game by a tick (see game_loop_manager) and append its computing times to the two lists.
+
+    Args:
+        clock_tick: Duration of the tick in real seconds.
+        clock_tick_game: The same in game seconds.
+    """
+    room.release_absent_players()
+    if Config.GAME_LOGIC_STEP_PROFILING_ENABLED and not room.step_profile_finished:
+        profile_start_tick = max(0, int(Config.GAME_LOGIC_STEP_PROFILE_START_TICK))
+        profile_num_ticks = max(0, int(Config.GAME_LOGIC_STEP_PROFILE_NUM_TICKS))
+        profile_end_tick = profile_start_tick + profile_num_ticks
+
+        if profile_num_ticks > 0:
+            if (not room.step_profile_started) and room.game_tick_count >= profile_start_tick:
+                room.game_logic.enable_step_profiling(reset_stats=True)
+                room.step_profile_started = True
+                logger.info(
+                    f"Enabled game_logic step profiling for room={room.room_id} at room_tick={room.game_tick_count}"
+                )
+
+            if room.step_profile_started and room.game_tick_count >= profile_end_tick:
+                room.game_logic.disable_step_profiling()
+                room.step_profile_finished = True
+                _log_step_profile_report(room)
+
+    # Tutorial director check runs BEFORE the logic update so short-lived
+    # flags (e.g. tackling_player_ids) set by player actions are still visible.
+    if getattr(room, 'tutorial_director', None) is not None:
+        try:
+            for tutorial_event in room.tutorial_director.tick():
+                await broadcast_to_room(room, tutorial_event)
+        except Exception:
+            logger.exception('Tutorial director tick failed for room=%s', room.room_id)
+
+    # While the players line up, neither the game nor its clock and logs run
+    if room.is_starting_up():
+        startup_message = room.update_startup(clock_tick_game, clock_tick)
+        if startup_message is not None:
+            await broadcast_to_room(room, startup_message)
+        await broadcast_human_names(room)
+        await broadcast_to_room(room, {"type": "state_update"})
+        return
+
+    # Update game logic
+    game_logic_start = time.monotonic()
+    room.game_logic.update(clock_tick_game)
+    room.game_tick_count += 1
+    logic_update_times.append(time.monotonic() - game_logic_start)
+    # Referee calls: penalty turnovers (shown at the spot and announced) and the inbounding team
+    for announcement in room.game_logic.penalty_logic.pop_announcements():
+        await broadcast_to_room(room, announcement)
+        try:
+            room.room_jsonl_logger.log_event(room, announcement)
+        except Exception:
+            logger.exception('Failed to log referee call for room=%s', room.room_id)
+    if room.computer_player is not None and (tick_counter % Config.COMPUTER_PLAYER_TICK_RATE == 0):
+        if Config.COMPUTER_PLAYER_STEP_PROFILING_ENABLED and not room.cpu_step_profile_finished:
+            profile_start_move = max(0, int(Config.COMPUTER_PLAYER_STEP_PROFILE_START_MOVE))
+            profile_num_moves = max(0, int(Config.COMPUTER_PLAYER_STEP_PROFILE_NUM_MOVES))
+            profile_end_move = profile_start_move + profile_num_moves
+
+            if profile_num_moves > 0:
+                if (not room.cpu_step_profile_started) and room.cpu_move_tick_count >= profile_start_move:
+                    room.computer_player.enable_step_profiling(reset_stats=True)
+                    room.cpu_step_profile_started = True
+                    logger.info(
+                        f"Enabled computer-player step profiling for room={room.room_id} at cpu_move={room.cpu_move_tick_count}"
+                    )
+
+                if room.cpu_step_profile_started and room.cpu_move_tick_count >= profile_end_move:
+                    room.computer_player.disable_step_profiling()
+                    room.cpu_step_profile_finished = True
+                    _log_cpu_step_profile_report(room)
+
+        cpu_player_start = time.monotonic()
+        # Recomputed every CPU tick so the AI picks up players humans released
+        # and lets go of players humans took over.
+        room.last_cpu_driven_ids = room.get_cpu_controlled_player_ids()
+        room.computer_player.make_move(
+            clock_tick_game * Config.COMPUTER_PLAYER_TICK_RATE,
+            room.last_cpu_driven_ids,
+        )
+        room.cpu_move_tick_count += 1
+        cpu_player_times.append(time.monotonic() - cpu_player_start)
+        try:
+            if room.room_jsonl_logger is not None:
+                room.room_jsonl_logger.log_cpu_move_snapshot(room)
+        except Exception:
+            logger.exception('Failed to log cpu_move snapshot for room=%s', room.room_id)
+
+    try:
+        if room.room_jsonl_logger is not None:
+            room.room_jsonl_logger.log_game_state_snapshot(room)
+    except Exception:
+        logger.exception('Failed to log game_state snapshot for room=%s', room.room_id)
+
+    await broadcast_human_names(room)
+
+    # Broadcast state
+    await broadcast_to_room(room, {
+        "type": "state_update",
+        # "game_state": room.game_state.serialize_to_broadcast()
+    })
+
+
 async def game_loop_manager():
     """
     The one game loop of the server: advances every started, unpaused room by one tick, at most Config.FPS times per real second.
@@ -2089,103 +2202,14 @@ async def game_loop_manager():
         for room_id, room in list(lobby_manager.rooms.items()):
             # a game that nobody is connected to stands still until somebody returns or the room is removed
             if room.game_started and not room.paused and room.client_connections:
-                room.release_absent_players()
-                if Config.GAME_LOGIC_STEP_PROFILING_ENABLED and not room.step_profile_finished:
-                    profile_start_tick = max(0, int(Config.GAME_LOGIC_STEP_PROFILE_START_TICK))
-                    profile_num_ticks = max(0, int(Config.GAME_LOGIC_STEP_PROFILE_NUM_TICKS))
-                    profile_end_tick = profile_start_tick + profile_num_ticks
-
-                    if profile_num_ticks > 0:
-                        if (not room.step_profile_started) and room.game_tick_count >= profile_start_tick:
-                            room.game_logic.enable_step_profiling(reset_stats=True)
-                            room.step_profile_started = True
-                            logger.info(
-                                f"Enabled game_logic step profiling for room={room.room_id} at room_tick={room.game_tick_count}"
-                            )
-
-                        if room.step_profile_started and room.game_tick_count >= profile_end_tick:
-                            room.game_logic.disable_step_profiling()
-                            room.step_profile_finished = True
-                            _log_step_profile_report(room)
-
-                # Tutorial director check runs BEFORE the logic update so short-lived
-                # flags (e.g. tackling_player_ids) set by player actions are still visible.
-                if getattr(room, 'tutorial_director', None) is not None:
-                    try:
-                        for tutorial_event in room.tutorial_director.tick():
-                            await broadcast_to_room(room, tutorial_event)
-                    except Exception:
-                        logger.exception('Tutorial director tick failed for room=%s', room.room_id)
-
-                # While the players line up, neither the game nor its clock and logs run
-                if room.is_starting_up():
-                    startup_message = room.update_startup(clock_tick_game, clock_tick)
-                    if startup_message is not None:
-                        await broadcast_to_room(room, startup_message)
-                    await broadcast_human_names(room)
-                    await broadcast_to_room(room, {"type": "state_update"})
-                    continue
-
-                # Update game logic
-                game_logic_start = time.monotonic()
-                room.game_logic.update(clock_tick_game)
-                room.game_tick_count += 1
-                logic_update_times.append(time.monotonic() - game_logic_start)
-                # Referee calls: penalty turnovers (shown at the spot and announced) and the inbounding team
-                for announcement in room.game_logic.penalty_logic.pop_announcements():
-                    await broadcast_to_room(room, announcement)
-                    try:
-                        room.room_jsonl_logger.log_event(room, announcement)
-                    except Exception:
-                        logger.exception('Failed to log referee call for room=%s', room.room_id)
-                if room.computer_player is not None and (tick_counter % Config.COMPUTER_PLAYER_TICK_RATE == 0):
-                    if Config.COMPUTER_PLAYER_STEP_PROFILING_ENABLED and not room.cpu_step_profile_finished:
-                        profile_start_move = max(0, int(Config.COMPUTER_PLAYER_STEP_PROFILE_START_MOVE))
-                        profile_num_moves = max(0, int(Config.COMPUTER_PLAYER_STEP_PROFILE_NUM_MOVES))
-                        profile_end_move = profile_start_move + profile_num_moves
-
-                        if profile_num_moves > 0:
-                            if (not room.cpu_step_profile_started) and room.cpu_move_tick_count >= profile_start_move:
-                                room.computer_player.enable_step_profiling(reset_stats=True)
-                                room.cpu_step_profile_started = True
-                                logger.info(
-                                    f"Enabled computer-player step profiling for room={room.room_id} at cpu_move={room.cpu_move_tick_count}"
-                                )
-
-                            if room.cpu_step_profile_started and room.cpu_move_tick_count >= profile_end_move:
-                                room.computer_player.disable_step_profiling()
-                                room.cpu_step_profile_finished = True
-                                _log_cpu_step_profile_report(room)
-
-                    cpu_player_start = time.monotonic()
-                    # Recomputed every CPU tick so the AI picks up players humans released
-                    # and lets go of players humans took over.
-                    room.last_cpu_driven_ids = room.get_cpu_controlled_player_ids()
-                    room.computer_player.make_move(
-                        clock_tick_game * Config.COMPUTER_PLAYER_TICK_RATE,
-                        room.last_cpu_driven_ids,
-                    )
-                    room.cpu_move_tick_count += 1
-                    cpu_player_times.append(time.monotonic() - cpu_player_start)
-                    try:
-                        if room.room_jsonl_logger is not None:
-                            room.room_jsonl_logger.log_cpu_move_snapshot(room)
-                    except Exception:
-                        logger.exception('Failed to log cpu_move snapshot for room=%s', room.room_id)
-
+                # An error in one room must not stop the games in the others.
                 try:
-                    if room.room_jsonl_logger is not None:
-                        room.room_jsonl_logger.log_game_state_snapshot(room)
+                    await tick_room(room, tick_counter, clock_tick, clock_tick_game, logic_update_times, cpu_player_times)
+                    room.failed_ticks = 0
                 except Exception:
-                    logger.exception('Failed to log game_state snapshot for room=%s', room.room_id)
-
-                await broadcast_human_names(room)
-
-                # Broadcast state
-                await broadcast_to_room(room, {
-                    "type": "state_update",
-                    # "game_state": room.game_state.serialize_to_broadcast()
-                })
+                    if room.failed_ticks % 100 == 0: # not in every tick, the error may stay
+                        logger.exception('Game tick failed for room=%s', room.room_id)
+                    room.failed_ticks += 1
         if tick_counter % 100 == 0:
             avg_logic_update_time = sum(logic_update_times) * 1000 / (100) if logic_update_times else 0
             avg_cpu_player_time = sum(cpu_player_times) * 1000 / (100) if cpu_player_times else 0

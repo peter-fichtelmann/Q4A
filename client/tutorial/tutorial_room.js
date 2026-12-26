@@ -61,6 +61,7 @@ function createRoom(partId) {
     socket.onmessage = (event) => {
         const message = JSON.parse(event.data);
         if (message.type === 'room_created') {
+            PlayerToken.remember(message.player_id, message.player_token);
             ids = { room_id: message.room_id, player_id: message.player_id };
             if (page === 'game') {
                 // What the trainee does in the game room otherwise.

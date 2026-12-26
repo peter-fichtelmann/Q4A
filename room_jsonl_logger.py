@@ -24,11 +24,6 @@ from typing import Optional, Tuple
 from core.entities import Ball, BallType, DodgeBall, FlagRunner, Hoop, Player, PlayerRole, Vector2, VolleyBall
 from core.game_state import GameState
 
-try:
-    import orjson as _orjson  # optional fast, compact serializer
-except Exception:
-    _orjson = None
-
 from config import Config
 from state_broadcast import live_extras
 
@@ -205,7 +200,7 @@ def _decode_ball_full_payload(payload) -> Ball:
             is_dead=bool(payload[14]) if len(payload) > 14 else False,
             delay_of_game_timer=float(payload[15]) if len(payload) > 15 else 0.0,
             stalled_timer=float(payload[16]) if len(payload) > 16 and payload[16] is not None else 0.0,
-            # infinity (never tackled) reaches the log as null with orjson
+            # infinity (never tackled) is null in older logs
             time_since_carrier_tackled=float(payload[17]) if len(payload) > 17 and payload[17] is not None else float('inf'),
             previous_position=base_kwargs['previous_position'],
             velocity=base_kwargs['velocity'],
@@ -744,10 +739,7 @@ class RoomJsonlLogger:
             return
         compact_payload = _serialize_for_jsonl(payload)
         try:
-            if _orjson is not None:
-                file_obj.write(_orjson.dumps(compact_payload).decode('utf-8'))
-            else:
-                file_obj.write(json.dumps(compact_payload, separators=(',', ':'), ensure_ascii=False))
+            file_obj.write(json.dumps(compact_payload, separators=(',', ':'), ensure_ascii=False))
             file_obj.write('\n')
         except Exception:
             logger.exception('Failed to write JSONL payload for room=%s', self.room_id)
@@ -905,13 +897,6 @@ class RoomJsonlStateReader:
         # (tick, event) of the event records passed so far, see RoomJsonlLogger.log_event
         self.events: list[tuple[int, dict]] = []
 
-    @staticmethod
-    def _loads(line: str):
-        """Parse a JSON line, with orjson if it is installed."""
-        if _orjson is not None:
-            return _orjson.loads(line)
-        return json.loads(line)
-
     def _iter_records(self):
         """Yield (tick, kind, payload) of the state records; the room metadata goes to self.metadata."""
         with self.state_file_path.open('r', encoding='utf-8') as handle:
@@ -919,7 +904,7 @@ class RoomJsonlStateReader:
                 stripped_line = line.strip()
                 if not stripped_line:
                     continue
-                record = self._loads(stripped_line)
+                record = json.loads(stripped_line)
                 if isinstance(record, dict) and record.get('event') == 'room_metadata':
                     self.metadata = record
                     continue

@@ -64,7 +64,8 @@ function connectLobby() {
         lobbySocket.send(JSON.stringify({
             type: 'attach_room_lobby',
             room_id: currentRoom,
-            player_id: currentPlayerId
+            player_id: currentPlayerId,
+            player_token: PlayerToken.get(currentPlayerId)
         }));
     };
 

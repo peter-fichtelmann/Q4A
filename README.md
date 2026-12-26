@@ -156,6 +156,7 @@ The skill level of a team adds decision noise and aim errors, and changes how of
 | `GET /api/rooms/{room_id}/bandwidth` | total traffic sent to the players of a room |
 | `GET /api/rooms/{room_id}/bandwidth_rate` | the same as a rate over the last seconds (`window`, default 5) |
 | `GET /api/replays/{room_id}` | the recording of a finished game (format in `game_replay.py`) |
+| `GET /license` | the license texts |
 | `GET /health-check` | `{"status": "ok"}` |
 | `WS /ws/lobby` | main lobby and room lobby (JSON) |
 | `WS /ws/game/{room_id}/{player_id}` | the running game (binary states and directions, JSON for everything else) |
@@ -200,6 +201,7 @@ The message types are listed in the docstrings of the two WebSocket handlers in 
 - `tools/` — scripts for development (see below)
 - `client/` — browser client, served at `/client`; plain JavaScript without a build step
 	- `lobby.html` / `lobby_client.js` — main lobby: quick play, create or join a room, list of the public rooms, open the tutorial room
+	- `player_token.js` — the secret that proves to the server which player this browser is
 	- `profile.js` — your name and look, remembered by the browser
 	- `tutorial.html` — tutorial room: Donatella's greeting, pick the complete tutorial or a part of it
 	- `room.html` / `room_client.js` — room lobby: teams, positions, names, computer skill, starting roles and room settings
@@ -272,6 +274,10 @@ python tools/cpu_ab_benchmark.py --skill-a high --skill-b low --seeds 1-5
 
 - Lobby music, player strengths/weaknesses adjustment
 - Saving and loading of games
+
+## License
+
+The code may be used, changed and shared for non-commercial purposes, on terms based on the MIT License; ask before any commercial use. The sounds, three.js and the word lists of the name filter have their own licenses. See [LICENSE](LICENSE) and the credits in the main lobby.
 
 ## How to Contribute
 

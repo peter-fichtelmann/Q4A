@@ -1,7 +1,6 @@
-fastapi==0.104.1
-uvicorn[standard]==0.24.0
-websockets==12.0
-python-dotenv==1.0.0
-pydantic==2.4.2
-numba==0.64.0
-orjson==3.11.8
+fastapi==0.168.5
+uvicorn[standard]==0.58.0
+websockets==17.4
+python-dotenv==1.2.5
+pydantic==2.14.4
+numba==0.68.1

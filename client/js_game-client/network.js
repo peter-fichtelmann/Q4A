@@ -21,6 +21,8 @@ import { showConnectionNotice } from './connection_notice.js';
 
 // Close code of the server for a room it does not have (WS_CLOSE_ROOM_NOT_FOUND in main.py).
 const ROOM_NOT_FOUND = 4404;
+// ... and for a player this browser has no token of (WS_CLOSE_UNAUTHORIZED), e.g. with the address of somebody else.
+const UNAUTHORIZED = 4401;
 // Waits before the attempts to reconnect; the last one repeats.
 const RECONNECT_DELAYS_MS = [1000, 2000, 4000, 5000];
 let failedAttempts = 0;
@@ -91,6 +93,7 @@ function handleClose(event) {
   State.throwCharge.pressed = false; // the server ended the charge
   if (leaving) return;
   if (event.code === ROOM_NOT_FOUND) { showConnectionNotice('gone'); return; }
+  if (event.code === UNAUTHORIZED) { showConnectionNotice('unauthorized'); return; }
   showConnectionNotice('reconnecting');
   const delay = RECONNECT_DELAYS_MS[Math.min(failedAttempts, RECONNECT_DELAYS_MS.length - 1)];
   failedAttempts += 1;
@@ -101,7 +104,12 @@ function openSocket() {
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   State.gameSocket = new WebSocket(`${protocol}//${window.location.host}/ws/game/${State.roomId}/${State.connectionPlayerId}`);
   State.gameSocket.binaryType = 'arraybuffer';
-  State.gameSocket.onopen = () => { sendThrowAssist(); resendSettingsOpen(); };
+  State.gameSocket.onopen = () => {
+    // has to be the first message
+    State.gameSocket.send(JSON.stringify({ type: 'auth', token: PlayerToken.get(State.connectionPlayerId) }));
+    sendThrowAssist();
+    resendSettingsOpen();
+  };
   State.gameSocket.onmessage = (event) => {
     try {
       if (event.data instanceof ArrayBuffer) {

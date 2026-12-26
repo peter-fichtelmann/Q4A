@@ -149,6 +149,31 @@ input:focus, select:focus {
 .public-rooms h2 { font-size: 1.2em; text-align: center; }
 .public-rooms .hint { text-align: center; }
 
+.btn-quiet { background: #e8ebf5; color: #3b4670; }
+.btn-quiet:hover { background: #d9deee; }
+
+.credits-entry { text-align: center; }
+
+.credits {
+    width: min(640px, calc(100vw - 24px));
+    max-height: calc(100dvh - 24px);
+    margin: auto;
+    padding: 0;
+    border: none;
+    border-radius: 10px;
+    color: #333;
+    line-height: 1.5;
+    overflow-y: auto;
+}
+.credits::backdrop { background: rgba(0, 0, 0, 0.55); }
+.credits-content { padding: 24px; }
+.credits h3 { margin: 18px 0 6px; }
+.credits ul { padding-left: 20px; }
+.credits li { margin-bottom: 8px; overflow-wrap: anywhere; }
+.credits a { color: #4356b8; }
+.credits-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; margin-top: 20px; }
+.credits-actions .btn { margin-left: auto; }
+
 .room-item {
     display: flex;
     flex-wrap: wrap;

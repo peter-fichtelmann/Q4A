@@ -47,10 +47,54 @@
         </section>
 
         <div id="status" class="status"></div>
+
+        <div class="credits-entry">
+            <button type="button" id="creditsButton" class="btn btn-small btn-quiet" data-i18n>Credits</button>
+        </div>
     </div>
+
+    <dialog id="credits" class="credits" aria-labelledby="creditsTitle">
+        <div class="credits-content">
+            <h2 id="creditsTitle" data-i18n>Credits</h2>
+
+            <h3 data-i18n>Game</h3>
+            <p>Q4A - Quadball for All © 2026 Peter Fichtelmann</p>
+            <p data-i18n>Free to use, change and share for non-commercial purposes (terms based on the MIT License). Commercial use needs permission.</p>
+
+            <h3 data-i18n>Sounds</h3>
+            <ul>
+                <li><a href="https://freesound.org/s/829454/" target="_blank" rel="noopener noreferrer">CRWDReac-SOCCER Millerntor Stadium Crowd Reaction</a> – itmightgetloud, <a href="https://creativecommons.org/publicdomain/zero/1.0/" target="_blank" rel="noopener noreferrer">CC0 1.0</a><br>
+                    <span data-i18n>Crowd and goal sounds, cut from the recording</span></li>
+                <li><a href="https://freesound.org/s/424354/" target="_blank" rel="noopener noreferrer">Milan Derby (Milan vs Inter) at San Siro Stadium</a> – neilraouf, <a href="https://creativecommons.org/publicdomain/zero/1.0/" target="_blank" rel="noopener noreferrer">CC0 1.0</a><br>
+                    <span data-i18n>Crowd sounds, cut from the recording</span></li>
+                <li><a href="https://gregor-quendel.itch.io/free-crowd-cheering-sounds" target="_blank" rel="noopener noreferrer">Free Crowd Cheering Sounds</a> – Gregor Quendel, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a><br>
+                    <span data-i18n>Unchanged, only in the source code of the game</span></li>
+            </ul>
+
+            <h3 data-i18n>Pictures</h3>
+            <p data-i18n>The pictures of Donatella were made with an AI image generator (OpenAI).</p>
+
+            <h3 data-i18n>Software and word lists</h3>
+            <ul>
+                <li><a href="https://threejs.org/" target="_blank" rel="noopener noreferrer">three.js</a> © 2010-2026 three.js authors, MIT License<br>
+                    <span data-i18n>3D views</span></li>
+                <li><a href="https://github.com/LDNOOBW/List-of-Dirty-Naughty-Obscene-and-Otherwise-Bad-Words" target="_blank" rel="noopener noreferrer">LDNOOBW</a> © 2012-2020 Shutterstock, Inc., <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a><br>
+                    <span data-i18n>Word list of the name filter, adapted</span></li>
+                <li><a href="https://github.com/snguyenthanh/better_profanity" target="_blank" rel="noopener noreferrer">better_profanity</a> © 2018 The Python Packaging Authority, MIT License<br>
+                    <span data-i18n>Word list of the name filter, adapted</span></li>
+            </ul>
+
+            <div class="credits-actions">
+                <a href="/license" target="_blank" rel="noopener noreferrer" data-i18n>Full license texts</a>
+                <a href="https://github.com/peter-fichtelmann/Q4A" target="_blank" rel="noopener noreferrer" data-i18n>Source code</a>
+                <button type="button" id="creditsClose" class="btn btn-small btn-primary" data-i18n>Close</button>
+            </div>
+        </div>
+    </dialog>
 
     <script src="/client/i18n/i18n.js"></script>
     <script src="/client/i18n/de.js"></script>
+    <script src="/client/player_token.js"></script>
     <script src="/client/profile.js"></script>
     <script src="/client/lobby_client.js"></script>
     <script src="/client/tutorial/loader.js"></script>

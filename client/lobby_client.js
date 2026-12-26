@@ -44,6 +44,7 @@ function send(message) {
 }
 
 function handleLobbyMessage(message) {
+    if (message.player_token) PlayerToken.remember(message.player_id, message.player_token);
     if (message.type === 'room_created') {
         if (quickPlayRequested) {
             const ids = { room_id: message.room_id, player_id: message.player_id };
@@ -186,7 +187,17 @@ document.addEventListener('language-changed', () => {
     if (availableRooms) displayAvailableRooms(availableRooms, true);
 });
 
+/** The credits are a <dialog>: Escape closes it and the focus goes back to the button. */
+function initCredits() {
+    const dialog = document.getElementById('credits');
+    document.getElementById('creditsButton').addEventListener('click', () => dialog.showModal());
+    document.getElementById('creditsClose').addEventListener('click', () => dialog.close());
+    // the dialog itself is only hit beside its content
+    dialog.addEventListener('click', (event) => { if (event.target === dialog) dialog.close(); });
+}
+
 window.addEventListener('load', () => {
+    initCredits();
     document.getElementById('inlineJoinForm').addEventListener('submit', (event) => {
         event.preventDefault();
         joinRoom(document.getElementById('joinRoomIdInline').value.trim());
