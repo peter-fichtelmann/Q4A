@@ -70,26 +70,21 @@ class PhysicalContactLogic:
         # TODO punish or prevent contact from behind (when enough velocity)
         # TODO prevent any contact with protected keeper
 
+        players = self.state.players
+        order = {}
         # reset in contact player ids from last update (in separate loop because in other loop attributes of other players set)
-        players = list(self.state.players.values())
-        n_players = len(players)
-        for player in players:
-            # resetting each update and adding back if still persisting
+        for index, player in enumerate(players.values()):
+            order[player.id] = index
             player.in_contact_player_ids = []
-        # for i, player in enumerate(players[:-1]):
-        for i in range(n_players - 1):
-            player = players[i]
-            if player.is_knocked_out:
+        for player_id, distances in self.state.squared_distances_player_player_dicts.items():
+            player = players.get(player_id)
+            if not distances or player is None or player.is_knocked_out:
                 continue
-            # for other_id, distance in self._get_sorted_distances(player.id).items():
-            # for other_id, distance in self.state.squared_distances.get(player.id, []):
-            #     if other_id in list(self.state.players.keys())[i+1:]: # only check each pair once
-            #         other_player = self.state.players[other_id]
-            for j in range(i + 1, n_players):
-                other_player = players[j]
-                distance = self.state.squared_distances_player_player_dicts.get(player.id, {}).get(other_player.id)
-                if distance is None:
-                    continue
+            index = order[player_id]
+            for other_id, distance in distances.items():
+                if order.get(other_id, -1) < index:
+                    continue # each pair once, from the first of the two; or removed since the distances were calculated
+                other_player = players[other_id]
                 if other_player.is_knocked_out:
                     continue
                 collision_dist_sq = (player.radius + other_player.radius) ** 2

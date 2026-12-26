@@ -406,6 +406,10 @@ def _logged_number(text: str) -> float:
     return value
 
 
+# json.dumps with these options would build a new encoder for every value
+_encode_json = json.JSONEncoder(ensure_ascii=False).encode
+
+
 def _to_json(value) -> str:
     """Compact JSON of a serialized value (_serialize_value, _sparsify_snapshot): its floats are in half precision."""
     if isinstance(value, float):
@@ -413,8 +417,8 @@ def _to_json(value) -> str:
     if isinstance(value, (list, tuple)):
         return f"[{','.join(map(_to_json, value))}]"
     if isinstance(value, dict):
-        return f"{{{','.join(f'{json.dumps(key)}:{_to_json(item)}' for key, item in value.items())}}}"
-    return json.dumps(value, ensure_ascii=False)
+        return f"{{{','.join(f'{_encode_json(key)}:{_to_json(item)}' for key, item in value.items())}}}"
+    return _encode_json(value)
 
 
 def _sparse_json(entries: list[str]) -> str:

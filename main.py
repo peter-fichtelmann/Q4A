@@ -2096,7 +2096,8 @@ async def tick_room(room: GameRoom, tick_counter: int, clock_tick: float, clock_
             room.room_jsonl_logger.log_event(room, announcement)
         except Exception:
             logger.exception('Failed to log referee call for room=%s', room.room_id)
-    if room.computer_player is not None and (tick_counter % Config.COMPUTER_PLAYER_TICK_RATE == 0):
+    if (room.computer_player is not None and tick_counter % Config.COMPUTER_PLAYER_TICK_RATE == 0
+            and not room.game_state.is_game_over):
         if Config.COMPUTER_PLAYER_STEP_PROFILING_ENABLED and not room.cpu_step_profile_finished:
             profile_start_move = max(0, int(Config.COMPUTER_PLAYER_STEP_PROFILE_START_MOVE))
             profile_num_moves = max(0, int(Config.COMPUTER_PLAYER_STEP_PROFILE_NUM_MOVES))
@@ -2151,11 +2152,12 @@ async def game_loop_manager():
     tick_counter = 0
     logic_update_times = []
     cpu_player_times = []
+    next_tick_time = time.monotonic()
     while True:
-        start_time = time.monotonic()
         if len(list(lobby_manager.rooms.items())) == 0:
             # no rooms, sleep longer
             await asyncio.sleep(1.0)
+            next_tick_time = time.monotonic()
             continue
         # Remove rooms whose humans have all been gone past the grace period.
         try:
@@ -2189,11 +2191,10 @@ async def game_loop_manager():
             logic_update_times.clear()
             cpu_player_times.clear()
         tick_counter += 1
-        elapsed_time = time.monotonic() - start_time
-        to_sleep = max(0.0, clock_tick - elapsed_time)  
-        # print(clock_tick, elapsed_time, to_sleep)     
-        await asyncio.sleep(to_sleep) # all rooms sleep for remaining tick duration -> controlled FPS
-        
+        # Sleep until the next tick is due. Counting from the last due time keeps the rate although a sleep
+        # always takes a little longer; ticks missed in a stall are not made up for.
+        next_tick_time = max(next_tick_time + clock_tick, time.monotonic())
+        await asyncio.sleep(next_tick_time - time.monotonic())
 
 
 if __name__ == "__main__":
