@@ -27,6 +27,7 @@ class ProcessActionLogic:
         """
         self.state = game_state
         self.logger = logger or BASE_LOGGER
+        self.stats = None # MatchStats, see GameLogic.set_stats
         # (player, strength ratio) -> direction of a charged throw started without one, fixed at the start of the charge,
         # e.g. the throw assist of the human steering the player; None (or a None result): the player's direction
         self.throw_direction_provider: Optional[Callable[[Player, float], Optional[Vector2]]] = None
@@ -95,6 +96,8 @@ class ProcessActionLogic:
         else:
             player.catch_cooldown = 0.0
         player.has_ball = False
+        if self.stats is not None:
+            self.stats.on_throw(player, ball)
 
         self.logger.info("Player %s threw %s with strength %.1f", player_id, ball.id, strength_ratio)
         return True
@@ -249,6 +252,8 @@ class ProcessActionLogic:
                                     continue # keeper in their zone in their first possession of the drive
                                 player.tackling_player_ids.append(other_id)
                                 other_player.tackling_player_ids.append(player.id)
+                                if self.stats is not None:
+                                    self.stats.on_tackle(player, other_player)
                                 self.logger.debug("Player %s tackled player %s", player_id, other_id)
                                 return True
         return False

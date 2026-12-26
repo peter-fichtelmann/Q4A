@@ -26,6 +26,7 @@ class DodgeballLogic:
         """
         self.state = game_state
         self.penalty_logic = penalty_logic
+        self.stats = None # MatchStats, see GameLogic.set_stats
         self.logger = logger or BASE_LOGGER
 
     def _check_dodgeball_possession_of_player(self, player: Player, dodgeball: Ball) -> bool:
@@ -64,6 +65,8 @@ class DodgeballLogic:
                             player.is_receiving_turnover_ball = False
                             self.state.block_turnover_throw(player.id)
                         ProcessActionLogic.end_claim(player)
+                        if self.stats is not None:
+                            self.stats.on_pickup(player, dodgeball)
                         self.logger.info("Player %s picked up dodgeball %s", player.id, dodgeball.id)
                     return True
         return False
@@ -164,6 +167,8 @@ class DodgeballLogic:
             return False
         else:
             player.is_knocked_out = True
+            if self.stats is not None:
+                self.stats.on_beat(dodgeball)
             if player.has_ball: # drop ball if holding one
                 ball = self.state.get_ball(player.has_ball)
                 ball.holder_id = None

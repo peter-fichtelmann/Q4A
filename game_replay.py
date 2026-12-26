@@ -9,7 +9,7 @@ frames have the same size, the client can jump to any of them. The header holds
     names            [{frame, team_names, human_names}], valid from that frame on
     events           [{frame, type, ...}] in order of time. For the timeline: goal and catch (team, score),
                      flag_runner, seekers, overtime (set_score), game_over (score), penalty_turnover (rule).
-                     reset and inbounding are only announced. Referee calls keep the fields sent to the clients.
+                     reset, inbounding and delay_of_game_warning are only announced. Referee calls keep the fields sent to the clients.
     frame_count, frame_size
 
 The recording ends when the game is over, and the pause after a flag catch, in which nothing moves,

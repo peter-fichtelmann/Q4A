@@ -39,6 +39,8 @@ export const State = {
   isTutorial: false,
   // The game can be watched in the replay room once it is over.
   hasReplay: false,
+  // Somebody of this game waits in the room of a rematch.
+  rematchAvailable: false,
   // In the replay room (client/replay/), else null: what the picture needs to know of the recording that
   // is played. dt: seconds of play since the last picture, >= 0; reversed: they ran backwards;
   // leadIn: after a jump, the states of the ticks just before the one shown, else null.
@@ -62,6 +64,8 @@ export const State = {
   // pressed: the throw action (space, mouse button, right-side touch) is held down.
   throwCharge: { ticks: 0, fullTicks: 10, pressed: false, touchId: null, endedTicks: 0, endedAt: null },
   isTouchDevice: false,
+  // A gamepad was used last: the mouse does not steer until it is moved again.
+  usesGamepad: false,
   fullscreen: { isFullscreen: false, attempted: false, button: null },
   playerSwitch: { buttons: {}, forbiddenTimers: {} },
   viewport: { enabled: false, centerX: 0, centerY: 0, worldWidth: 30, worldHeight: 16.5, offsetX: 0, offsetY: 0 },

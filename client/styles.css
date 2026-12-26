@@ -76,6 +76,7 @@ input:focus, select:focus {
 
 .actions {
     display: flex;
+    flex-wrap: wrap;
     gap: 10px;
     justify-content: center;
     margin: 30px 0;
@@ -134,41 +135,45 @@ input:focus, select:focus {
     font-size: 1.1em;
 }
 
-.modal {
-    display: none;
-    position: fixed;
-    z-index: 1;
-    left: 0;
-    top: 0;
-    width: 100%;
-    height: 100%;
-    background-color: rgba(0, 0, 0, 0.5);
-}
-
-.modal-content {
-    background-color: white;
-    margin: 5% auto;
-    padding: 30px;
-    border-radius: 10px;
-    width: 90%;
-    max-width: 500px;
-    box-shadow: 0 10px 40px rgba(0, 0, 0, 0.3);
-}
-
-.close {
-    color: #aaa;
-    float: right;
-    font-size: 28px;
-    font-weight: bold;
+.public-room-row {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    margin: -10px 0 24px;
     cursor: pointer;
 }
 
-.close:hover {
-    color: #000;
+.public-room-row input { flex: none; width: 20px; height: 20px; margin: 0; }
+
+.public-rooms h2 { font-size: 1.2em; text-align: center; }
+.public-rooms .hint { text-align: center; }
+
+.room-item {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 14px;
+    padding: 10px 14px;
+    border: 1px solid #dde2ee;
+    border-radius: 5px;
 }
+
+.room-item + .room-item { margin-top: 8px; }
+.room-item strong { flex: 1; min-width: 40%; overflow-wrap: anywhere; }
 
 .hidden {
     display: none !important;
+}
+
+/* Errors and confirmations stay in sight while the page is scrolled up. */
+.status.error,
+.status.success {
+    position: sticky;
+    bottom: 12px;
+    z-index: 20;
+    border-radius: 5px;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25);
 }
 
 .status {
@@ -177,6 +182,9 @@ input:focus, select:focus {
     text-align: center;
     min-height: 20px;
 }
+
+.status.error { background: #fdecea; color: #8a1c1c; }
+.status.success { background: #e8f5e9; color: #1b5e20; }
 
 .waiting-room {
     background: #f5f5f5;
@@ -877,6 +885,7 @@ body.ingame .room-container { padding-top: 8px; }
 }
 
 .room-settings-row input[type="checkbox"] { flex: none; width: 20px; height: 20px; }
+.room-settings-row select { width: auto; margin: 0; padding: 6px 8px; }
 .room-settings-row input[type="number"] {
     width: 80px;
     padding: 6px 8px;

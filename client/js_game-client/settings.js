@@ -11,6 +11,8 @@ import { onActivate } from './utils.js';
 import { buttonStyle } from './player_switch.js';
 import * as Audio from './audio.js';
 import * as View from './view.js';
+import { statsButton, closeStats, isStatsOpen } from './match_stats.js';
+import { canVibrate, isVibrationOn, setVibration } from './vibration.js';
 
 // Continues the fullscreen / switch / mute button column.
 const SETTINGS_BUTTON_TOP = 202;
@@ -138,6 +140,17 @@ function buildPanel() {
   namesLabel.appendChild(el('span', '', t('Show names of human players above their players')));
   card.appendChild(namesLabel);
 
+  if (canVibrate(State.isTouchDevice)) {
+    const vibrationLabel = el('label', 'display: flex; align-items: center; gap: 8px; margin-top: 10px; cursor: pointer;');
+    const vibrationBox = el('input', 'width: 18px; height: 18px;');
+    vibrationBox.type = 'checkbox';
+    vibrationBox.checked = isVibrationOn();
+    vibrationBox.addEventListener('change', () => setVibration(vibrationBox.checked));
+    vibrationLabel.appendChild(vibrationBox);
+    vibrationLabel.appendChild(el('span', '', t('Vibrate when you are knocked out or tackled and at goals')));
+    card.appendChild(vibrationLabel);
+  }
+
   // The picture of the pitch (view.js); the game itself is the same in all of them.
   const viewLabel = el('label', 'display: flex; align-items: center; gap: 8px; margin-top: 10px;');
   viewLabel.appendChild(el('span', '', t('Camera (key V)')));
@@ -152,6 +165,8 @@ function buildPanel() {
   viewSelect.addEventListener('change', async () => { viewSelect.value = await View.setView(viewSelect.value); });
   viewLabel.appendChild(viewSelect);
   card.appendChild(viewLabel);
+
+  card.appendChild(statsButton(BTN_CSS));
 
   const lobbyBtn = el('button', BTN_CSS, t('Change game room (teams, positions & computer skill)'));
   lobbyBtn.addEventListener('click', showLobby);
@@ -202,11 +217,15 @@ function closeMenu() {
   if (!menuOpen) return;
   menuOpen = false;
   lobbyFrame = null;
+  closeStats();
   if (panel) { panel.remove(); panel = null; }
   send('settings_close');
 }
 
-function toggleMenu() { if (menuOpen) closeMenu(); else openMenu(); }
+function toggleMenu() {
+  if (isStatsOpen()) { closeStats(); return; }
+  if (menuOpen) closeMenu(); else openMenu();
+}
 
 /**
  * Server says who has a settings menu open; show a banner to everybody else.
@@ -216,18 +235,22 @@ export function applyPauseState(message) {
   const paused = !!message.paused;
   if (paused && !State.paused) State.pausedAtMs = performance.now();
   State.paused = paused;
-  if (!paused) {
-    if (pausedBanner) { pausedBanner.remove(); pausedBanner = null; }
+  if (!paused || menuOpen) {
+    if (pausedBanner) {
+      pausedBanner.remove();
+      pausedBanner = null;
+      if (!paused) closeStats(); // opened from the banner; the game goes on behind it
+    }
     return;
   }
-  if (menuOpen) return;
   const who = (message.by && message.by.length) ? message.by.map(I18N.playerName).join(', ') : I18N.t('A player');
   if (!pausedBanner) {
-    pausedBanner = el('div', OVERLAY_CSS + 'pointer-events: auto; font-size: 22px; text-align: center;');
+    pausedBanner = el('div', OVERLAY_CSS + 'flex-direction: column; gap: 16px; pointer-events: auto; font-size: 22px; text-align: center;');
     pausedBanner.id = 'pausedBanner';
+    pausedBanner.append(el('div'), statsButton(BTN_CSS + 'width: auto; margin: 0;'));
     document.body.appendChild(pausedBanner);
   }
-  pausedBanner.textContent = I18N.t('Game paused – {who} is in the settings menu', { who });
+  pausedBanner.firstChild.textContent = I18N.t('Game paused – {who} is in the settings menu', { who });
 }
 
 let toggleListenerAdded = false;

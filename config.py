@@ -105,15 +105,18 @@ class Config:
     # Startup of a game (GameStartup), in real seconds and m
     STARTUP_TIME_LIMIT = 20 # to choose the starting position and to confirm being ready; default of a new room, None: no limit
     STARTUP_TIME_LIMIT_RANGE = (5, 120) # what the room creator can choose
+    LOBBY_ABSENCE_TIME_LIMIT = 60 # until a player who left the room lobby is removed from the room
     ABSENT_PLAYER_TIME_LIMIT = 15 # after the start until the computer steers the player of a human who has not opened the game page
     STARTUP_CALL_INTERVAL = 2.0 # between "Sticks down!", "Ready!" and "Sticks up!"
     STARTUP_RUNNER_ZONE_X = 2.0 # the starting runner zone and the volleyball runner starting line reach this far from the midline to both sides
     STARTUP_RUNNER_MIDLINE_DISTANCE = 0.5 # inside shoulder of a designated runner to the midline
     STARTUP_KEEPER_LINE_DISTANCE = 1.5 # player starting in the opponents' half to the keeper zone line
     STARTUP_OPPONENT_DISTANCE = 1.0 # between opponents on the starting sideline, shoulder to shoulder
+    SEEKER_FLOOR_MINUTES_CHOICES = (20, 10, 5) # game minutes the room creator can choose instead of SEEKER_FLOOR_SECONDS; the flag runner enters as much earlier as with the defaults
     SEEKER_FLOOR_SECONDS = 20 * 60  # 20 minutes game time before seeker can enter
     FLAG_RUNNER_FLOOR_SECONDS = 19 * 60  # 19 minutes game time before flag runner can enter
     FLAG_RUNNER_RADIUS = PLAYER_RADIUS
+    STATS_FLAG_RUNNER_DISTANCE = 2.0 # m, up to which a seeker counts as at the flag runner in the match statistics
     FLAG_RUNNER_MAX_SPEED_REAL = 2.5  # m per real second
     FLAG_RUNNER_MAX_SPEED = FLAG_RUNNER_MAX_SPEED_REAL / GAME_TIME_TO_REAL_TIME_RATIO
     FLAG_RUNNER_MIN_SPEED = 0  # computer driven, so no minimum speed like for computer players

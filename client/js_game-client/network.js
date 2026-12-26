@@ -10,7 +10,9 @@ import { ensureButtons, showForbidden } from './player_switch.js';
 import { ensureClaimButton, updateClaimButton } from './claim.js';
 import * as Audio from './audio.js';
 import { ensureSettingsButton, applyPauseState, sendThrowAssist, resendSettingsOpen } from './settings.js';
-import { handlePenaltyTurnover, handleInbounding, handleReset } from './penalty_announcements.js';
+import { handlePenaltyTurnover, handleInbounding, handleReset, handleDelayWarning } from './penalty_announcements.js';
+import { handleMatchStats } from './match_stats.js';
+import { noteState } from './vibration.js';
 import { applySavedViewMode } from './view.js';
 import { ensureViewButtons } from './view_buttons.js';
 import { recordState } from './match_replay.js';
@@ -169,6 +171,7 @@ export function handleMessage(message) {
     State.localPlayerId = message.controlled_player_id || null;
     State.isTutorial = !!message.is_tutorial;
     State.hasReplay = !!message.has_replay;
+    State.rematchAvailable = !!message.rematch_available;
     if (message.throw_charge_full_ticks) State.throwCharge.fullTicks = message.throw_charge_full_ticks;
     if (Array.isArray(message.team_names)) State.teamNames = message.team_names;
     State.humanNames = message.human_names || {};
@@ -193,10 +196,19 @@ export function handleMessage(message) {
     handlePenaltyTurnover(message);
   } else if (message.type === 'startup') {
     handleStartup(message);
+  } else if (message.type === 'rematch') {
+    leaveGame();
+    window.location.href = `/room?${new URLSearchParams({ room_id: message.room_id, player_id: message.player_id })}`;
+  } else if (message.type === 'rematch_available') {
+    State.rematchAvailable = true;
   } else if (message.type === 'inbounding') {
     handleInbounding(message);
   } else if (message.type === 'reset') {
     handleReset(message);
+  } else if (message.type === 'delay_of_game_warning') {
+    handleDelayWarning(message);
+  } else if (message.type === 'match_stats') {
+    handleMatchStats(message);
   } else if (message.type === 'team_names') {
     if (Array.isArray(message.team_names)) State.teamNames = message.team_names;
   } else if (message.type === 'game_paused') {
@@ -300,6 +312,7 @@ export function handleMessage(message) {
     // Crowd swell for a beat, which shows up here as a new knockout.
     Audio.noteKnockouts(State.gameState && State.gameState.players);
     updateClaimButton();
+    noteState(State.gameState, State.localPlayerId);
   }
 }
 

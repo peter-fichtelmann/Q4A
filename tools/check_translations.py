@@ -40,6 +40,7 @@ TABLES = {
     "js_game-client/settings.js": ["VIEW_NAMES"],
     "js_game-client/player_switch.js": ["REASON_MESSAGES"],
     "js_game-client/connection_notice.js": ["NOTICE_TEXTS"],
+    "js_game-client/match_stats.js": ["TAB_LABELS", "STATISTIC_LABELS", "STATISTIC_NOTES"],
     "js_game-client/penalty_announcements.js": ["RULE_LABELS"],
     "replay/replay_room.js": ["STATUS_TEXTS"],
     "tutorial/engine.js": ["SECTION_LABELS"],

@@ -98,6 +98,7 @@ class GameLogic:
         self.process_action_logic = ProcessActionLogic(self.state, logger=self.logger)
         self.utility_logic = UtilityLogic(self.state)
         self.flag_runner_logic = FlagRunnerLogic(self.state, logger=self.logger)
+        self.stats = None # MatchStats, see set_stats
         self._step_profiler = _GameLogicStepProfiler()
         # # compile static functions for initial warmup of numba
         # UtilityLogic._distance_numba(0.5, 0.5, 0.5, 0.5)
@@ -163,8 +164,16 @@ class GameLogic:
             # charged throws fill by one tick and leave once full (or at the strength a computer player chose),
             # after possessions so a ball lost this tick ends its charge
             self.process_action_logic.process_throw_charges()
+            if self.stats is not None:
+                self.stats.end_tick(dt)
         else:
             self.flag_runner_logic.continue_after_flag_catch(dt)
+
+    def set_stats(self, stats) -> None:
+        """Count the statistics of this game in `stats` (MatchStats) from now on; None for none. Copies do not count."""
+        self.stats = stats
+        for logic in (self.volleyball_logic, self.dodgeball_logic, self.process_action_logic, self.flag_runner_logic):
+            logic.stats = stats
 
     def copy(self, log_level = None) -> 'GameLogic':
         """Return a new GameLogic instance with a copied GameState.

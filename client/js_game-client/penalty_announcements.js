@@ -5,6 +5,7 @@
 // style, and a voice says "<rule> - <players> back to hoops, <balls> turnover". Both use the
 // chosen language (I18N).
 // `reset` (first legal reset of a drive): drawn and said as "Reset used".
+// `delay_of_game_warning`: the same for the warning before the first such turnover.
 // `inbounding` (volleyball out of bounds): the voice calls the inbounding team.
 
 import { Config } from './config.js';
@@ -69,6 +70,13 @@ export function handleReset(message) {
   speak((t) => t('Reset used'));
 }
 
+/** Handle a `delay_of_game_warning` message: next time the volleyball goes to the other team. */
+export function handleDelayWarning(message) {
+  active.push({ label: I18N.t('Warning: delay of game'), x: Number(message.x) || 0, y: Number(message.y) || 0, startMs: nowMs() });
+  const team = State.teamNames[message.team];
+  speak((t) => t('Warning for {team}: delay of game', { team }));
+}
+
 /** Handle an `inbounding` message: the volleyball went out of bounds. */
 export function handleInbounding(message) {
   const team = State.teamNames[message.team];
@@ -76,7 +84,7 @@ export function handleInbounding(message) {
 }
 
 /**
- * Draw the labels of recent referee calls (penalty turnovers, reset used) at the spots where they happened.
+ * Draw the labels of recent referee calls (penalty turnovers, reset used, warnings) at the spots where they happened.
  * worldToScreen(x, y) maps pitch metres to canvas pixels; xScale (pixels per metre) sets the text size.
  */
 export function drawPenaltyAnnouncements(ctx, worldToScreen, xScale) {

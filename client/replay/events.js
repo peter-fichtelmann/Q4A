@@ -3,7 +3,7 @@
 import { State } from '../js_game-client/state.js';
 import * as Audio from '../js_game-client/audio.js';
 import {
-  handlePenaltyTurnover, handleReset, handleInbounding, ruleLabel,
+  handlePenaltyTurnover, handleReset, handleInbounding, handleDelayWarning, ruleLabel,
 } from '../js_game-client/penalty_announcements.js';
 
 const MAX_CHEER_SPEED = 2;
@@ -39,6 +39,7 @@ export function announceEvent(event, speed) {
   if (speed > 1) return; // the referee would talk behind the play
   if (event.type === 'penalty_turnover') handlePenaltyTurnover(event);
   else if (event.type === 'reset') handleReset(event);
+  else if (event.type === 'delay_of_game_warning') handleDelayWarning(event);
   else if (event.type === 'inbounding') handleInbounding(event);
 }
 

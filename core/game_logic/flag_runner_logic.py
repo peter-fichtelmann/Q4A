@@ -30,6 +30,7 @@ class FlagRunnerLogic:
         """
         self.state = game_state
         self.logger = logger or BASE_LOGGER
+        self.stats = None # MatchStats, see GameLogic.set_stats
 
     def update_flag_runner_direction(self, dt: float) -> None:
         """
@@ -190,6 +191,8 @@ class FlagRunnerLogic:
         """
         self.state.is_game_live = False
         self.state.flag_catched_team = seeker.team
+        if self.stats is not None:
+            self.stats.on_catch(seeker)
         self.state.flag_runner_on_pitch = False
         self.state.seeker_on_pitch = False
         # Restart the pause, so a catch in overtime gets its own full review time.

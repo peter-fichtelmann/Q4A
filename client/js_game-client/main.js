@@ -54,6 +54,7 @@ export function initializeCanvas() {
 
   if (!State.isTouchDevice) {
     State.canvas.addEventListener('mousemove', (e) => {
+      if (e.movementX || e.movementY) State.usesGamepad = false;
       const rect = State.canvas.getBoundingClientRect();
       const px = e.clientX - rect.left; const py = e.clientY - rect.top;
       State.mousePos = { x: Math.max(0, Math.min(px, State.canvas.width)), y: Math.max(0, Math.min(py, State.canvas.height)) };

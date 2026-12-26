@@ -90,11 +90,13 @@ Press `Ctrl+C` in the terminal where the server is running to stop it.
 | Mute | `🔊` | `🔊` |
 | Settings (pauses the game for everybody) | `Esc` or `⚙` | `⚙` |
 
+A gamepad works as well: left stick to run, `A` to throw or tackle, `X` to claim the third dodgeball, `LB` / `RB` to switch the player like `Q` / `E`, `Y` for the camera and `Start` for the settings.
+
 Through a player's eyes the camera turns with your steering: run to the left and it turns left, run backwards (`S`) and it stays. Move the mouse cursor to the lower edge to stop; `↻` turns you to the volleyball. Spectators look through the player who was closest to the volleyball when they switched to this camera, and go on to others with `Q` / `⇆` (same position, both teams) and `E` / `⇅` (next position). In the tutorial this camera is only available while the cameras are explained.
 
 A throw reaches full strength after 0.4 seconds and then leaves by itself; releasing earlier gives a weaker throw. The aim is fixed when you start to charge.
 
-The settings menu has the language, the volume, the throw assist (turns your throws by a few degrees onto a pass, beat or shot), the names above human players, the camera, a way back into the room lobby (teams, positions, computer skill) and leaving the game. It is not available in the tutorial.
+The settings menu has the language, the volume, the throw assist (turns your throws by a few degrees onto a pass, beat or shot), the names above human players, the camera, vibration on phones, the statistics of the game, a way back into the room lobby (teams, positions, computer skill) and leaving the game. It is not available in the tutorial.
 
 ## Features
 
@@ -103,14 +105,17 @@ The settings menu has the language, the volume, the throw assist (turns your thr
 	- Movement with acceleration and deceleration, player collisions and tackles
 	- Volleyball: passing, charged throws, interceptions, goals and inbounding
 	- Dodgeballs: beats, keeper immunity, claiming the third dodgeball
-	- Seekers and a flag runner, who enter after 20 and 19 minutes of game time; flag catches and overtime
+	- Seekers and a flag runner, who enter after 20 and 19 minutes of game time (10 or 5 minutes for a shorter game, set in the room); flag catches and overtime
 	- Delay of game, resets, stalled volleyball, protected keeper and third-dodgeball interference
 	- Pitch boundaries and hoop blockage against goaltending
 - **Computer players** fill every position without a human, with tactics for attack, defence, beaters and seekers. Each team can be set to low, medium or high skill.
-- **Rooms**: create a room and share its ID, drag your player to a team and position or to the spectators, and name your player and team. Names are checked for foul language.
+- **Rooms**: quick play against the computer, or create a room and share its invite link or ID. A public room is listed in the main lobby for everybody, a new room is private unless you switch it. Drag your player to a team and position or to the spectators, and name your player and team. Names are checked for foul language. The browser remembers your name and look.
+- **Lost connections**: the computer takes over the player until you are back, and the page reconnects by itself.
+- **Rematch** after the game in a new room with the same teams, positions and settings.
+- **Statistics** while the game is paused and at its end, per team, per player on the pitch and per person who steered them: goals, catches, possession, throws and their accuracy, knockouts, distance, tackles and more.
 - **Interactive tutorial** with Donatella as your guide, from the first steps to the third-dodgeball rules.
 - **Appearance of the players** in the 3D views: the pen (`✎`) at each position in the room lobby opens a popup with a 3D preview, colours, hairstyles, beards, glasses and a slider for every feature of the face. You can edit your own look and those of the computer players; everything else is random.
-- **Game room settings** (`⚙` on the left of the room lobby): your language, and the time limit for choosing a starting position and being ready (20 seconds; the room creator can change it or switch it off).
+- **Game room settings** (`⚙` on the left of the room lobby): your language, whether the room is public, when the seekers enter, and the time limit for choosing a starting position and being ready (20 seconds, can be switched off). All but the language are up to the room creator.
 - **English and German**, switched in the main lobby, the game room settings or the settings menu; each player has their own language. The referee speaks it too if the browser has a voice for it, otherwise English.
 - **Browser client** for PC and mobile, with a top-down view, an optional 3D broadcast camera and a 3D view through a player's eyes, crowd sounds and spoken referee calls.
 
@@ -147,7 +152,7 @@ The skill level of a team adds decision noise and aim errors, and changes how of
 | Endpoint | Purpose |
 |---|---|
 | `GET /`, `/room`, `/game`, `/replay` | the lobby, room, game and replay pages |
-| `GET /api/rooms` | rooms that can be joined |
+| `GET /api/rooms` | public rooms that can be joined |
 | `GET /api/rooms/{room_id}/bandwidth` | total traffic sent to the players of a room |
 | `GET /api/rooms/{room_id}/bandwidth_rate` | the same as a rate over the last seconds (`window`, default 5) |
 | `GET /api/replays/{room_id}` | the recording of a finished game (format in `game_replay.py`) |
@@ -162,6 +167,7 @@ The message types are listed in the docstrings of the two WebSocket handlers in 
 - `main.py` — FastAPI server: pages, lobby and game WebSockets, room management and the game loop
 - `config.py` — all constants: physics, timings, team sizes, computer players, logging
 - `player_switch.py` — lets a human hand their player to the computer and take over a teammate
+- `room_cleanup.py` — removes abandoned rooms and keeps the logs and recordings below their size limit
 - `room_jsonl_logger.py` — writes and reads the per-room game logs
 - `game_replay.py` — rebuilds finished games from these logs for the replay room
 - `state_broadcast.py` — binary state the clients get of each tick, in games and replays
@@ -169,6 +175,7 @@ The message types are listed in the docstrings of the two WebSocket handlers in 
 	- `entities.py` — `Player`, `VolleyBall`, `DodgeBall`, `FlagRunner`, `Hoop`, `Vector2`, ...
 	- `game_state.py` — `GameState` with all entities of a game and helper functions
 	- `game_startup.py` — the line-up before the game until "Sticks up!"
+	- `match_stats.py` — counts the statistics of a game
 	- `game_logic/` — the rules, split by topic and run by `game_logic.py` in each frame
 		- `basic_logic.py` — movement of players and balls
 		- `boundary_logic.py` — pitch boundaries and hoop blockage
@@ -192,7 +199,8 @@ The message types are listed in the docstrings of the two WebSocket handlers in 
 - `name_filter/` — foul-language check for player and team names, with its word lists
 - `tools/` — scripts for development (see below)
 - `client/` — browser client, served at `/client`; plain JavaScript without a build step
-	- `lobby.html` / `lobby_client.js` — main lobby: create or join a room, open the tutorial room
+	- `lobby.html` / `lobby_client.js` — main lobby: quick play, create or join a room, list of the public rooms, open the tutorial room
+	- `profile.js` — your name and look, remembered by the browser
 	- `tutorial.html` — tutorial room: Donatella's greeting, pick the complete tutorial or a part of it
 	- `room.html` / `room_client.js` — room lobby: teams, positions, names, computer skill, starting roles and room settings
 	- `game.html` — game page, loads `js_game-client/main.js`
@@ -202,7 +210,9 @@ The message types are listed in the docstrings of the two WebSocket handlers in 
 	- `js_game-client/` — the game client (ES modules)
 		- `main.js` — entry point
 		- `network.js` — WebSocket connection, decoding the binary state
-		- `input.js` — keyboard, mouse and joystick
+		- `connection_notice.js` — notice of a lost connection or a game that is gone
+		- `input.js`, `gamepad.js` — keyboard, mouse and joystick; gamepad
+		- `vibration.js` — vibration of phones
 		- `state.js`, `render_state.js` — runtime state, and the predicted state that is drawn
 		- `rendering.js` — top-down picture and the HUD of all views
 		- `view.js`, `view_buttons.js` — switching and turning the camera
@@ -210,6 +220,7 @@ The message types are listed in the docstrings of the two WebSocket handlers in 
 		- `broadcast/` — the 3D views: broadcast camera and player's eyes (three.js)
 		- `audio.js` — crowd sounds, referee voice, volume
 		- `penalty_announcements.js`, `match_popups.js` — referee calls, flag catch and game over boxes
+		- `match_stats.js` — panel with the statistics
 		- `startup.js` — box, referee calls and whistle of the line-up before the game
 		- `match_replay.js` — slow motion replays of a flag catch and of the goal that ends the overtime, in their boxes
 		- `claim.js`, `player_switch.js`, `settings.js`, `fullscreen.js` — buttons and the settings menu
@@ -227,7 +238,7 @@ The message types are listed in the docstrings of the two WebSocket handlers in 
 - The game is tuned in `config.py`; its comments give the units. Times are in game seconds unless the name contains `REAL`.
 - The server listens on port 8000; set the `PORT` environment variable to change it.
 - The API documentation generated by FastAPI is at `http://localhost:8000/docs`.
-- Games are logged to `game_data/logs/` (git-ignored) while `Config.JSONL_LOGGING_ENABLED` is set. The replay room needs these logs; the recordings built from them are kept in `game_data/replays/`.
+- Games are logged to `game_data/logs/` (git-ignored) while `Config.JSONL_LOGGING_ENABLED` is set. The replay room needs these logs; the recordings built from them are kept in `game_data/replays/`. Together they may take `Config.LOG_MAX_TOTAL_MB` (1000 MB): above that the oldest games are deleted **permanently**, when the server starts and when a room is removed. Files of the last 24 hours are always kept.
 
 ### Languages
 

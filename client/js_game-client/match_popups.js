@@ -27,6 +27,7 @@ import { State } from './state.js';
 import { leaveGame, returnToLobby } from './network.js';
 import { onActivate } from './utils.js';
 import { speak } from './audio.js';
+import { statsButton } from './match_stats.js';
 import { runReplay, closeReplay, isReplayPlaying } from './match_replay.js';
 
 let reviewBox = null;
@@ -49,6 +50,10 @@ const BOX_STYLE = 'position: fixed; top: 50%; left: 50%; transform: translate(-5
 
 // Width of a box while it shows a replay: as large as text and picture fit the window.
 const REPLAY_BOX_WIDTH = 'min(720px, 86vw, 100vh)';
+// The game over box stays wide in a low window (phone), so that its buttons fit in one row. There the
+// picture (16:9) gets narrower instead: 170px are the text, the buttons and the padding.
+const GAME_OVER_BOX_WIDTH = 'min(720px, 86vw)';
+const GAME_OVER_REPLAY_WIDTH = 'max(200px, calc((100vh - 170px) * 16 / 9))';
 
 // Dark on the white box, and the one thing in either popup that takes clicks back
 // (the boxes themselves let them through to the pitch).
@@ -68,6 +73,12 @@ const COUNTDOWN_NUMBER_STYLE = 'font-size: 64px; font-weight: 800; line-height: 
 function watchReplay() {
   leaveGame();
   window.location.href = `/replay?room=${encodeURIComponent(State.roomId)}`;
+}
+
+/** Ask for the room of the rematch; the first one to ask opens it (LobbyManager.rematch in main.py). */
+function askForRematch() {
+  const socket = State.gameSocket;
+  if (socket && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'rematch' }));
 }
 
 /** A button of the game over box, without its text. */
@@ -113,6 +124,11 @@ function ensureBox(existing, id, { withExitButtons = false, withCountdown = fals
   if (withExitButtons) {
     const row = document.createElement('div');
     row.style.cssText = 'display: flex; flex-wrap: wrap; justify-content: center; column-gap: 12px;';
+    if (!State.isTutorial) {
+      const rematchButton = boxButton('rematchButton', askForRematch);
+      row.appendChild(rematchButton);
+    }
+    if (!State.isTutorial) row.appendChild(statsButton(LOBBY_BUTTON_STYLE));
     if (State.hasReplay) {
       const replayButton = boxButton('watchReplayButton', watchReplay);
       I18N.mark(replayButton, { text: 'Watch replay' });
@@ -174,15 +190,21 @@ function setScoreTeam(gameState) {
 }
 
 /** Make room in the box for the replay in it, or none without one. */
-function fitToReplay(box) {
+function fitToReplay(box, width = REPLAY_BOX_WIDTH) {
   const hasReplay = box.querySelector('.popup-replay').childElementCount > 0;
-  box.style.width = hasReplay ? REPLAY_BOX_WIDTH : '';
+  box.style.width = hasReplay ? width : '';
   box.style.maxWidth = hasReplay ? 'none' : BOX_MAX_WIDTH;
 }
 
 /** The replay of the goal that ended the overtime, if there is one, then the final score. */
 function updateGameOverBox(gameState) {
   gameOverBox.hidden = false; // the replay measures its canvas
+  const rematchButton = gameOverBox.querySelector('#rematchButton');
+  const waiting = String(State.rematchAvailable);
+  if (rematchButton && rematchButton.dataset.waiting !== waiting) {
+    rematchButton.dataset.waiting = waiting;
+    I18N.mark(rematchButton, { text: State.rematchAvailable ? 'Join rematch' : 'Rematch' });
+  }
   const replayRunning = runReplay('goal', gameOverBox.querySelector('.popup-replay'));
   if (replayRunning) {
     setLines(gameOverBox, [I18N.t('{team} reached the set score with this goal!', { team: setScoreTeam(gameState) })]);
@@ -194,13 +216,16 @@ function updateGameOverBox(gameState) {
     }
     setLines(gameOverBox, [finalScoreLine(gameState)]);
   }
-  fitToReplay(gameOverBox);
+  fitToReplay(gameOverBox, GAME_OVER_BOX_WIDTH);
 }
 
 /** Stage both boxes for the current state. Safe to call on every frame. */
 export function updateMatchPopups(gameState) {
   reviewBox = ensureBox(reviewBox, 'flagCatchReviewBox', { withCountdown: true, withReplay: true });
-  gameOverBox = ensureBox(gameOverBox, 'gameOverBox', { withExitButtons: true, withReplay: true });
+  if (!gameOverBox) {
+    gameOverBox = ensureBox(gameOverBox, 'gameOverBox', { withExitButtons: true, withReplay: true });
+    gameOverBox.querySelector('.popup-replay').style.cssText = `max-width: ${GAME_OVER_REPLAY_WIDTH}; margin: 0 auto;`;
+  }
   if (!gameState) return;
 
   const caughtTeam = gameState.flag_catched_team;

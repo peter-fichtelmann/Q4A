@@ -28,6 +28,7 @@ from core.game_state import GameState
 from core.entities import Player, VolleyBall, DodgeBall, Vector2, PlayerRole, BallType, Hoop, FlagRunner
 from core.game_logic.game_logic import GameLogic
 from core.game_startup import GameStartup
+from core.match_stats import MatchStats
 from computer_player.computer_player import ComputerPlayer, RandomComputerPlayer
 from computer_player.computer_player_orchestrator import ComputerPlayerOrchestrator
 from computer_player.computer_player_utility.interception_calculator import InterceptionCalculator
@@ -98,6 +99,14 @@ def validate_display_name(raw, max_length: int) -> tuple[Optional[str], Optional
     return name, None
 
 
+async def wanted_identity(message: dict) -> tuple[Optional[str], Optional[dict]]:
+    """The name and look a player brings along to a room (`name`, `appearance` of the message), None for what is missing or not acceptable."""
+    name, appearance = message.get("name"), message.get("appearance")
+    if name is not None:
+        name, _ = await asyncio.to_thread(validate_display_name, name, MAX_PLAYER_NAME_LENGTH)
+    return name, appearance if is_valid_appearance(appearance) else None
+
+
 def is_valid_appearance(appearance: Any) -> bool:
     """
     True for the look of a player as the room lobby sends it: feature name -> position of its slider
@@ -151,11 +160,17 @@ class GameRoom:
         """
         self.room_id = room_id
         self.passkey = passkey
+        # Whether the main lobby lists the room; private ones are joined by room id or invite link.
+        self.is_public: bool = False
+        # Room id of the rematch somebody asked for after the game, None before.
+        self.rematch_room_id: Optional[str] = None
         self.creator_id = creator_id
         self.creator_name = creator_name
         # Tracks which player entry belongs to the room creator.
         self.creator_player_id: Optional[str] = None
         self.players: Dict[str, Dict] = {}
+        # Players without a lobby connection before the start -> time.monotonic() when that was noticed.
+        self.lobby_away_since: Dict[str, float] = {}
         self.game_started = False
         self.max_players = 12
         self.created_at = datetime.now()
@@ -279,6 +294,8 @@ class GameRoom:
         self.throw_assist_off_by: set = set()
         # Last human_names map broadcast, to send a new one only when it changes.
         self.last_human_names: Dict[str, str] = {}
+        # Player id -> lobby slot at the start of the game, for the names of the players in the statistics
+        self.slot_by_entity: Dict[str, str] = {}
         # Players of the humans that have not opened the game page since the start, and when
         # (time.monotonic()) their players go to the computer; None until the game loop sets it.
         self.awaited_players: set = set()
@@ -423,6 +440,30 @@ class GameRoom:
             call_interval=Config.STARTUP_CALL_INTERVAL,
         )
 
+    def count_stats(self) -> None:
+        """Count the match statistics from now on, for the current game logic."""
+        self.slot_by_entity = {entity_id: slot_id for slot_id, entity_id in self.entity_by_slot().items()}
+        self.game_logic.set_stats(MatchStats(
+            self.game_state,
+            lambda: {entity_id: user_id for user_id, entity_id in self.controlled_player_by_player.items()},
+            Config.STATS_FLAG_RUNNER_DISTANCE,
+        ))
+
+    def stats_message(self) -> Optional[dict]:
+        """
+        The `match_stats` message: MatchStats.message(), with the `number` of each player within their
+        team and position (None for seekers) and the `name` of each user. None if nothing is counted.
+        """
+        if self.game_logic.stats is None:
+            return None
+        message = {"type": "match_stats", **self.game_logic.stats.message()}
+        for player_id, line in message["players"].items():
+            slot_id = self.slot_by_entity.get(player_id)
+            line["number"] = int(slot_id.rsplit("_", 1)[1]) if slot_id is not None else None
+        for user_id, line in message["users"].items():
+            line["name"] = str(self.players.get(user_id, {}).get("name") or "")
+        return message
+
     def release_absent_players(self) -> None:
         """Hand the players of humans who never came to the game page to the computer, some time after the start."""
         if not self.awaited_players or self.is_tutorial:
@@ -450,6 +491,53 @@ class GameRoom:
         self.last_startup_message = message
         return message
 
+    @property
+    def seeker_minutes(self) -> int:
+        """Game minutes until the seekers enter."""
+        return round(self.game_state.seeker_floor_seconds / 60)
+
+    def set_seeker_minutes(self, minutes: int) -> None:
+        """Let the seekers enter after this many game minutes, the flag runner shortly before them as always."""
+        self.game_state.seeker_floor_seconds = minutes * 60
+        self.game_state.flag_runner_floor_seconds = minutes * 60 - (Config.SEEKER_FLOOR_SECONDS - Config.FLAG_RUNNER_FLOOR_SECONDS)
+
+    def add_player(self, name: Optional[str] = None, appearance: Optional[dict] = None, player_id: Optional[str] = None) -> str:
+        """Add a human as a spectator; returns the player id. Without a name they are "player N"."""
+        player_id = player_id or str(uuid.uuid4())
+        self.players[player_id] = {
+            "id": player_id,
+            "name": name or self.next_default_player_name(),
+            "team": None,
+            "role": "spectator",
+            "appearance": appearance,
+        }
+        return player_id
+
+    def remove_players_who_left(self) -> bool:
+        """
+        Before the start, remove the players who have not been in the room lobby for a while, so that
+        they do not block a position. If the creator is one of them, somebody else who is there takes
+        over. Returns whether anything changed.
+        """
+        if self.game_started or self.is_tutorial or not self.lobby_connections:
+            return False
+        now = time.monotonic()
+        gone = []
+        for player_id in self.players:
+            if player_id in self.player_to_client:
+                self.lobby_away_since.pop(player_id, None)
+            elif now - self.lobby_away_since.setdefault(player_id, now) > Config.LOBBY_ABSENCE_TIME_LIMIT:
+                gone.append(player_id)
+        for player_id in gone:
+            self.set_player_slot(player_id, None)
+            del self.players[player_id]
+            del self.lobby_away_since[player_id]
+        if self.creator_player_id in gone:
+            self.creator_player_id = next((player_id for player_id in self.players if player_id in self.player_to_client), None)
+            if self.creator_player_id is not None:
+                self.creator_name = self.players[self.creator_player_id]["name"]
+        return bool(gone)
+
     def lobby_state(self) -> dict:
         """What the room lobby shows; part of every message that brings or changes it."""
         return {
@@ -460,6 +548,10 @@ class GameRoom:
             "startup_roles": self.startup_roles,
             "startup_time_limit": self.startup_time_limit,
             "slot_appearances": self.slot_appearances,
+            "is_public": self.is_public,
+            "seeker_minutes": self.seeker_minutes,
+            "creator_player_id": self.creator_player_id,
+            "game_started": self.game_started,
         }
 
     def lobby_players(self) -> List[Dict]:
@@ -770,11 +862,39 @@ class LobbyManager:
         room = self.rooms.get(room_id)
         return room is not None
     
+    def rematch(self, room: GameRoom, player_id: str) -> GameRoom:
+        """
+        Bring a player of a finished game into the room of its rematch, on the position they had if it is free.
+
+        The first one opens that room, with the settings of the old one, and becomes its creator.
+        """
+        rematch_room = self.rooms.get(room.rematch_room_id)
+        player = room.players[player_id]
+        if rematch_room is None:
+            room_id, _ = self.create_room(room.creator_id, player["name"])
+            room.rematch_room_id = room_id
+            rematch_room = self.rooms[room_id]
+            rematch_room.creator_player_id = player_id
+            rematch_room.is_public = room.is_public
+            rematch_room.player_counter = room.player_counter
+            rematch_room.team_names = list(room.team_names)
+            rematch_room.cpu_skill = list(room.cpu_skill)
+            rematch_room.startup_roles = [dict(roles) for roles in room.startup_roles]
+            rematch_room.startup_time_limit = room.startup_time_limit
+            rematch_room.slot_appearances = dict(room.slot_appearances)
+            rematch_room.set_seeker_minutes(room.seeker_minutes)
+        if player_id not in rematch_room.players:
+            rematch_room.add_player(player["name"], player.get("appearance"), player_id)
+            slot = room.find_player_slot(player_id)
+            if slot is not None and not rematch_room.game_started:
+                rematch_room.set_player_slot(player_id, slot) # refused if somebody else has it
+        return rematch_room
+
     def list_available_rooms(self) -> list:
-        """List the rooms one can join from the lobby: not started, not full and no tutorial room"""
+        """List the rooms one can join from the lobby: public, with somebody in them, not started and not full"""
         available = []
         for room_id, room in self.rooms.items():
-            if getattr(room, 'is_tutorial', False):
+            if room.is_tutorial or not room.is_public or not room.lobby_connections:
                 continue
             if not room.game_started and len(room.players) < room.max_players:
                 available.append({
@@ -844,7 +964,7 @@ async def replay_data(room_id: str):
 
 @app.get("/api/rooms")
 async def list_rooms():
-    """List available rooms: not started, not full and no tutorial room."""
+    """List available rooms: public, with somebody in them, not started and not full."""
     return {"rooms": lobby_manager.list_available_rooms()}
 
 
@@ -957,15 +1077,10 @@ async def websocket_lobby(websocket: WebSocket):
                 room = lobby_manager.get_room(room_id)
                 if message_type == "create_tutorial_room":
                     setup_tutorial_room(room)
-                creator_player_id = str(uuid.uuid4())
-                player_name = room.next_default_player_name()
-                room.players[creator_player_id] = {
-                    "id": creator_player_id,
-                    "name": player_name,
-                    "team": None,
-                    "role": "spectator"
-                }
-                room.creator_name = player_name
+                else:
+                    room.is_public = message.get("is_public") is True
+                creator_player_id = room.add_player(*await wanted_identity(message))
+                room.creator_name = room.players[creator_player_id]["name"]
                 room.creator_player_id = creator_player_id
 
                 # Track this websocket as a lobby connection for the room and map player->client
@@ -994,16 +1109,8 @@ async def websocket_lobby(websocket: WebSocket):
                 
                 if lobby_manager.join_room(room_id, passkey):
                     room = lobby_manager.get_room(room_id)
-                    player_name = room.next_default_player_name()
-                    
                     # Add player to room
-                    player_id = str(uuid.uuid4())
-                    room.players[player_id] = {
-                        "id": player_id,
-                        "name": player_name,
-                        "team": None,
-                        "role": "spectator"
-                    }
+                    player_id = room.add_player(*await wanted_identity(message))
                     # Track this websocket as a lobby connection for the room and map player->client
                     room.lobby_connections[client_id] = websocket
                     room.player_to_client[player_id] = client_id
@@ -1234,8 +1341,8 @@ async def websocket_lobby(websocket: WebSocket):
                 })
 
             elif message_type in ("set_startup_role", "set_room_settings", "set_appearance"):
-                # Who starts where (anyone in the room, for either team), the time limit of the
-                # startup (room creator only) and the look of a player, all until the game starts.
+                # Who starts where (anyone in the room, for either team), the room settings
+                # (room creator only: startup_time_limit, seeker_minutes, is_public) and the look of a player, all until the game starts.
                 room_id = message.get("room_id")
                 player_id = message.get("player_id")
                 room = lobby_manager.get_room(room_id)
@@ -1253,14 +1360,21 @@ async def websocket_lobby(websocket: WebSocket):
                 elif message_type == "set_appearance":
                     success, reason = room.set_appearance(player_id, str(message.get("slot")), message.get("appearance"))
                 elif player_id != room.creator_player_id:
-                    success, reason = False, "Only the room creator can change the time limit"
+                    success, reason = False, "Only the room creator can change these settings"
                 else:
-                    time_limit = message.get("startup_time_limit")
+                    # only the settings in the message change
+                    time_limit = message.get("startup_time_limit", room.startup_time_limit)
+                    seeker_minutes = message.get("seeker_minutes", room.seeker_minutes)
+                    is_public = message.get("is_public", room.is_public)
                     low, high = Config.STARTUP_TIME_LIMIT_RANGE
-                    if time_limit is None or (type(time_limit) is int and low <= time_limit <= high):
-                        room.startup_time_limit = time_limit
-                    else:
+                    if not (time_limit is None or (type(time_limit) is int and low <= time_limit <= high)):
                         success, reason = False, "Invalid time limit"
+                    elif type(seeker_minutes) is not int or seeker_minutes not in Config.SEEKER_FLOOR_MINUTES_CHOICES or type(is_public) is not bool:
+                        success, reason = False, "Invalid room settings"
+                    else:
+                        room.startup_time_limit = time_limit
+                        room.set_seeker_minutes(seeker_minutes)
+                        room.is_public = is_public
                 if not success:
                     await websocket.send_json({"type": "update_failed", "error": reason, "field": message_type})
                     continue
@@ -1438,6 +1552,9 @@ async def websocket_lobby(websocket: WebSocket):
                         **Config.COMPUTER_PLAYER_KWARGS
                     )
 
+                    if not room.is_tutorial:
+                        room.count_stats()
+
                     # The players line up first; the game loop starts the game after that. The tutorial
                     # stages its own scenes.
                     if not room.is_tutorial:
@@ -1503,7 +1620,7 @@ async def websocket_lobby(websocket: WebSocket):
 async def broadcast_lobby(room: GameRoom, message: dict):
     """Send a message to all lobby websocket connections for a room."""
     disconnected = set()
-    for cid, ws in getattr(room, 'lobby_connections', {}).items():
+    for cid, ws in list(room.lobby_connections.items()):
         try:
             await ws.send_json(message)
         except Exception:
@@ -1522,11 +1639,11 @@ async def websocket_game(websocket: WebSocket, room_id: str, player_id: str):
 
     Client messages: binary frames with the steering direction (two little-endian float16, x and y),
     and JSON with `type` player_input (the same direction), throw_start, throw_end, claim,
-    switch_player, throw_assist, settings_open, settings_close or tutorial_step (tutorial rooms only).
+    switch_player, throw_assist, get_match_stats, rematch (after the game), settings_open, settings_close or tutorial_step (tutorial rooms only).
 
     Server messages: initial_state once, then a binary state update per game tick (layout in
     build_binary_state). JSON in between: game_paused, human_names, team_names, controlled_player,
-    switch_player_failed, startup (GameStartup.message, while the players line up), the referee calls
+    switch_player_failed, match_stats (GameRoom.stats_message, only to who asked), rematch (the room to go to), rematch_available, startup (GameStartup.message, while the players line up), the referee calls
     penalty_turnover, inbounding and reset, and tutorial_event. During the startup, throw_start
     confirms the starting position or being ready.
     """
@@ -1570,6 +1687,7 @@ async def websocket_game(websocket: WebSocket, room_id: str, player_id: str):
                 "is_tutorial": room.is_tutorial,
                 # whether the game over box can offer the replay
                 "has_replay": room.has_replay(),
+                "rematch_available": room.rematch_room_id in lobby_manager.rooms,
                 "paused": room.pause_state_message(),
                 "team_names": room.team_names,
                 "human_names": room.human_names(),
@@ -1621,6 +1739,25 @@ async def websocket_game(websocket: WebSocket, room_id: str, player_id: str):
                         elif room.paused:
                             # someone else opened it too: refresh the "paused by" names
                             await broadcast_to_room(room, room.pause_state_message())
+                    continue
+
+                if message_type == "get_match_stats":
+                    stats_message = room.stats_message()
+                    if stats_message is not None:
+                        await websocket.send_json(stats_message)
+                    continue
+
+                if message_type == "rematch":
+                    if room.game_state.is_game_over and not room.is_tutorial and player_id in room.players:
+                        rematch_room = lobby_manager.rematch(room, player_id)
+                        await websocket.send_json({"type": "rematch", "room_id": rematch_room.room_id, "player_id": player_id})
+                        # the others get a button to follow, they may still be watching a replay
+                        await broadcast_to_room(room, {"type": "rematch_available"})
+                        await broadcast_lobby(rematch_room, {
+                            "type": "players_updated",
+                            "room_id": rematch_room.room_id,
+                            **rematch_room.lobby_state(),
+                        })
                     continue
 
                 if message_type == "throw_assist":
@@ -1944,6 +2081,9 @@ async def game_loop_manager():
         try:
             if sweep_abandoned_rooms(lobby_manager):
                 start_log_limit()
+            for room_id, room in list(lobby_manager.rooms.items()):
+                if room.remove_players_who_left():
+                    await broadcast_lobby(room, {"type": "players_updated", "room_id": room_id, **room.lobby_state()})
         except Exception:
             logger.exception('Room sweep failed')
         for room_id, room in list(lobby_manager.rooms.items()):

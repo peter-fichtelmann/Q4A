@@ -66,6 +66,10 @@ class PenaltyLogic:
         """
         self.announcements.append({'type': 'inbounding', 'team': team})
 
+    def announce_delay_of_game_warning(self, team: int, position: Vector2) -> None:
+        """Queue the warning for delay of game of `team`, shown at `position`."""
+        self.announcements.append({'type': 'delay_of_game_warning', 'team': team, 'x': float(position.x), 'y': float(position.y)})
+
     def pop_announcements(self) -> list[dict]:
         """Return and clear the queued referee calls."""
         announcements = self.announcements
@@ -149,6 +153,7 @@ class PenaltyLogic:
                         self.state.delay_of_game_warnings[volleyball.possession_team],
                         volleyball.possession_team,
                     )
+                    self.announce_delay_of_game_warning(volleyball.possession_team, volleyball.position)
                 else:
                     # Delay of game penalty
                     self.logger.warning("Delay of game penalty on team %s", volleyball.possession_team)

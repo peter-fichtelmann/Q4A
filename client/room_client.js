@@ -19,6 +19,14 @@ let startupRoles = [{}, {}];
 // Seconds the players have to choose a position or be ready before the game, null for no limit.
 let startupTimeLimit = 20;
 const DEFAULT_STARTUP_TIME_LIMIT = 20;
+// Whether the main lobby lists the room.
+let isPublic = false;
+// Game minutes until the seekers enter, and what the creator can choose (as in config.py).
+let seekerMinutes = 20;
+const SEEKER_MINUTES_CHOICES = [20, 10, 5];
+let gameStarted = false;
+// A wait before reconnecting after the connection was lost.
+const RECONNECT_DELAY_MS = 2000;
 // Startup roles that a position can have (same as STARTUP_ROLE_POSITIONS on the server).
 const STARTUP_ROLES_OF_POSITION = {
     chaser: ['volleyball_runner', 'offensive'],
@@ -65,9 +73,9 @@ function connectLobby() {
         handleLobbyMessage(message);
     };
 
-    lobbySocket.onerror = (error) => {
-        console.error('Lobby WebSocket error:', error);
-        updateStatus('Connection error. Please refresh the page.', 'error');
+    lobbySocket.onclose = () => {
+        updateStatus('No connection to the server. Trying again …', 'error');
+        setTimeout(connectLobby, RECONNECT_DELAY_MS);
     };
 }
 
@@ -75,11 +83,9 @@ function handleLobbyMessage(message) {
     if (message.type === 'attach_successful') {
         currentRoom = message.room_id;
         currentPlayerId = message.player_id;
-        isCreator = Boolean(message.is_creator);
         renderRoomHeader();
         applyRoomState(message);
-        toggleStartButton();
-        updateStatus('Connected to room lobby.', 'success');
+        updateStatus('Connected to room lobby.', 'info');
     } else if (message.type === 'players_updated') {
         applyRoomState(message);
     } else if (message.type === 'attach_failed') {
@@ -102,7 +108,7 @@ function handleLobbyMessage(message) {
         const roomId = message.room_id || currentRoom;
         const playerId = message.player_id || currentPlayerId;
         if (roomId && playerId) {
-            window.location.href = `/game?room=${encodeURIComponent(roomId)}&player=${encodeURIComponent(playerId)}`;
+            openGamePage(roomId, playerId);
         } else {
             updateStatus('Game started, but no player id was provided.', 'error');
         }
@@ -118,6 +124,11 @@ function renderRoomHeader() {
 function applyRoomState(message) {
     const { team_names: names, cpu_skill: skill, startup_roles: roles, startup_time_limit: timeLimit } = message;
     slotAppearances = message.slot_appearances || {};
+    // it can change: when the creator leaves, somebody else takes over
+    isCreator = message.creator_player_id === currentPlayerId;
+    isPublic = Boolean(message.is_public);
+    if (message.seeker_minutes !== undefined) seekerMinutes = message.seeker_minutes;
+    gameStarted = Boolean(message.game_started);
     const players = message.players || [];
     const slots = message.slots || {};
     roomPlayers = players;
@@ -126,6 +137,10 @@ function applyRoomState(message) {
     if (Array.isArray(skill) && skill.length === 2) cpuSkill = skill;
     if (Array.isArray(roles) && roles.length === 2) startupRoles = roles;
     if (timeLimit !== undefined) startupTimeLimit = timeLimit;
+    const me = roomPlayers.find((p) => p.id === currentPlayerId);
+    if (me) PlayerProfile.remember(me);
+    toggleStartButton();
+    renderRoomVisibility();
     renderRoomSettings(false);
     renderTeamNames(false);
     renderCpuSkill();
@@ -362,17 +377,30 @@ function buildStartupSwitches(slotId) {
 
 // --- Settings popup (button in the bar on the left) ---
 
-/** Show the room's time limit. An input that has focus is left alone unless `force`. */
+function renderRoomVisibility() {
+    document.getElementById('roomVisibility').textContent = I18N.t(isPublic
+        ? 'Public room: anyone can join from the main lobby.'
+        : 'Private room: others need the invite link or the Room ID.');
+}
+
+/** Show the room's settings. The input of the time limit is left alone while it has focus, unless `force`. */
 function renderRoomSettings(force) {
+    const publicBox = document.getElementById('roomIsPublic');
+    publicBox.checked = isPublic;
+    const minutes = document.getElementById('seekerMinutes');
+    minutes.replaceChildren(...SEEKER_MINUTES_CHOICES.map((value) => new Option(I18N.t('{minutes} minutes', { minutes: value }), String(value))));
+    minutes.value = String(seekerMinutes);
+    // the server refuses changes once the game runs
+    publicBox.disabled = minutes.disabled = !isCreator || gameStarted;
     const limitOn = document.getElementById('startupLimitOn');
     const seconds = document.getElementById('startupLimitSeconds');
     const enabled = startupTimeLimit !== null;
     limitOn.checked = enabled;
     if (enabled && (force || document.activeElement !== seconds)) seconds.value = startupTimeLimit;
     if (!seconds.value) seconds.value = DEFAULT_STARTUP_TIME_LIMIT;
-    limitOn.disabled = !isCreator;
-    seconds.disabled = !isCreator || !enabled;
-    document.getElementById('startupLimitHint').classList.toggle('hidden', isCreator);
+    limitOn.disabled = !isCreator || gameStarted;
+    seconds.disabled = !isCreator || gameStarted || !enabled;
+    document.getElementById('roomSettingsHint').classList.toggle('hidden', isCreator);
 }
 
 function toggleRoomSettings(open) {
@@ -395,8 +423,13 @@ function initRoomSettings() {
         // the allowed range is the one of the input in room.html, the server checks it again
         const value = Math.round(Number(seconds.value)) || DEFAULT_STARTUP_TIME_LIMIT;
         seconds.value = Math.min(Number(seconds.max), Math.max(Number(seconds.min), value));
-        updateRoomSettings(limitOn.checked ? Number(seconds.value) : null);
+        // null: no limit
+        updateRoomSettings({ startup_time_limit: limitOn.checked ? Number(seconds.value) : null });
     };
+    const publicBox = document.getElementById('roomIsPublic');
+    publicBox.addEventListener('change', () => updateRoomSettings({ is_public: publicBox.checked }));
+    const minutes = document.getElementById('seekerMinutes');
+    minutes.addEventListener('change', () => updateRoomSettings({ seeker_minutes: Number(minutes.value) }));
     limitOn.addEventListener('change', submit);
     seconds.addEventListener('change', submit);
     renderRoomSettings(true);
@@ -670,15 +703,15 @@ function updateAppearance(slotId, appearance) {
     }));
 }
 
-/** Set the time limit of the startup in seconds, null to switch it off (creator only). */
-function updateRoomSettings(timeLimit) {
+/** Change room settings (creator only): startup_time_limit, is_public, seeker_minutes. */
+function updateRoomSettings(settings) {
     if (!currentRoom || !currentPlayerId || !lobbySocket) return;
 
     lobbySocket.send(JSON.stringify({
         type: 'set_room_settings',
         room_id: currentRoom,
         player_id: currentPlayerId,
-        startup_time_limit: timeLimit
+        ...settings
     }));
 }
 
@@ -721,7 +754,10 @@ function setPlayerSlot(targetSlot) {
     }));
 }
 
-/** Only the creator gets the start button, and nobody while the page is embedded in the game. */
+/**
+ * Only the creator gets the start button, and nobody while the page is embedded in the game. Once
+ * the game runs, it takes everybody there who comes later.
+ */
 function toggleStartButton() {
     const startBtn = document.getElementById('startBtn');
     if (!startBtn) return;
@@ -730,14 +766,19 @@ function toggleStartButton() {
         return;
     }
 
-    if (isCreator) {
-        startBtn.classList.remove('hidden');
-    } else {
-        startBtn.classList.add('hidden');
-    }
+    startBtn.classList.toggle('hidden', !isCreator && !gameStarted);
+    I18N.mark(startBtn, { text: gameStarted ? 'Enter the running game' : 'Start Game' });
+}
+
+function openGamePage(roomId, playerId) {
+    window.location.href = `/game?room=${encodeURIComponent(roomId)}&player=${encodeURIComponent(playerId)}`;
 }
 
 function startGame() {
+    if (gameStarted && currentRoom && currentPlayerId) {
+        openGamePage(currentRoom, currentPlayerId);
+        return;
+    }
     if (!isCreator) {
         updateStatus('Only the room creator can start the game.', 'error');
         return;
@@ -759,6 +800,17 @@ function copyRoomId() {
     }).catch((err) => {
         console.error('Copy failed', err);
         updateStatus('Failed to copy Room ID.', 'error');
+    });
+}
+
+/** Copy a link that brings others straight into this room (joinInvitation in lobby_client.js). */
+function copyInviteLink() {
+    if (!currentRoom) return;
+    navigator.clipboard.writeText(`${window.location.origin}/?join=${encodeURIComponent(currentRoom)}`).then(() => {
+        updateStatus('Invite link copied to clipboard!', 'success');
+    }).catch((err) => {
+        console.error('Copy failed', err);
+        updateStatus('Failed to copy the invite link.', 'error');
     });
 }
 
@@ -795,9 +847,18 @@ let currentStatus = null;
  * for `params`; params.error is a message of the server and gets translated too.
  * `type` ('info' | 'success' | 'error') is added to the line as a CSS class.
  */
+const CONFIRMATION_TIME = 4000; // ms
+
 function updateStatus(message, type = 'info', params = {}) {
-    currentStatus = { message, type, params };
+    const newStatus = { message, type, params };
+    currentStatus = newStatus;
     renderStatus();
+    if (type !== 'success') return;
+    setTimeout(() => {
+        if (currentStatus !== newStatus) return;
+        currentStatus = null;
+        document.getElementById('status').className = 'status';
+    }, CONFIRMATION_TIME);
 }
 
 function renderStatus() {
@@ -813,6 +874,8 @@ document.addEventListener('language-changed', () => {
     renderStatus();
     renderTeamNames(true);
     renderBoard();
+    renderRoomSettings(true);
+    renderRoomVisibility();
 });
 
 window.addEventListener('load', () => {

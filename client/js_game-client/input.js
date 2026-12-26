@@ -5,6 +5,7 @@ import { State } from './state.js';
 import { sendPlayerInput, sendThrowStart, sendThrowEnd } from './network.js';
 import { canClaim, sendClaim } from './claim.js';
 import { isChoosingPosition } from './startup.js';
+import { readGamepad } from './gamepad.js';
 import { screenToWorld, screenToPitchDirection, mouseEffort } from './view.js';
 
 // KeyboardEvent.key -> held down right now.
@@ -32,13 +33,33 @@ export function onKeyUp(e) {
   if (e.key === ' ') sendThrowEnd(); // also while paused, so a charge never hangs
 }
 
+/** Act on the buttons of a gamepad and return its stick, null without a gamepad in use. */
+function updateGamepad() {
+  const pad = readGamepad();
+  if (!pad) { State.usesGamepad = false; return null; }
+  if (pad.x || pad.y || pad.pressed.length > 0) State.usesGamepad = true;
+  if (pad.released.includes('a')) sendThrowEnd(); // also while paused, so a charge never hangs
+  if (pad.pressed.includes('start')) document.dispatchEvent(new CustomEvent('settings-toggle'));
+  if (!State.paused) {
+    for (const name of pad.pressed) {
+      if (name === 'a') sendThrowStart();
+      if (name === 'x' && canClaim()) sendClaim();
+      if (name === 'y') document.dispatchEvent(new CustomEvent('view-toggle'));
+      if (name === 'lb') document.dispatchEvent(new CustomEvent('switch-player-same'));
+      if (name === 'rb') document.dispatchEvent(new CustomEvent('switch-player-next'));
+    }
+  }
+  return State.usesGamepad ? pad : null;
+}
+
 /**
- * Send the movement direction (called every 50 ms, see main.js). Keys go before the joystick,
- * the joystick before the mouse; nothing is sent when none of them gives a direction.
+ * Send the movement direction (called every 50 ms, see main.js). Keys go before a
+ * gamepad, the gamepad before the joystick, the joystick before the mouse; nothing is sent when none of them gives a direction.
  * Keys and joystick steer relative to the screen, the mouse toward the spot under the cursor.
  * Also stored as the steered player's `direction`, for the aim line and the 3D figure.
  */
 export function update() {
+  const pad = updateGamepad();
   let dirX = 0, dirY = 0;
   let actualDirX = 0, actualDirY = 0;
   if (keys['ArrowUp'] || keys['w']) dirY = -1;
@@ -46,7 +67,11 @@ export function update() {
   if (keys['ArrowLeft'] || keys['a']) dirX = -1;
   if (keys['ArrowRight'] || keys['d']) dirX = 1;
 
-  if (dirX === 0 && dirY === 0 && State.joystick.active) {
+  if (dirX === 0 && dirY === 0 && pad) {
+    // also at rest, to stop
+    if (pad.x || pad.y) ({ x: actualDirX, y: actualDirY } = screenToPitchDirection(pad.x, pad.y));
+    sendPlayerInput(actualDirX, actualDirY);
+  } else if (dirX === 0 && dirY === 0 && State.joystick.active) {
     const dx = State.joystick.currentX - State.joystick.centerX;
     const dy = State.joystick.currentY - State.joystick.centerY;
     const dist = Math.hypot(dx, dy);

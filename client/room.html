@@ -22,6 +22,21 @@
                 <p class="hint" data-i18n>Only for you: in the main lobby, the game room and the game.</p>
             </section>
             <section>
+                <h3 data-i18n>Who can join</h3>
+                <label class="room-settings-row">
+                    <input type="checkbox" id="roomIsPublic">
+                    <span data-i18n>Public room: listed in the main lobby, anyone can join</span>
+                </label>
+            </section>
+            <section>
+                <h3 data-i18n>Length of the game</h3>
+                <label class="room-settings-row">
+                    <span data-i18n>Seekers enter after</span>
+                    <select id="seekerMinutes"></select>
+                </label>
+                <p class="hint" data-i18n>In game minutes. The clock of the game runs three times as fast as a real one.</p>
+            </section>
+            <section>
                 <h3 data-i18n>Start of the game</h3>
                 <label class="room-settings-row">
                     <input type="checkbox" id="startupLimitOn">
@@ -31,8 +46,8 @@
                     <input type="number" id="startupLimitSeconds" min="5" max="120" step="1" inputmode="numeric">
                     <span data-i18n>seconds (5 to 120)</span>
                 </label>
-                <p id="startupLimitHint" class="hint" data-i18n>Only the room creator can change the time limit</p>
             </section>
+            <p id="roomSettingsHint" class="hint" data-i18n>Only the room creator can change these settings</p>
         </div>
     </div>
     <div id="policyBanner" class="policy-banner hidden" role="alert">
@@ -48,8 +63,9 @@
             <p>
                 <strong id="roomId"></strong>
                 <button onclick="copyRoomId()" class="btn btn-small" data-i18n>Copy Room ID</button>
+                <button onclick="copyInviteLink()" class="btn btn-small btn-primary" data-i18n>Copy invite link</button>
             </p>
-            <p class="hint" data-i18n>Share this Room ID with players from the main lobby page.</p>
+            <p class="hint" id="roomVisibility"></p>
         </div>
 
         <p class="room-hint" data-i18n>Drag and drop your player box to team and position of your dreams</p>
@@ -102,6 +118,7 @@
     <script src="/client/i18n/i18n.js"></script>
     <script src="/client/i18n/de.js"></script>
     <script src="/client/client_palette.js"></script>
+    <script src="/client/profile.js"></script>
     <script src="/client/room_client.js"></script>
     <script src="/client/tutorial/loader.js"></script>
 </body>

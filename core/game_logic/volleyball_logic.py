@@ -26,6 +26,7 @@ class VolleyballLogic:
         """
         self.state = game_state
         self.penalty_logic = penalty_logic
+        self.stats = None # MatchStats, see GameLogic.set_stats
         self.logger = logger or BASE_LOGGER
 
     def _check_stalled_volleyball(self, dt: float) -> None:
@@ -137,6 +138,8 @@ class VolleyballLogic:
                             volleyball.possession_team = player.team
                             player.has_ball = volleyball.id
                             self.register_volleyball_possession(volleyball, player)
+                            if self.stats is not None:
+                                self.stats.on_pickup(player, volleyball)
                             # volleyball.position = player.position
                             if volleyball.turnover_to_player is not None:
                                 volleyball.turnover_to_player = None
@@ -228,6 +231,8 @@ class VolleyballLogic:
                     scoring_team = self.state.team_0
                 self.logger.info("Goal scored by team %s through hoop %s!", scoring_team, hoop_id)
                 self.state.update_score(scoring_team, 1)
+                if self.stats is not None:
+                    self.stats.on_goal(scoring_team, volleyball)
                 volleyball.crossed_hoop = None
                 if volleyball.holder_id is not None:
                     # if player run with ball through hoop, so no throwing afterwards should be possible

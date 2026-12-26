@@ -1,42 +1,63 @@
 // Main lobby page (lobby.html): creates or joins a room over the /ws/lobby socket and
-// then moves on to the room page. Classic script; lobby.html calls its functions from
-// onclick attributes.
+// then moves on to the room page, or straight into a game against the computer (quick play).
+// An invite link (/?join=<room id>) joins its room at once. Classic script; lobby.html calls
+// its functions from onclick attributes.
 
 let lobbySocket = null;
-let currentRoom = null;
-let currentPlayerId = null;
-let isCreator = false;
+// Set while a room for quick play is being created: its game starts without the room page.
+let quickPlayRequested = false;
+
+const ROOM_LIST_INTERVAL_MS = 5000;
+const RECONNECT_DELAY_MS = 3000;
+const QUICK_PLAY_SLOT = 'team_a_chaser_1';
 
 function connectLobby() {
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    lobbySocket = new WebSocket(`${protocol}//${window.location.host}/ws/lobby`);
-    
-    lobbySocket.onmessage = (event) => {
+    const socket = new WebSocket(`${protocol}//${window.location.host}/ws/lobby`);
+    lobbySocket = socket;
+
+    socket.onopen = () => {
+        if (currentStatus && currentStatus.message === CONNECTION_ERROR) updateStatus('');
+        loadAvailableRooms();
+        joinInvitation();
+    };
+
+    socket.onmessage = (event) => {
         const message = JSON.parse(event.data);
         handleLobbyMessage(message);
     };
-    
-    lobbySocket.onerror = (error) => {
-        console.error('Lobby WebSocket error:', error);
-        updateStatus('Connection error. Please refresh the page.', 'error');
+
+    socket.onclose = () => {
+        quickPlayRequested = false;
+        updateStatus(CONNECTION_ERROR, 'error');
+        setTimeout(connectLobby, RECONNECT_DELAY_MS);
     };
 }
 
+const CONNECTION_ERROR = 'No connection to the server. Trying again …';
+
+/** Send a message; false when there is no connection right now. */
+function send(message) {
+    if (!lobbySocket || lobbySocket.readyState !== WebSocket.OPEN) return false;
+    lobbySocket.send(JSON.stringify(message));
+    return true;
+}
+
 function handleLobbyMessage(message) {
-    console.log('Lobby message:', message);
-    
     if (message.type === 'room_created') {
-        currentRoom = message.room_id;
-        currentPlayerId = message.player_id;
-        isCreator = true;
-        document.getElementById('roomId').textContent = message.room_id;
-        document.getElementById('roomStatus').classList.remove('hidden');
-        updateStatus('Room created! Room ID: {roomId}', 'info', { roomId: message.room_id });
+        if (quickPlayRequested) {
+            const ids = { room_id: message.room_id, player_id: message.player_id };
+            send({ type: 'set_room_slot', target_slot: QUICK_PLAY_SLOT, ...ids });
+            send({ type: 'start_game', ...ids });
+            return;
+        }
         redirectToRoomLobby(message.room_id, message.player_id, true);
+    } else if (message.type === 'start_successful') {
+        window.location.href = `/game?room=${encodeURIComponent(message.room_id)}&player=${encodeURIComponent(message.player_id)}`;
+    } else if (message.type === 'start_failed') {
+        quickPlayRequested = false;
+        updateStatus(message.error, 'error');
     } else if (message.type === 'join_successful') {
-        currentRoom = message.room_id;
-        currentPlayerId = message.player_id;
-        updateStatus('Joined room successfully!');
         redirectToRoomLobby(message.room_id, message.player_id, false);
     } else if (message.type === 'join_failed') {
         updateStatus('Failed to join room: {error}', 'error', { error: message.error });
@@ -60,136 +81,82 @@ function redirectToRoomLobby(roomId, playerId, creator) {
     window.location.href = `/room?${params.toString()}`;
 }
 
-/** Ask for a new room. The server ignores player_name and hands out "player N". */
+/** Ask for a new room, private unless the switch says otherwise. Name and look come from the last room. */
 function createRoom() {
-    if (!lobbySocket) connectLobby();
-    
-    lobbySocket.send(JSON.stringify({
+    send({
         type: 'create_room',
-        player_name: 'Player'
-    }));
+        is_public: document.getElementById('publicRoom').checked,
+        ...PlayerProfile.identity()
+    });
+}
+
+/** Play as a chaser right away; the computer has all other positions. The room is private. */
+function quickPlay() {
+    if (quickPlayRequested) return;
+    quickPlayRequested = send({ type: 'create_room', ...PlayerProfile.identity() });
 }
 
 function showJoinRoom() {
-    // Show inline quick-join form below the buttons.
-    if (!lobbySocket) connectLobby();
-
-    const inline = document.getElementById('inlineJoinForm');
-    if (inline) {
-        inline.classList.remove('hidden');
-        loadAvailableRooms();
-        const rid = document.getElementById('joinRoomIdInline');
-        if (rid) rid.focus();
-        return;
-    }
-
-    // Fallback to modal if inline form not present
-    const modal = document.getElementById('joinRoomModal');
-    if (modal) {
-        modal.classList.remove('hidden');
-        loadAvailableRooms();
-    }
+    document.getElementById('inlineJoinForm').classList.remove('hidden');
+    document.getElementById('joinRoomIdInline').focus();
 }
 
-function closeJoinRoom() {
-    document.getElementById('joinRoomModal').classList.add('hidden');
-}
-
-/** Ask for the rooms that are not started or full; the answer goes to displayAvailableRooms. */
+/** Ask for the public rooms that are not started or full; the answer goes to displayAvailableRooms. */
 function loadAvailableRooms() {
-    if (!lobbySocket) connectLobby();
-    
-    lobbySocket.send(JSON.stringify({
-        type: 'list_rooms'
-    }));
+    send({ type: 'list_rooms' });
 }
 
 // The rooms of the last list from the server, to redraw them in another language.
 let availableRooms = null;
 
-/** Fill the room list, which is part of the join modal (the inline join form has none). */
-function displayAvailableRooms(rooms) {
+/** Fill the list of public rooms. Left alone when nothing changed, so that a button keeps its focus. */
+function displayAvailableRooms(rooms, force = false) {
+    if (!force && JSON.stringify(rooms) === JSON.stringify(availableRooms)) return;
     availableRooms = rooms;
     const container = document.getElementById('availableRooms');
-    if (!container) return;
 
-    container.innerHTML = '';
-    
     if (rooms.length === 0) {
-        container.innerHTML = `<p>${I18N.t('No available rooms')}</p>`;
+        const empty = document.createElement('p');
+        empty.className = 'hint';
+        empty.textContent = I18N.t('No public rooms right now');
+        container.replaceChildren(empty);
         return;
     }
-    
-    rooms.forEach(room => {
-        const div = document.createElement('div');
-        div.className = 'room-item';
-        div.innerHTML = `
-            <p><strong></strong> (${room.players_count}/${room.max_players})</p>
-            <button onclick="selectRoom('${room.room_id}')" class="btn btn-small">${I18N.t('Select')}</button>
-        `;
-        div.querySelector('strong').textContent = I18N.t("{name}'s Room", { name: I18N.playerName(room.creator_name) });
-        container.appendChild(div);
-    });
+
+    container.replaceChildren(...rooms.map((room) => {
+        const row = document.createElement('div');
+        row.className = 'room-item';
+        const name = document.createElement('strong');
+        name.textContent = I18N.t("{name}'s Room", { name: I18N.playerName(room.creator_name) });
+        const count = document.createElement('span');
+        count.textContent = I18N.t('{count} of {max} players', { count: room.players_count, max: room.max_players });
+        const button = document.createElement('button');
+        button.className = 'btn btn-small btn-primary';
+        button.textContent = I18N.t('Join');
+        button.addEventListener('click', () => joinRoom(room.room_id));
+        row.append(name, count, button);
+        return row;
+    }));
 }
 
-/** Copy a listed room's id into the join inputs; joining still takes the Join button. */
-function selectRoom(roomId) {
-    const inlineId = document.getElementById('joinRoomIdInline');
-    const modalId = document.getElementById('joinRoomId');
-    if (inlineId) inlineId.value = roomId;
-    if (modalId) modalId.value = roomId;
-}
-
-function joinRoom() {
-    // Prefer inline input (shown after clicking Join). Fall back to modal input.
-    const roomIdEl = document.getElementById('joinRoomIdInline') || document.getElementById('joinRoomId');
-
-    const roomId = roomIdEl ? roomIdEl.value.trim() : '';
-
-    console.log('Attempting to join room', { roomId });
-
+function joinRoom(roomId) {
     if (!roomId) {
         updateStatus('Please enter room ID', 'error');
         return;
     }
-    
-    if (!lobbySocket) connectLobby();
-    
-    lobbySocket.send(JSON.stringify({
-        type: 'join_room',
-        room_id: roomId,
-        player_name: 'Player'
-    }));
-    
-    // Hide inline form if present, otherwise close modal.
-    const inline = document.getElementById('inlineJoinForm');
-    if (inline) inline.classList.add('hidden');
-    else closeJoinRoom();
+    send({ type: 'join_room', room_id: roomId, ...PlayerProfile.identity() });
 }
 
-function copyRoomId() {
-    const roomIdEl = document.getElementById('roomId');
-    if (!roomIdEl) {
-        updateStatus('No Room ID to copy', 'error');
-        return;
-    }
-    const roomId = roomIdEl.textContent || roomIdEl.innerText || '';
-    if (!roomId) {
-        updateStatus('No Room ID to copy', 'error');
-        return;
-    }
-
-    navigator.clipboard.writeText(roomId).then(() => {
-        updateStatus('Room ID copied to clipboard!', 'success');
-    }).catch((err) => {
-        console.error('Copy failed', err);
-        updateStatus('Failed to copy Room ID', 'error');
-    });
+/** Follow an invite link. The room id leaves the address, so that coming back here does not join again. */
+function joinInvitation() {
+    const roomId = new URLSearchParams(window.location.search).get('join');
+    if (!roomId) return;
+    window.history.replaceState(null, '', '/');
+    joinRoom(roomId.trim());
 }
 
 function hideInlineJoin() {
-    const inline = document.getElementById('inlineJoinForm');
-    if (inline) inline.classList.add('hidden');
+    document.getElementById('inlineJoinForm').classList.add('hidden');
 }
 
 // The status line on screen, { message, type, params }, to redraw it in another language.
@@ -216,10 +183,16 @@ function renderStatus() {
 
 document.addEventListener('language-changed', () => {
     renderStatus();
-    if (availableRooms) displayAvailableRooms(availableRooms);
+    if (availableRooms) displayAvailableRooms(availableRooms, true);
 });
 
-// Connect to lobby on page load
 window.addEventListener('load', () => {
+    document.getElementById('inlineJoinForm').addEventListener('submit', (event) => {
+        event.preventDefault();
+        joinRoom(document.getElementById('joinRoomIdInline').value.trim());
+    });
     connectLobby();
+    setInterval(() => { if (!document.hidden) loadAvailableRooms(); }, ROOM_LIST_INTERVAL_MS);
 });
+// Back from a room with the browser's back button: a page out of its cache has no connection anymore.
+window.addEventListener('pageshow', (event) => { if (event.persisted) window.location.reload(); });
