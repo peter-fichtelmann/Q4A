@@ -109,7 +109,7 @@ The settings menu has the language, the volume, the throw assist (turns your thr
 	- Delay of game, resets, stalled volleyball, protected keeper and third-dodgeball interference
 	- Pitch boundaries and hoop blockage against goaltending
 - **Computer players** fill every position without a human, with tactics for attack, defence, beaters and seekers. Each team can be set to low, medium or high skill.
-- **Rooms**: quick play against the computer, or create a room and share its invite link or ID. A public room is listed in the main lobby for everybody, a new room is private unless you switch it. Drag your player to a team and position or to the spectators, and name your player and team. Names are checked for foul language. The browser remembers your name and look.
+- **Rooms**: create a room and share its invite link or ID. A public room is listed in the main lobby for everybody, a new room is private until its creator makes it public in the room settings. Drag your player to a team and position or to the spectators, and name your player and team. Names are checked for foul language. The browser remembers your name and look.
 - **Lost connections**: the computer takes over the player until you are back, and the page reconnects by itself.
 - **Rematch** after the game in a new room with the same teams, positions and settings.
 - **Statistics** while the game is paused and at its end, per team, per player on the pitch and per person who steered them: goals, catches, possession, throws and their accuracy, knockouts, distance, tackles and more.
@@ -200,7 +200,7 @@ The message types are listed in the docstrings of the two WebSocket handlers in 
 - `name_filter/` — foul-language check for player and team names, with its word lists
 - `tools/` — scripts for development (see below)
 - `client/` — browser client, served at `/client`; plain JavaScript without a build step
-	- `lobby.html` / `lobby_client.js` — main lobby: quick play, create or join a room, list of the public rooms, open the tutorial room
+	- `lobby.html` / `lobby_client.js` — main lobby: create or join a room, list of the public rooms, open the tutorial room
 	- `player_token.js` — the secret that proves to the server which player this browser is
 	- `profile.js` — your name and look, remembered by the browser
 	- `tutorial.html` — tutorial room: Donatella's greeting, pick the complete tutorial or a part of it

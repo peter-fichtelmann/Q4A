@@ -135,17 +135,6 @@ input:focus, select:focus {
     font-size: 1.1em;
 }
 
-.public-room-row {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 10px;
-    margin: -10px 0 24px;
-    cursor: pointer;
-}
-
-.public-room-row input { flex: none; width: 20px; height: 20px; margin: 0; }
-
 .public-rooms h2 { font-size: 1.2em; text-align: center; }
 .public-rooms .hint { text-align: center; }
 

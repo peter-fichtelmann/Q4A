@@ -1125,8 +1125,6 @@ async def websocket_lobby(websocket: WebSocket):
                 room = lobby_manager.get_room(room_id)
                 if message_type == "create_tutorial_room":
                     setup_tutorial_room(room)
-                else:
-                    room.is_public = message.get("is_public") is True
                 creator_player_id = room.add_player(*await wanted_identity(message))
                 room.creator_name = room.players[creator_player_id]["name"]
                 room.creator_player_id = creator_player_id
