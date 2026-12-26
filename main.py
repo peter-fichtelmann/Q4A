@@ -32,7 +32,7 @@ from computer_player.computer_player_utility.interception_calculator import Inte
 from computer_player.computer_player_utility.throw_assist import ThrowAssist
 from config import Config
 from room_jsonl_logger import RoomJsonlLogger
-from state_broadcast import build_binary_state, client_config, live_extras, tick_time_seconds
+from state_broadcast import StateEncoder, client_config, live_extras, tick_time_seconds, with_client_bytes
 import game_replay
 from room_cleanup import limit_logs, mark_room_abandoned, sweep_abandoned_rooms
 from tutorial import setup_tutorial_room
@@ -202,6 +202,12 @@ class GameRoom:
         # Game websocket client_id -> connection player_id, needed to address the
         # per-client controlled-player index in the state broadcast.
         self.game_client_player_ids: Dict[str, str] = {}
+        # Binary states of the ticks for all clients. A client gets a full state first and then the changes only:
+        # client_id -> the two bytes of its own it got last, with an entry once it has the full state.
+        self.state_encoder = StateEncoder()
+        self.client_state_bytes: Dict[str, bytes] = {}
+        # Ticks since the clients got a state, see broadcast_state
+        self.ticks_without_state: int = 0
         # player id -> index in `players_order`, built once on game start.
         self.player_index_by_id: Dict[str, int] = {}
         # Tutorial rooms turn this off until the switch is demonstrated.
@@ -1652,7 +1658,7 @@ async def websocket_game(websocket: WebSocket, room_id: str, player_id: str):
     switch_player, throw_assist, get_match_stats, rematch (after the game), settings_open, settings_close or tutorial_step (tutorial rooms only).
 
     Server messages: initial_state once, then a binary state update per game tick (layout in
-    build_binary_state). JSON in between: game_paused, human_names, team_names, controlled_player,
+    StateEncoder, state_broadcast.py). JSON in between: game_paused, human_names, team_names, controlled_player,
     switch_player_failed, match_stats (GameRoom.stats_message, only to who asked), rematch (the room to go to), rematch_available, startup (GameStartup.message, while the players line up), the referee calls
     penalty_turnover, inbounding and reset, and tutorial_event. During the startup, throw_start
     confirms the starting position or being ready.
@@ -1849,12 +1855,6 @@ async def websocket_game(websocket: WebSocket, room_id: str, player_id: str):
                             events = []
                         for event in events:
                             await broadcast_to_room(room, event)
-                    # if success_throw or success_tackle:
-                    #     # Broadcast updated state
-                    #     await broadcast_to_room(room, {
-                    #         "type": "state_update",
-                    #         # "game_state": room.game_state.serialize_to_broadcast()
-                    #     })
 
             # Binary frames: treat as player input packed as two float16 values (little-endian)
             elif raw.get('type') == 'websocket.receive' and 'bytes' in raw and raw['bytes'] is not None:
@@ -1887,6 +1887,7 @@ def _drop_game_client(room: GameRoom, client_id: str) -> None:
     reconnect the old connection may close later than the new one opens.
     """
     room.client_connections.pop(client_id, None)
+    room.client_state_bytes.pop(client_id, None)
     connection_player_id = room.game_client_player_ids.pop(client_id, None)
     if connection_player_id is not None and connection_player_id not in room.game_client_player_ids.values():
         room.settings_open_by.discard(connection_player_id)
@@ -1894,98 +1895,77 @@ def _drop_game_client(room: GameRoom, client_id: str) -> None:
         room.game_logic.process_action_logic.stop_holding_tackle(room.get_controlled_player_id(connection_player_id))
         player_switch.release_to_connection_player(room, connection_player_id)
 
-async def broadcast_to_room(room: GameRoom, message: dict):
-    """
-    Broadcast message to all game clients in a room; clients that cannot be reached are dropped.
-
-    A `state_update` is sent as a binary frame built from the room's game state (only the type of
-    `message` is read), every other message as JSON.
-    """
-    # If there are no connected clients in this room, skip work early.
-    # This avoids building binary payloads every tick for empty rooms.
-    try:
-        if not getattr(room, 'client_connections', None):
-            return
-    except Exception:
-        # If anything odd happens, fall back to normal behavior.
-        pass
-    # increment per-room broadcast counter (reported by the bandwidth route)
-    room._broadcast_count += 1
-
-    # # log a summary every N broadcasts to avoid spamming the logs
-    # LOG_EVERY = 40
-    # try:
-    #     if message.get('type') == 'state_update' and (getattr(room, '_broadcast_count', 0) % LOG_EVERY == 0):
-    #         gs = message.get('game_state', {}) or {}
-    #         players = gs.get('players', {})
-    #         sample_info = ''
-    #         if players:
-    #             # take first player sample
-    #             try:
-    #                 first = next(iter(players.values()))
-    #                 pos = first.get('position') or first.get('pos') or {}
-    #                 sample_info = f" sample_player_pos=({pos.get('x')},{pos.get('y')})"
-    #             except Exception:
-    #                 sample_info = ''
-    #         # logger.info(f"broadcast state_update room={room.room_id} clients={len(room.client_connections)} count={getattr(room, '_broadcast_count', 0)}{sample_info}")
-    # except Exception:
-    #     logger.exception('Error while logging broadcast summary')
-
-    disconnected = set()
-    # Precompute payload once and send to all clients; track bytes per successful send
-    if message.get('type') == 'state_update':
-        base_bytes = build_binary_state(room.game_state, *live_extras(room.game_state, room.game_logic))
-        for client_id, websocket in list(room.client_connections.items()):
-            # Only the trailing controlled-player index and its throw charge differ per client.
-            connection_player_id = room.game_client_player_ids.get(client_id)
-            controlled_id = room.controlled_player_by_player.get(connection_player_id)
-            controlled_index = room.player_index_by_id.get(controlled_id, 255)
-            throw_charge = room.game_state.throw_charges.get(controlled_id)
-            charge_ticks = min(255, throw_charge.ticks) if throw_charge is not None else 0
-            payload_bytes = base_bytes + struct.pack('<BB', controlled_index, charge_ticks)
-            try:
-                await websocket.send_bytes(payload_bytes)
-                # update counters per successful send
-                try:
-                    room.bytes_sent_total += len(payload_bytes)
-                    room.messages_sent_total += 1
-                    # record recent send for rolling-window stats
-                    try:
-                        room.recent_sends.append((time.time(), len(payload_bytes)))
-                    except Exception:
-                        pass
-                except Exception:
-                    pass
-            except Exception:
-                disconnected.add(client_id)
-    else:
-        # other messages are infrequent; send JSON text and count bytes
+async def _send_to_clients(room: GameRoom, payloads: Dict[str, str | bytes]) -> None:
+    """Send each client its payload (client_id -> text or bytes) and count the traffic; clients that cannot be reached are dropped."""
+    disconnected = []
+    for client_id, payload in payloads.items():
+        websocket = room.client_connections.get(client_id)
+        if websocket is None: # gone while the others were served
+            continue
         try:
-            # prefer compact serialization for non-state messages
-            text_bytes = json.dumps(message, separators=(',', ':'), ensure_ascii=False).encode('utf-8')
+            if isinstance(payload, bytes):
+                size = len(payload)
+                await websocket.send_bytes(payload)
+            else:
+                size = len(payload.encode('utf-8'))
+                await websocket.send_text(payload)
         except Exception:
-            # fallback to simple encoding
-            text_bytes = json.dumps(message).encode('utf-8')
-
-        for client_id, websocket in list(room.client_connections.items()):
-            try:
-                # use send_json for non-state messages to preserve JSON semantics
-                await websocket.send_json(message)
-                # increment counters using compact text bytes length
-                try:
-                    room.bytes_sent_total += len(text_bytes)
-                    room.messages_sent_total += 1
-                    try:
-                        room.recent_sends.append((time.time(), len(text_bytes)))
-                    except Exception:
-                        pass
-                except Exception:
-                    pass
-            except Exception:
-                disconnected.add(client_id)
-
+            disconnected.append(client_id)
+            continue
+        room.bytes_sent_total += size
+        room.messages_sent_total += 1
+        room.recent_sends.append((time.time(), size))
     for client_id in disconnected:
         _drop_game_client(room, client_id)
+
+
+async def broadcast_to_room(room: GameRoom, message: dict):
+    """Broadcast a JSON message to all game clients in a room."""
+    if not room.client_connections:
+        return
+    # reported by the bandwidth route
+    room._broadcast_count += 1
+    text = json.dumps(message, separators=(',', ':'), ensure_ascii=False)
+    await _send_to_clients(room, {client_id: text for client_id in room.client_connections})
+
+
+async def broadcast_state(room: GameRoom):
+    """
+    Send the game clients of a room the state of this tick: the changes, or everything to a client that has none yet.
+
+    After the game is over, a state without changes is only sent once per second.
+    """
+    if not room.client_connections:
+        return
+    changes, has_changed = room.state_encoder.encode(room.game_state, *live_extras(room.game_state, room.game_logic))
+    if changes is None:
+        room.client_state_bytes.clear()
+    room.ticks_without_state += 1
+    is_quiet = room.game_state.is_game_over and not has_changed and room.ticks_without_state < Config.FPS
+    full_frame = None
+    payloads = {}
+    for client_id in room.client_connections:
+        controlled_id = room.controlled_player_by_player.get(room.game_client_player_ids.get(client_id))
+        throw_charge = room.game_state.throw_charges.get(controlled_id)
+        client_bytes = bytes((
+            room.player_index_by_id.get(controlled_id, 255),
+            min(255, throw_charge.ticks) if throw_charge is not None else 0,
+        ))
+        known_bytes = room.client_state_bytes.get(client_id)
+        if known_bytes is None:
+            if full_frame is None:
+                full_frame = room.state_encoder.full_frame()
+            payloads[client_id] = with_client_bytes(full_frame, client_bytes)
+        elif client_bytes != known_bytes:
+            payloads[client_id] = with_client_bytes(changes, client_bytes)
+        elif not is_quiet:
+            payloads[client_id] = changes
+        room.client_state_bytes[client_id] = client_bytes
+    if not is_quiet:
+        room.ticks_without_state = 0
+    if payloads:
+        room._broadcast_count += 1
+        await _send_to_clients(room, payloads)
 
 async def broadcast_human_names(room: GameRoom):
     """Tell the clients who steers whom, if that changed since the last call."""
@@ -2101,7 +2081,7 @@ async def tick_room(room: GameRoom, tick_counter: int, clock_tick: float, clock_
         if startup_message is not None:
             await broadcast_to_room(room, startup_message)
         await broadcast_human_names(room)
-        await broadcast_to_room(room, {"type": "state_update"})
+        await broadcast_state(room)
         return
 
     # Update game logic
@@ -2153,11 +2133,7 @@ async def tick_room(room: GameRoom, tick_counter: int, clock_tick: float, clock_
 
     await broadcast_human_names(room)
 
-    # Broadcast state
-    await broadcast_to_room(room, {
-        "type": "state_update",
-        # "game_state": room.game_state.serialize_to_broadcast()
-    })
+    await broadcast_state(room)
 
 
 async def game_loop_manager():

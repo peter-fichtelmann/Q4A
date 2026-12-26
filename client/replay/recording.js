@@ -1,7 +1,7 @@
 // The recording of a finished game: loads it from the server (game_replay.py has the format) and
 // gives the game state at any moment, also between two ticks.
 
-import { parseBinaryState } from '../js_game-client/network.js';
+import { createStateDecoder, toGameState } from '../js_game-client/state_stream.js';
 import { isHeld } from '../js_game-client/palette.js';
 
 const JUMP_DISTANCE = 2.5; // m between two ticks; further is a teleport, not a run
@@ -19,23 +19,52 @@ export async function loadRecording(roomId) {
 }
 
 /**
+ * Decode the frames, of which each only holds the changes to the one before. Returns a function
+ * giving what is known in frame `index`, in the form that toGameState takes.
+ */
+function decodeFrames(bytes, frameCount) {
+  const decoder = createStateDecoder();
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let entities = null; let rare = null; const times = new Float64Array(frameCount);
+  let at = 0;
+  for (let i = 0; i < frameCount; i++) {
+    const length = view.getUint16(at, true);
+    decoder.read(bytes.subarray(at + 2, at + 2 + length));
+    at += 2 + length;
+    const { known } = decoder;
+    if (!entities) {
+      entities = new Int16Array(frameCount * known.entities.length);
+      rare = new Uint8Array(frameCount * known.rare.length);
+    }
+    entities.set(known.entities, i * known.entities.length);
+    rare.set(known.rare, i * known.rare.length);
+    times[i] = known.time;
+  }
+  const { players, balls, entities: { length: numbers }, rare: { length: rareNumbers } } = decoder.known;
+  return (index) => ({
+    players, balls, time: times[index], client: null,
+    entities: entities.subarray(index * numbers, (index + 1) * numbers),
+    rare: rare.subarray(index * rareNumbers, (index + 1) * rareNumbers),
+  });
+}
+
+/**
  * header: see game_replay.py. State.playersOrder and State.ballsOrder have to be set from
  * header.initial before a state is asked for.
  */
 function createRecording(buffer) {
   const headerLength = new DataView(buffer).getUint32(0, true);
   const header = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 4, headerLength)));
-  const { initial, frame_count: frameCount, frame_size: frameSize } = header;
+  const { initial, frame_count: frameCount } = header;
   const lastFrame = frameCount - 1;
-  const firstByte = 4 + headerLength;
+  const decoded = decodeFrames(new Uint8Array(buffer, 4 + headerLength), frameCount);
   const cache = new Map();
 
   /** The decoded tick `index`; shared, so not to be changed. */
   function frameAt(index) {
     let frame = cache.get(index);
     if (!frame) {
-      const start = firstByte + index * frameSize;
-      frame = parseBinaryState(buffer.slice(start, start + frameSize));
+      frame = toGameState(decoded(index));
       if (cache.size >= MAX_CACHED_FRAMES) cache.clear();
       cache.set(index, frame);
     }

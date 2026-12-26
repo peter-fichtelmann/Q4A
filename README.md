@@ -130,7 +130,7 @@ Game time runs three times as fast as real time (`Config.GAME_TIME_TO_REAL_TIME_
 - **GameState:** holds every entity on the pitch (players, volleyball, dodgeballs, hoops, flag runner) along with attributes such as position, velocity and whether a player is knocked out.
 - **GameLogic:** the server runs the rules and physics on the GameState in each frame (`Config.FPS`, 20 per second by default). It moves players and balls, resolves collisions, beats and scoring, and then writes the updated GameState back.
 - **Player actions (client → server):** each client sends its player's inputs, such as moving, throwing and tackling, over a WebSocket.
-- **State updates (server → clients):** after each frame, the server broadcasts the new state in a compact binary format to every client in the room.
+- **State updates (server → clients):** after each frame, the server sends the changes of the state in a compact binary format to every client in the room (the whole state once, when a client connects).
 - **Render:** each client draws the GameState it receives and predicts the short time until the next one. Every player sees the same game, no matter how many clients are connected.
 
 ### Computer players
@@ -161,7 +161,7 @@ The skill level of a team adds decision noise and aim errors, and changes how of
 | `WS /ws/lobby` | main lobby and room lobby (JSON) |
 | `WS /ws/game/{room_id}/{player_id}` | the running game (binary states and directions, JSON for everything else) |
 
-The message types are listed in the docstrings of the two WebSocket handlers in `main.py`, the binary state format in the docstring of `build_binary_state` in `state_broadcast.py`.
+The message types are listed in the docstrings of the two WebSocket handlers in `main.py`, the binary state format in the docstring of `StateEncoder` in `state_broadcast.py`.
 
 ## Project Structure
 
@@ -212,7 +212,8 @@ The message types are listed in the docstrings of the two WebSocket handlers in 
 	- `i18n/` — languages: `i18n.js` looks up the texts, `de.js` has the German ones
 	- `js_game-client/` — the game client (ES modules)
 		- `main.js` — entry point
-		- `network.js` — WebSocket connection, decoding the binary state
+		- `network.js` — WebSocket connection, applying the server's messages to the state
+		- `state_stream.js` — decoding the binary states (games and replays)
 		- `connection_notice.js` — notice of a lost connection or a game that is gone
 		- `input.js`, `gamepad.js` — keyboard, mouse and joystick; gamepad
 		- `vibration.js` — vibration of phones

@@ -2,15 +2,16 @@
 Recordings of finished games for the replay room (client/replay/), rebuilt from the room logs.
 
 A recording is gzipped: uint32 (little-endian) length of the JSON header, the header, then one frame
-of `frame_size` bytes per tick, each a binary state as in a running game (build_binary_state). As all
-frames have the same size, the client can jump to any of them. The header holds
+per tick, each after its length as uint16. They are the binary states of a running game (StateEncoder in
+state_broadcast.py): a full one first, then only the changes. The client decodes them all at the start,
+so that it can jump to any of them. The header holds
     initial          the fields of the initial_state message that do not change: game_state, players_order,
                      balls_order, looks, config, tick_time_seconds
     names            [{frame, team_names, human_names}], valid from that frame on
     events           [{frame, type, ...}] in order of time. For the timeline: goal and catch (team, score),
                      flag_runner, seekers, overtime (set_score), game_over (score), penalty_turnover (rule).
                      reset, inbounding and delay_of_game_warning are only announced. Referee calls keep the fields sent to the clients.
-    frame_count, frame_size
+    frame_count
 
 The recording ends when the game is over, and the pause after a flag catch, in which nothing moves,
 is cut to CATCH_PAUSE_SECONDS. Logs from before the event records have no names, referee calls or tackles.
@@ -33,15 +34,18 @@ from typing import Dict, Optional
 
 from config import Config
 from room_jsonl_logger import RoomJsonlStateReader
-from state_broadcast import build_binary_state, client_config, tick_time_seconds
+from state_broadcast import StateEncoder, client_config, tick_time_seconds
 
 logger = logging.getLogger('quadball')
 
 LOGS_DIR = Path('game_data') / 'logs'
 REPLAYS_DIR = Path('game_data') / 'replays'
 # Part of the file names: raise it when the format changes, so that older recordings are rebuilt.
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
 CATCH_PAUSE_SECONDS = 2.0  # real seconds
+# Game seconds the clock may be off. The logs have the time in steps of up to 1 s, so without this it would
+# have to be sent with nearly every frame.
+TIME_TOLERANCE = 0.6
 BUILD_TIMEOUT_SECONDS = 300
 EXIT_CODE_NOT_OVER = 3
 ROOM_ID_RE = re.compile(r'[0-9a-f]{8}')
@@ -110,6 +114,7 @@ def build_replay(log_path) -> bytes:
     names: list[dict] = []
     events: list[dict] = []
     frames: list[bytes] = []
+    encoder = StateEncoder(TIME_TOLERANCE)
     extras = {'tackling': (), 'tackled': (), 'stalled_countdown': 0}
     looks: dict = {}
     facts = None
@@ -146,10 +151,10 @@ def build_replay(log_path) -> bytes:
         events.extend({**event, 'frame': frame} for event in _state_events(previous_facts, facts))
 
         if is_kept:
-            data = build_binary_state(state, extras['tackling'], extras['tackled'], extras['stalled_countdown'])
-            if frames and len(data) != len(frames[0]):
-                raise ValueError('The number of players or balls changed during the game')
-            frames.append(data)
+            changes, _ = encoder.encode(state, extras['tackling'], extras['tackled'], extras['stalled_countdown'])
+            if changes is None and frames:
+                raise ValueError('The players or balls changed during the game')
+            frames.append(encoder.full_frame() if changes is None else changes)
         if facts['over']:
             break
 
@@ -159,9 +164,9 @@ def build_replay(log_path) -> bytes:
     initial['looks'] = looks
     header = json.dumps({
         'initial': initial, 'names': names, 'events': events,
-        'frame_count': len(frames), 'frame_size': len(frames[0]),
+        'frame_count': len(frames),
     }, separators=(',', ':')).encode('utf-8')
-    return struct.pack('<I', len(header)) + header + b''.join(frames)
+    return struct.pack('<I', len(header)) + header + b''.join(struct.pack('<H', len(frame)) + frame for frame in frames)
 
 
 # ==================== DELIVERING IT ====================

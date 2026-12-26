@@ -1,9 +1,9 @@
 """
-What the game page is told about a game: the binary state of a tick and the constants it draws with.
+What the game page is told about a game: the binary states of its ticks and the constants it draws with.
 Shared by the running games (main.py) and the replays (game_replay.py).
 """
 import struct
-from typing import Collection
+from typing import Collection, Optional
 
 from config import Config
 from core.game_state import GameState
@@ -35,7 +35,7 @@ def client_config() -> dict:
 
 
 def live_extras(gs: GameState, game_logic) -> tuple[Collection[str], Collection[str], int]:
-    """The arguments of build_binary_state that are not part of the game state: (tackling_ids, tackled_ids, stalled_countdown)."""
+    """The arguments of StateEncoder.encode that are not part of the game state: (tackling_ids, tackled_ids, stalled_countdown)."""
     contact_logic = game_logic.physical_contact_logic
     stalled_countdown = game_logic.volleyball_logic.stalled_volleyball_countdown()
     # the tackles of this tick, unless the match is held (then no tick clears them)
@@ -44,197 +44,243 @@ def live_extras(gs: GameState, game_logic) -> tuple[Collection[str], Collection[
     return contact_logic.tackling_ids, contact_logic.tackled_ids, stalled_countdown
 
 
-def build_binary_state(gs: GameState, tackling_ids: Collection[str], tackled_ids: Collection[str], stalled_countdown: int) -> bytes:
-    """Build a compact binary representation of dynamic entities.
+# Units of the state stream, the same as in client/js_game-client/state_stream.js
+STREAM_VERSION = 10
+POSITION_UNITS = 256        # per m
+FIGURE_VELOCITY_UNITS = 64  # per m per game second, players and flag runner: up to 1.98
+BALL_VELOCITY_UNITS = 28    # balls: up to 4.53, the fastest throw is Config.PLAYER_THROW_VELOCITY
+TIME_UNITS = 1000           # per game second
+TIMER_UNITS = 100           # per game second, of the flag catch pause
 
-    `tackling_ids`, `tackled_ids` and `stalled_countdown` come from the game logic (see live_extras)
-    or, for a replay, from the room log. Written as the state updates of a running game and as the
-    frames of a replay (game_replay.py); decoded by parseBinaryState in network.js.
+# Bits of the first byte of a frame
+FRAME_FULL = 1
+FRAME_RARE = 2
+FRAME_TIME = 4
+FRAME_CLIENT = 8
+# Bits of an entity in a frame with changes
+ENTITY_VELOCITY = 1
+ENTITY_CORRECTION = 2
+ENTITY_POSITION = 4
+ENTITY_FLAGS = 8
 
-    Format (little-endian):
-    - uint8: version (9)
-    - uint8: player_count
-    - uint8: ball_count
-    - float16: game_time
-    - uint8 score team 0, uint8 score team 1
-    - for each player: float16 x, float16 y, float16 vx, float16 vy, uint8 flags
-        flags bit0 = is_knocked_out, bit1 = has_ball, bit2 = dodgeball_immunity, bit3 = is_claiming,
-        bit4 = is tackling an opponent, bit5 = is being tackled (both only for looks)
-    - for each ball: float16 x, float16 y, float16 vx, float16 vy, uint8 holder_flag,
-        uint8 state flags, uint8 possession (0=None, 1=team_0, 2=team_1)
-        state flags bit0 = is_dead, bit1 = in turnover (flies to its receiver, cannot beat; only for looks)
-    - uint8 delay-of-game bin, uint8 volleyball possession
-    - uint8 flag seeker phase flags
-        flags bit0 = flag_runner_on_pitch, bit1 = seeker_on_pitch
-    - float16 flag runner x, y, vx, vy (zeros when there is no flag runner)
-    - uint8 match flags
-        flags bit0 = is_game_live, bit1 = is_game_over, bit2 = is_overtime
-    - uint8 flag_catched_team (0=None, 1=team_0, 2=team_1)
-    - float16 flag_catch_continue_timer (game seconds left of the catch pause)
-    - uint8 set_score (255 = None)
-    - uint8 third_dodgeball_team (0=None, 1=team_0, 2=team_1)
-    - uint8 third dodgeball index into balls_order (255 = None)
-    - uint8 stalled volleyball countdown (whole game seconds left, 0 = no countdown)
+_ENTITY_ROW = struct.Struct('<hhbbB')
+_FULL_HEADER = struct.Struct('<BBBIIH')
+_CORRECTION_TOLERANCE = 1   # position units
 
-    For a running game the caller appends two more uint8 per client: the index of the player that
-    client controls (255 = none) and the ticks charged of that player's throw
-    (0 = not charging; version 9). These trailing bytes are the only per-client
-    part of the payload, so the rest is built once per room per tick.
 
-    Clients must use the `players_order` and `balls_order` arrays sent in the
-    initial_state message to map these items to entity ids.
+def _clamp(value: int, limit: int) -> int:
+    return max(-limit, min(limit, value))
 
-    Note: this uses the struct 'e' format (half-precision). Requires Python
-    3.6+ where 'e' is supported by the `struct` module.
-    """
-    players = list(gs.players.values())
-    balls = list(gs.balls.values())
 
-    buf = bytearray()
-    # header (version 8 adds the stalled volleyball countdown, version 9 the per-client throw charge)
-    buf += struct.pack('<B', 9)
-    buf += struct.pack('<B', len(players))
-    buf += struct.pack('<B', len(balls))
-    buf += struct.pack('<e', float(gs.game_time))
-    # include current score for both teams as two uint8 values
-    try:
-        score_list = getattr(gs, 'score', None)
-        if score_list and len(score_list) >= 2:
-            s0 = int(score_list[0])
-            s1 = int(score_list[1])
-        else:
-            s0 = 0
-            s1 = 0
-    except Exception:
-        s0 = 0
-        s1 = 0
-    buf += struct.pack('<BB', s0, s1)
+def _team_code(team) -> int:
+    """0 = None, 1 = team 0, 2 = team 1."""
+    return 1 if team == 0 else 2 if team == 1 else 0
 
-    # players: x,y,vx,vy + flags
-    for p in players: # TODO: send only updates when changed, also in game-client
-        px = float(getattr(p.position, 'x', 0.0))
-        py = float(getattr(p.position, 'y', 0.0))
-        vx = float(getattr(p.velocity, 'x', 0.0))
-        vy = float(getattr(p.velocity, 'y', 0.0))
-        buf += struct.pack('<eeee', px, py, vx, vy)
-        flags = (1 if getattr(p, 'is_knocked_out', False) else 0) | ((1 if getattr(p, 'has_ball', False) else 0) << 1) | ((1 if getattr(p, 'dodgeball_immunity', False) else 0) << 2) | ((1 if getattr(p, 'is_claiming', False) else 0) << 3)
-        flags |= ((1 if p.id in tackling_ids else 0) << 4) | ((1 if p.id in tackled_ids else 0) << 5)
-        buf += struct.pack('<B', flags)
 
-    # balls: x,y,vx,vy + holder_flag + state flags + possession_team
-    for b in balls:
-        bx = float(getattr(b.position, 'x', 0.0))
-        by = float(getattr(b.position, 'y', 0.0))
-        bvx = float(getattr(b.velocity, 'x', 0.0))
-        bvy = float(getattr(b.velocity, 'y', 0.0))
-        buf += struct.pack('<eeee', bx, by, bvx, bvy)
-        buf += struct.pack('<B', 1 if getattr(b, 'holder_id', None) else 0)
-        buf += struct.pack('<B', (1 if getattr(b, 'is_dead', None) else 0) | ((1 if getattr(b, 'turnover_to_player', None) is not None else 0) << 1))
-        # encode possession team: 0=None, 1=team_0, 2=team_1
-        poss_code = 0
-        try:
-            poss = getattr(b, 'possession_team', None)
-            if poss == 0:
-                poss_code = 1
-            elif poss == 1:
-                poss_code = 2
-        except Exception:
-            poss_code = 0
-        buf += struct.pack('<B', int(poss_code))
+def _delay_bin(gs: GameState) -> int:
+    """How much of the delay of game limit is used up, in eighths (0-7)."""
+    limit = float(gs.delay_of_game_time_limit or 0.0)
+    if limit <= 0.0 or gs.volleyball is None:
+        return 0
+    return max(0, min(7, int(gs.volleyball.delay_of_game_timer / limit * 8.0)))
 
-    # compute and append an 8-bin delay-of-game indicator for volleyball
-    try:
-        # remaining time until delay-of-game limit
-        delay_limit = float(getattr(gs, 'delay_of_game_time_limit', 0.0) or 0.0)
-        volleyball = None
-        # prefer GameState helper if available
-        try:
-            volleyball = gs.volleyball
-        except Exception:
-            volleyball = None
-        v_delay = float(getattr(volleyball, 'delay_of_game_timer', 0.0) or 0.0) if volleyball else 0.0
-        if delay_limit > 0.0:
-            remaining = max(0.0, delay_limit - v_delay)
-            frac = remaining / delay_limit
-            # bin 0 means no significant delay (safe), 7 means near limit
-            bin_index = int((1.0 - frac) * 8.0)
-            if bin_index < 0:
-                bin_index = 0
-            if bin_index > 7:
-                bin_index = 7
-        else:
-            bin_index = 0
-    except Exception:
-        bin_index = 0
 
-    # encode volleyball possession: 0=None, 1=team_0, 2=team_1
-    possession_code = 0
-    try:
-        if volleyball:
-            poss = getattr(volleyball, 'possession_team', None)
-            if poss == 0:
-                possession_code = 1
-            elif poss == 1:
-                possession_code = 2
-    except Exception:
-        pass
-
-    buf += struct.pack('<B', int(bin_index))
-    buf += struct.pack('<B', int(possession_code))
-
-    # flag seeker phase: visibility flags plus the flag runner's kinematics
-    phase_flags = (1 if getattr(gs, 'flag_runner_on_pitch', False) else 0) | ((1 if getattr(gs, 'seeker_on_pitch', False) else 0) << 1)
-    buf += struct.pack('<B', phase_flags)
-    flag_runner = getattr(gs, 'flag_runner', None)
-    if flag_runner is not None:
-        buf += struct.pack(
-            '<eeee',
-            float(flag_runner.position.x),
-            float(flag_runner.position.y),
-            float(flag_runner.velocity.x),
-            float(flag_runner.velocity.y),
-        )
-    else:
-        buf += struct.pack('<eeee', 0.0, 0.0, 0.0, 0.0)
-
-    # flag catch: everything the client needs to render the catch-review popup,
-    # the game over box and the star on the catching team's score.
-    match_flags = (
-        (1 if getattr(gs, 'is_game_live', True) else 0)
-        | ((1 if getattr(gs, 'is_game_over', False) else 0) << 1)
-        | ((1 if getattr(gs, 'is_overtime', False) else 0) << 2)
-    )
-    buf += struct.pack('<B', match_flags)
-    flag_catched_team = getattr(gs, 'flag_catched_team', None)
-    if flag_catched_team == 0:
-        catched_team_code = 1
-    elif flag_catched_team == 1:
-        catched_team_code = 2
-    else:
-        catched_team_code = 0
-    buf += struct.pack('<B', catched_team_code)
-    buf += struct.pack('<e', max(0.0, float(getattr(gs, 'flag_catch_continue_timer', 0.0) or 0.0)))
-    set_score = getattr(gs, 'set_score', None)
-    # 255 stands for "no set score yet"; a real set score is the other team's score at the flag catch plus 3.
-    buf += struct.pack('<B', 255 if set_score is None else min(254, max(0, int(set_score))))
-    # third dodgeball team: lets the client offer the claim action to its beaters
-    third_dodgeball_team = getattr(gs, 'third_dodgeball_team', None) if getattr(gs, 'third_dodgeball', None) is not None else None
-    if third_dodgeball_team == 0:
-        third_dodgeball_team_code = 1
-    elif third_dodgeball_team == 1:
-        third_dodgeball_team_code = 2
-    else:
-        third_dodgeball_team_code = 0
-    buf += struct.pack('<B', third_dodgeball_team_code)
-    # which ball it is, for the claim line drawn to it
-    third_dodgeball_id = getattr(gs, 'third_dodgeball', None)
+def _rare_values(gs: GameState, stalled_countdown: int) -> bytes:
+    """The bytes that seldom change, see StateEncoder."""
     third_dodgeball_index = 255
-    for index, ball in enumerate(balls):
-        if ball.id == third_dodgeball_id:
-            third_dodgeball_index = index
-            break
-    buf += struct.pack('<B', third_dodgeball_index)
-    # stalled volleyball: seconds counted down next to the volleyball of a tackled carrier
-    buf += struct.pack('<B', min(255, stalled_countdown))
+    if gs.third_dodgeball is not None:
+        for index, ball_id in enumerate(gs.balls):
+            if ball_id == gs.third_dodgeball:
+                third_dodgeball_index = index
+                break
+    timer = min(65535, round(max(0.0, float(gs.flag_catch_continue_timer or 0.0)) * TIMER_UNITS))
+    return bytes((
+        min(255, int(gs.score[0])),
+        min(255, int(gs.score[1])),
+        _delay_bin(gs),
+        _team_code(gs.volleyball.possession_team) if gs.volleyball is not None else 0,
+        bool(gs.flag_runner_on_pitch) | bool(gs.seeker_on_pitch) << 1,
+        bool(gs.is_game_live) | bool(gs.is_game_over) << 1 | bool(gs.is_overtime) << 2,
+        _team_code(gs.flag_catched_team),
+        # 255 stands for "no set score yet"; a real set score is the other team's score at the flag catch plus 3.
+        255 if gs.set_score is None else min(254, max(0, int(gs.set_score))),
+        # lets the client offer the claim action to the beaters of that team
+        _team_code(gs.third_dodgeball_team) if gs.third_dodgeball is not None else 0,
+        third_dodgeball_index,
+        min(255, stalled_countdown),
+        timer & 255,
+        timer >> 8,
+    ))
 
-    return bytes(buf)
+
+class StateEncoder:
+    """
+    Turns the states of a game into the binary frames for the clients, one per tick.
+
+    A receiver first needs a full frame; after that the changes are enough, as long as it gets every
+    frame in order. Both sides predict where everything is one tick later, so mostly only new
+    velocities are sent. The decoder is client/js_game-client/state_stream.js.
+
+    Frame (little-endian):
+    - uint8 what it holds: bit0 = full frame, bit1 = rare values, bit2 = game time, bit3 = client bytes
+    - full frame only: uint8 version, uint8 number of players, uint8 number of balls, uint32 and uint32
+      prediction factors of figures and balls, uint16 length of a tick (TIME_UNITS)
+    - rare values, if bit1: in a full frame all 13 bytes, else uint16 with a bit per changed byte, then those bytes.
+        score of team 0, score of team 1; delay-of-game bin (0-7); volleyball possession;
+        phase (bit0 = flag runner on pitch, bit1 = seekers on pitch);
+        match (bit0 = is_game_live, bit1 = is_game_over, bit2 = is_overtime);
+        flag_catched_team; set score (255 = None); third dodgeball team; its index into balls_order (255 = None);
+        stalled volleyball countdown (whole game seconds left, 0 = none);
+        flag catch pause left (2 bytes, TIMER_UNITS). Teams are 0 = None, 1 = team 0, 2 = team 1.
+    - uint32 game time (TIME_UNITS), if bit2. Without it, a tick has passed if the game is live
+    - players, balls, flag runner (always there, zeros without one):
+      full frame: each int16 x, int16 y (POSITION_UNITS), int8 vx, int8 vy (*_VELOCITY_UNITS), uint8 flags.
+      Else first 4 bits per entity (ENTITY_*, the first one in the lower half of a byte), then per entity
+      what they announce: new velocity (2 int8), correction of the predicted position (2 int8) or a new
+      position (2 int16), new flags (uint8)
+        player flags bit0 = is_knocked_out, bit1 = has_ball, bit2 = dodgeball_immunity, bit3 = is_claiming,
+            bit4 = is tackling an opponent, bit5 = is being tackled (both only for looks)
+        ball flags bit0 = held, bit1 = is_dead, bit2 = in turnover (flies to its receiver, cannot beat; only
+            for looks), bits 3-4 = possession team
+    - client bytes, if bit3 (see with_client_bytes): uint8 index of the player the client controls (255 = none),
+      uint8 ticks charged of that player's throw (0 = not charging)
+
+    Prediction: while the game is live, position += (velocity * factor + 32768) >> 16 per tick, with the
+    new velocity. It is off by at most _CORRECTION_TOLERANCE, otherwise a correction is sent.
+
+    Clients must use the `players_order` and `balls_order` arrays sent in the initial_state message to map
+    the entities to ids.
+    """
+
+    def __init__(self, time_tolerance: float = 0.02):
+        """`time_tolerance`: game seconds the predicted game time may be off before it is sent."""
+        tick = tick_time_seconds()
+        self._figure_factor = round(tick * POSITION_UNITS / FIGURE_VELOCITY_UNITS * 65536)
+        self._ball_factor = round(tick * POSITION_UNITS / BALL_VELOCITY_UNITS * 65536)
+        self._tick_time = round(tick * TIME_UNITS)
+        self._time_tolerance = round(time_tolerance * TIME_UNITS)
+        # What a receiver of all frames knows: per entity [x, y, vx, vy, flags], in the units of the stream
+        self._ids: Optional[tuple] = None
+        self._entities: list[list[int]] = []
+        self._rare = b''
+        self._time = 0
+
+    def encode(self, gs: GameState, tackling_ids: Collection[str], tackled_ids: Collection[str],
+               stalled_countdown: int) -> tuple[Optional[bytes], bool]:
+        """
+        Take over the next state; call it once per tick.
+
+        `tackling_ids`, `tackled_ids` and `stalled_countdown` come from the game logic (see live_extras)
+        or, for a replay, from the room log.
+
+        Returns:
+            (the frame with the changes, whether anything changed). The frame is None if everybody needs a
+            full one (full_frame): for the first state, and when players or balls were added or removed.
+        """
+        rare = _rare_values(gs, stalled_countdown)
+        time = round(gs.game_time * TIME_UNITS)
+        entities = self._targets(gs, tackling_ids, tackled_ids)
+        ids = (tuple(gs.players), tuple(gs.balls))
+        if ids != self._ids:
+            self._ids, self._entities, self._rare, self._time = ids, entities, rare, time
+            return None, True
+
+        is_live = gs.is_game_live
+        content = 0
+        head = bytearray()
+        if rare != self._rare:
+            content |= FRAME_RARE
+            changed = [index for index in range(len(rare)) if rare[index] != self._rare[index]]
+            head += sum(1 << index for index in changed).to_bytes(2, 'little')
+            head += bytes([rare[index] for index in changed])
+            self._rare = rare
+        if is_live:
+            self._time += self._tick_time
+        if abs(time - self._time) > self._time_tolerance:
+            content |= FRAME_TIME
+            head += time.to_bytes(4, 'little')
+            self._time = time
+
+        bits = []
+        rows = bytearray()
+        first_ball = len(gs.players)
+        flag_runner = first_ball + len(gs.balls)
+        for index, target in enumerate(entities):
+            factor = (self._ball_factor if first_ball <= index < flag_runner else self._figure_factor) if is_live else 0
+            bits.append(self._encode_entity(self._entities[index], target, factor, rows))
+        if len(bits) % 2:
+            bits.append(0)
+        masks = bytes([low | high << 4 for low, high in zip(bits[::2], bits[1::2])])
+        return bytes((content,)) + head + masks + rows, bool(content or rows or is_live)
+
+    @staticmethod
+    def _encode_entity(known: list[int], target: list[int], factor: int, rows: bytearray) -> int:
+        """Move `known` on to `target` like the receiver does; append what that needs to `rows` and return its bits."""
+        x, y, vx, vy, flags = target
+        bits = 0
+        if vx != known[2] or vy != known[3]:
+            bits = ENTITY_VELOCITY
+            rows += bytes((vx & 255, vy & 255))
+            known[2] = vx
+            known[3] = vy
+        predicted_x = known[0] + (vx * factor + 32768 >> 16)
+        predicted_y = known[1] + (vy * factor + 32768 >> 16)
+        dx = x - predicted_x
+        dy = y - predicted_y
+        if -_CORRECTION_TOLERANCE <= dx <= _CORRECTION_TOLERANCE and -_CORRECTION_TOLERANCE <= dy <= _CORRECTION_TOLERANCE:
+            known[0] = predicted_x
+            known[1] = predicted_y
+        else:
+            if -128 <= dx < 128 and -128 <= dy < 128:
+                bits |= ENTITY_CORRECTION
+                rows += bytes((dx & 255, dy & 255))
+            else:
+                bits |= ENTITY_POSITION
+                rows += struct.pack('<hh', x, y)
+            known[0] = x
+            known[1] = y
+        if flags != known[4]:
+            bits |= ENTITY_FLAGS
+            rows.append(flags)
+            known[4] = flags
+        return bits
+
+    @staticmethod
+    def _targets(gs: GameState, tackling_ids: Collection[str], tackled_ids: Collection[str]) -> list[list[int]]:
+        """[x, y, vx, vy, flags] of players, balls and flag runner in the units of the stream."""
+        def row(entity, velocity_units: int, flags: int) -> list[int]:
+            position, velocity = entity.position, entity.velocity
+            return [
+                _clamp(round(position.x * POSITION_UNITS), 32767), _clamp(round(position.y * POSITION_UNITS), 32767),
+                _clamp(round(velocity.x * velocity_units), 127), _clamp(round(velocity.y * velocity_units), 127), flags,
+            ]
+
+        rows = [
+            row(player, FIGURE_VELOCITY_UNITS,
+                bool(player.is_knocked_out) | bool(player.has_ball) << 1 | bool(player.dodgeball_immunity) << 2
+                | bool(player.is_claiming) << 3 | (player_id in tackling_ids) << 4 | (player_id in tackled_ids) << 5)
+            for player_id, player in gs.players.items()
+        ]
+        rows += [
+            row(ball, BALL_VELOCITY_UNITS,
+                bool(ball.holder_id) | bool(getattr(ball, 'is_dead', False)) << 1
+                | (ball.turnover_to_player is not None) << 2 | _team_code(ball.possession_team) << 3)
+            for ball in gs.balls.values()
+        ]
+        rows.append(row(gs.flag_runner, FIGURE_VELOCITY_UNITS, 0) if gs.flag_runner is not None else [0] * 5)
+        return rows
+
+    def full_frame(self) -> bytes:
+        """The state encoded last, for a receiver without the frames before."""
+        n_balls = len(self._ids[1])
+        return (
+            bytes((FRAME_FULL | FRAME_RARE | FRAME_TIME,))
+            + _FULL_HEADER.pack(STREAM_VERSION, len(self._ids[0]), n_balls, self._figure_factor, self._ball_factor, self._tick_time)
+            + self._rare + self._time.to_bytes(4, 'little')
+            + b''.join(_ENTITY_ROW.pack(*entity) for entity in self._entities)
+        )
+
+
+def with_client_bytes(frame: bytes, client_bytes: bytes) -> bytes:
+    """`frame` with the two bytes for one client (see StateEncoder), everything else is the same for all."""
+    return bytes((frame[0] | FRAME_CLIENT,)) + frame[1:] + client_bytes

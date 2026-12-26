@@ -1,5 +1,5 @@
-// The game WebSocket: decodes what the server sends (JSON messages and binary state updates)
-// into State, and sends movement and throws.
+// The game WebSocket: takes what the server sends (JSON messages and binary state updates) into
+// State, and sends movement and throws.
 
 import { Config } from './config.js';
 import { State } from './state.js';
@@ -18,6 +18,7 @@ import { ensureViewButtons } from './view_buttons.js';
 import { recordState } from './match_replay.js';
 import { handleStartup } from './startup.js';
 import { showConnectionNotice } from './connection_notice.js';
+import { createStateDecoder, toGameState } from './state_stream.js';
 
 // Close code of the server for a room it does not have (WS_CLOSE_ROOM_NOT_FOUND in main.py).
 const ROOM_NOT_FOUND = 4404;
@@ -110,22 +111,13 @@ function openSocket() {
     sendThrowAssist();
     resendSettingsOpen();
   };
+  const decoder = createStateDecoder(); // every connection starts with a full state
   State.gameSocket.onmessage = (event) => {
     try {
       if (event.data instanceof ArrayBuffer) {
-        const parsed = parseBinaryState(event.data);
-        if (parsed) handleMessage({ type: 'state_update', game_state: parsed });
+        if (decoder.read(new Uint8Array(event.data))) handleMessage({ type: 'state_update', game_state: toGameState(decoder.known) });
       } else if (typeof event.data === 'string') {
-        const message = JSON.parse(event.data);
-        handleMessage(message);
-      } else if (event.data instanceof Blob) {
-        const reader = new FileReader();
-        reader.onload = () => {
-          const ab = reader.result;
-          const parsed = parseBinaryState(ab);
-          if (parsed) handleMessage({ type: 'state_update', game_state: parsed });
-        };
-        reader.readAsArrayBuffer(event.data);
+        handleMessage(JSON.parse(event.data));
       }
     } catch (err) {
       console.warn('Error handling websocket message', err);
@@ -373,154 +365,6 @@ export function sendThrowEnd() {
   if (sock && sock.readyState === WebSocket.OPEN) {
     sock.send(JSON.stringify({ type: 'throw_end' }));
   }
-}
-
-/**
- * Decode a binary state update (versions 1 to 9; written by state_broadcast.py, which
- * has to stay in step). Players and balls come in the order of State.playersOrder / ballsOrder.
- * A held ball only says that it is held (holder_id true), not by whom. Returns null when the
- * version is unknown or the data is too short.
- */
-export function parseBinaryState(arrayBuffer) {
-  function halfToFloat(h) {
-    const s = (h & 0x8000) >>> 15;
-    const e = (h & 0x7C00) >>> 10;
-    const f = h & 0x03FF;
-    if (e === 0) { if (f === 0) return s ? -0 : 0; return (s ? -1 : 1) * Math.pow(2, -14) * (f / 1024); }
-    if (e === 31) { if (f === 0) return s ? -Infinity : Infinity; return NaN; }
-    return (s ? -1 : 1) * Math.pow(2, e - 15) * (1 + f / 1024);
-  }
-  try {
-    const dv = new DataView(arrayBuffer);
-    let off = 0;
-    const version = dv.getUint8(off, true); off += 1;
-    if (version < 1 || version > 9) { console.warn('Unknown binary state version', version); return null; }
-    const playerCount = dv.getUint8(off, true); off += 1;
-    const ballCount = dv.getUint8(off, true); off += 1;
-    const gameTimeHalf = dv.getUint16(off, true); off += 2;
-    const gameTime = halfToFloat(gameTimeHalf);
-    const score0 = dv.getUint8(off, true); off += 1;
-    const score1 = dv.getUint8(off, true); off += 1;
-    const score = [score0, score1];
-
-    const players = {};
-    for (let i = 0; i < playerCount; i++) {
-      const xh = dv.getUint16(off, true); off += 2;
-      const yh = dv.getUint16(off, true); off += 2;
-      const vxh = dv.getUint16(off, true); off += 2;
-      const vyh = dv.getUint16(off, true); off += 2;
-      const x = halfToFloat(xh);
-      const y = halfToFloat(yh);
-      const vx = halfToFloat(vxh);
-      const vy = halfToFloat(vyh);
-      const flags = dv.getUint8(off, true); off += 1;
-      const is_knocked_out = !!(flags & 1);
-      const has_ball = !!(flags & 2);
-      const dodgeball_immunity = !!(flags & 4);
-      const is_claiming = !!(flags & 8);
-      const is_tackling = !!(flags & 16);
-      const is_tackled = !!(flags & 32);
-      let id = (State.playersOrder && State.playersOrder[i]) ? State.playersOrder[i] : `p_${i}`;
-      players[id] = { id, position: { x, y }, velocity: { x: vx, y: vy }, is_knocked_out, has_ball, dodgeball_immunity, is_claiming, is_tackling, is_tackled };
-    }
-
-    const balls = {};
-    for (let i = 0; i < ballCount; i++) {
-      const xh = dv.getUint16(off, true); off += 2;
-      const yh = dv.getUint16(off, true); off += 2;
-      const vxh = dv.getUint16(off, true); off += 2;
-      const vyh = dv.getUint16(off, true); off += 2;
-      const x = halfToFloat(xh);
-      const y = halfToFloat(yh);
-      const vx = halfToFloat(vxh);
-      const vy = halfToFloat(vyh);
-      const holder_flag = dv.getUint8(off, true); off += 1;
-      const state_flags = dv.getUint8(off, true); off += 1;
-      let possession_team = null;
-      if (version >= 3) {
-        const poss_code = dv.getUint8(off, true); off += 1;
-        if (poss_code === 1) possession_team = 'team_0';
-        else if (poss_code === 2) possession_team = 'team_1';
-        else possession_team = null;
-      }
-      let id = (State.ballsOrder && State.ballsOrder[i]) ? State.ballsOrder[i] : `b_${i}`;
-      balls[id] = { id, position: { x, y }, velocity: { x: vx, y: vy }, holder_id: holder_flag ? true : null, is_dead: (state_flags & 1) ? true : null, is_in_turnover: !!(state_flags & 2), possession_team };
-    }
-    let delay_bin;
-    let possession_code = 0;
-    if (version >= 2) {
-      delay_bin = dv.getUint8(off, true); off += 1;
-      possession_code = dv.getUint8(off, true); off += 1;
-    }
-    let flag_runner_on_pitch = false;
-    let seeker_on_pitch = false;
-    let flag_runner = null;
-    if (version >= 4) {
-      const phaseFlags = dv.getUint8(off, true); off += 1;
-      flag_runner_on_pitch = !!(phaseFlags & 1);
-      seeker_on_pitch = !!(phaseFlags & 2);
-      const frxh = dv.getUint16(off, true); off += 2;
-      const fryh = dv.getUint16(off, true); off += 2;
-      const frvxh = dv.getUint16(off, true); off += 2;
-      const frvyh = dv.getUint16(off, true); off += 2;
-      flag_runner = {
-        position: { x: halfToFloat(frxh), y: halfToFloat(fryh) },
-        velocity: { x: halfToFloat(frvxh), y: halfToFloat(frvyh) },
-      };
-    }
-    // Flag catch block: drives the catch-review popup, the game over box and the
-    // star the catching team's score carries from then on.
-    let is_game_live = true;
-    let is_game_over = false;
-    let is_overtime = false;
-    let flag_catched_team = null;
-    let flag_catch_continue_timer = 0;
-    let set_score = null;
-    if (version >= 6) {
-      const matchFlags = dv.getUint8(off, true); off += 1;
-      is_game_live = !!(matchFlags & 1);
-      is_game_over = !!(matchFlags & 2);
-      is_overtime = !!(matchFlags & 4);
-      const catchedTeamCode = dv.getUint8(off, true); off += 1;
-      if (catchedTeamCode === 1) flag_catched_team = 0;
-      else if (catchedTeamCode === 2) flag_catched_team = 1;
-      flag_catch_continue_timer = halfToFloat(dv.getUint16(off, true)); off += 2;
-      const setScoreByte = dv.getUint8(off, true); off += 1;
-      if (setScoreByte !== 255) set_score = setScoreByte;
-    }
-    // Third dodgeball team (null = no third dodgeball): drives the claim button.
-    let third_dodgeball_team = null;
-    let third_dodgeball_id = null;
-    if (version >= 7) {
-      const thirdTeamCode = dv.getUint8(off, true); off += 1;
-      if (thirdTeamCode === 1) third_dodgeball_team = 0;
-      else if (thirdTeamCode === 2) third_dodgeball_team = 1;
-      // Which ball is the third dodgeball (255 = none): target of the claim line.
-      const thirdIndex = dv.getUint8(off, true); off += 1;
-      if (thirdIndex !== 255) third_dodgeball_id = (State.ballsOrder && State.ballsOrder[thirdIndex]) || `b_${thirdIndex}`;
-    }
-    // Stalled volleyball countdown (0 = none): whole game seconds before the turnover.
-    let stalled_countdown = 0;
-    if (version >= 8) {
-      stalled_countdown = dv.getUint8(off, true); off += 1;
-    }
-    // Trailing per-client byte: index of the player this client controls (255 = none).
-    let controlled_index;
-    if (version >= 5 && off < dv.byteLength) {
-      controlled_index = dv.getUint8(off, true); off += 1;
-    }
-    // Second per-client byte: ticks charged of the steered player's throw (0 = not charging).
-    let throw_charge_ticks;
-    if (version >= 9 && off < dv.byteLength) {
-      throw_charge_ticks = dv.getUint8(off, true); off += 1;
-    }
-    return {
-      players, balls, game_time: gameTime, score, delay_bin, possession_code,
-      flag_runner, flag_runner_on_pitch, seeker_on_pitch,
-      is_game_live, is_game_over, is_overtime, flag_catched_team,
-      flag_catch_continue_timer, set_score, third_dodgeball_team, third_dodgeball_id, stalled_countdown, controlled_index, throw_charge_ticks,
-    };
-  } catch (err) { console.warn('Failed to parse binary state', err); return null; }
 }
 
 export function returnToLobby() {
