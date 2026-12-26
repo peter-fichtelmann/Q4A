@@ -208,8 +208,6 @@ class GameRoom:
         self.player_switch_enabled: bool = True
         # Tutorial rooms only allow claiming the third dodgeball in the steps that teach it.
         self.claiming_enabled: bool = True
-        # CPU ids handed to the last make_move call, for the jsonl logger.
-        self.last_cpu_driven_ids: List[str] = []
         # Slot layout for room lobby drag/drop. value is player_id or None.
         self.slot_assignments: Dict[str, Optional[str]] = self._build_slot_assignments()
         # Look of the computer player of a slot (see is_valid_appearance), slots without an entry have a
@@ -2140,18 +2138,12 @@ async def tick_room(room: GameRoom, tick_counter: int, clock_tick: float, clock_
         cpu_player_start = time.monotonic()
         # Recomputed every CPU tick so the AI picks up players humans released
         # and lets go of players humans took over.
-        room.last_cpu_driven_ids = room.get_cpu_controlled_player_ids()
         room.computer_player.make_move(
             clock_tick_game * Config.COMPUTER_PLAYER_TICK_RATE,
-            room.last_cpu_driven_ids,
+            room.get_cpu_controlled_player_ids(),
         )
         room.cpu_move_tick_count += 1
         cpu_player_times.append(time.monotonic() - cpu_player_start)
-        try:
-            if room.room_jsonl_logger is not None:
-                room.room_jsonl_logger.log_cpu_move_snapshot(room)
-        except Exception:
-            logger.exception('Failed to log cpu_move snapshot for room=%s', room.room_id)
 
     try:
         if room.room_jsonl_logger is not None:

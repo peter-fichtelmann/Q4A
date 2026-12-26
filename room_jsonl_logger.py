@@ -1,25 +1,35 @@
 """
-Per-room logs in game_data/logs: the game state of every tick (*_state.jsonl), the directions of the
-computer players (*_cpu_moves.jsonl) and their decisions as text (*_computer_player.log).
+Per-room logs in game_data/logs: the game state of every tick (*_state.jsonl.gz) and the decisions of the
+computer players as text (*_computer_player.log).
 
-RoomJsonlLogger writes them, RoomJsonlStateReader rebuilds GameState objects from a state log. The
-first line of a jsonl file is the room metadata. State records are [tick, kind, game_state]: one full
-state, then dynamic attributes only, as sparse deltas with a keyframe every 200 ticks. In between,
-[tick, 3, event] records hold what a replay needs beside the game state, see RoomJsonlLogger.log_event. Entities are
-stored as lists of their attributes in order, and floats in half precision (e.g. game_time in steps
-of 1 s from 1024 s on).
+RoomJsonlLogger writes them, RoomJsonlStateReader rebuilds GameState objects from a state log. The state
+log is gzipped JSON lines (read it with `gzip -dc`); its first line is the room metadata. State records are
+[tick, kind, game_state]: one full state, then dynamic attributes only, as sparse deltas with a keyframe
+every 200 ticks. In between, [tick, 3, event] records hold what a replay needs beside the game state, see
+RoomJsonlLogger.log_event. Entities are stored as lists of their attributes in order, and floats in half
+precision (e.g. game_time in steps of 1 s from 1024 s on), written with as few digits as identify the value.
+
+What the reader can work out itself is not in the records (metadata `log_version` 2):
+- `volleyball` and `dodgeballs`, which are entries of `balls`
+- the `previous_position` of players and balls in a delta, if it is their position in the last record (while
+  the game is not live: their previous position there)
+- records without any change after the game is over
+Older logs are not gzipped, have no `log_version` and hold all of this. They can still be read.
 """
 from __future__ import annotations
 
+import gzip
 import json
 import logging
 import struct
+import zlib
 from dataclasses import fields, is_dataclass
 from collections import deque
 from datetime import datetime
 from enum import Enum
+from operator import attrgetter
 from pathlib import Path
-from typing import Optional, Tuple
+from typing import Optional
 
 from core.entities import Ball, BallType, DodgeBall, FlagRunner, Hoop, Player, PlayerRole, Vector2, VolleyBall
 from core.game_state import GameState
@@ -35,6 +45,8 @@ _STATE_RECORD_KIND_DELTA = 2
 _STATE_RECORD_KIND_EVENT = 3
 _DYNAMIC_KEYFRAME_INTERVAL_TICKS = 200
 _SPARSE_LIST_KEY = '_'
+_LOG_VERSION = 2
+_GZIP_LEVEL = 6
 _OMIT = object()
 
 def _object_field_names(value) -> list[str]:
@@ -73,8 +85,8 @@ def _quantize_int16(value: int) -> int:
     return int(value)
 
 
-def _is_leaf_list_template(value) -> bool:
-    """Whether `value` is a list without nested lists (the reader's twin of RoomJsonlLogger._is_leaf_list)."""
+def _is_leaf_list(value) -> bool:
+    """Whether `value` is a list without nested lists (a vector, an id list, ...); it is logged as a whole."""
     if not isinstance(value, list):
         return False
     return all(not isinstance(item, list) for item in value)
@@ -291,7 +303,7 @@ def _keyframe_template(snapshot, legacy: bool = False):
     back as False/0.0 for bool and float fields, but a nullable int (e.g. possession_team 0) reads as None.
     """
     if isinstance(snapshot, list):
-        if _is_leaf_list_template(snapshot):
+        if _is_leaf_list(snapshot):
             if any(isinstance(item, str) for item in snapshot):
                 return [] # id list
             if snapshot and all(isinstance(item, (int, float)) and not isinstance(item, bool) for item in snapshot):
@@ -362,6 +374,115 @@ def _apply_sparse_snapshot(template, sparse):
         return result
 
     return sparse
+
+
+# Shortest texts of the half precision values written so far (at most 2**16).
+_number_texts: dict[float, str] = {}
+
+
+def _number_text(value: float) -> str:
+    """JSON number with as few digits as still give the same half precision value, e.g. 0.2856 for 0.28564453125."""
+    text = _number_texts.get(value)
+    if text is None:
+        text = json.dumps(value)
+        for digits in range(1, 6):
+            short = float(f'{value:.{digits}g}')
+            if _quantize_float16(short) == value:
+                text = json.dumps(int(short) if short.is_integer() else short)
+                break
+        _number_texts[value] = text
+    return text
+
+
+def _to_json(value) -> str:
+    """Compact JSON of a serialized value (_serialize_value, _sparsify_snapshot): its floats are in half precision."""
+    if isinstance(value, float):
+        return _number_text(value)
+    if isinstance(value, (list, tuple)):
+        return f"[{','.join(map(_to_json, value))}]"
+    if isinstance(value, dict):
+        return f"{{{','.join(f'{json.dumps(key)}:{_to_json(item)}' for key, item in value.items())}}}"
+    return json.dumps(value, ensure_ascii=False)
+
+
+def _sparse_json(entries: list[str]) -> str:
+    """Sparse list of the '[index,item]' texts in `entries`."""
+    return f'{{"{_SPARSE_LIST_KEY}":[{",".join(entries)}]}}'
+
+
+def _attribute_tuple_getter(names: list[str]):
+    """Function returning the attributes `names` (dots allowed) of an object as a tuple, for any number of names."""
+    if len(names) > 1:
+        return attrgetter(*names)
+    if names:
+        get = attrgetter(names[0])
+        return lambda entity: (get(entity),)
+    return lambda entity: ()
+
+
+class _EntityEncoder:
+    """
+    Fast delta records of the entities of one class.
+
+    Reads the dynamic attributes straight from the entity instead of building nested lists, and rounds all
+    its floats to half precision at once. Which attributes are vectors and floats is taken from `example`;
+    everything else goes through _serialize_value.
+    """
+
+    def __init__(self, example):
+        attributes = example.serialize_dynamic_attributes()
+        self.keys = list(attributes)
+        vectors = [(index, key) for index, key in enumerate(attributes) if isinstance(getattr(example, key), Vector2)]
+        # position and previous_position first, delta() relies on it
+        order = {'position': 0, 'previous_position': 1}
+        vectors.sort(key=lambda item: order.get(item[1], 2))
+        numbers = [(index, key) for index, key in enumerate(attributes) if isinstance(attributes[key], float)]
+        used = {index for index, _ in vectors + numbers}
+        others = [(index, key) for index, key in enumerate(attributes) if index not in used]
+        self.has_previous_position = 'previous_position' in attributes
+        # (index in the record, offset in the floats)
+        self.vectors = [(index, 2 * i) for i, (index, _) in enumerate(vectors)]
+        self.numbers = [(index, 2 * len(vectors) + i) for i, (index, _) in enumerate(numbers)]
+        self.others = [index for index, _ in others]
+        self._get_floats = _attribute_tuple_getter(
+            [f'{key}.{axis}' for _, key in vectors for axis in ('x', 'y')] + [key for _, key in numbers])
+        self._get_others = _attribute_tuple_getter([key for _, key in others])
+        self._struct = struct.Struct(f'<{2 * len(vectors) + len(numbers)}e')
+
+    def values(self, entity) -> tuple[tuple, tuple]:
+        """(floats in half precision, other attributes) of an entity, independent of its later changes."""
+        floats = self._get_floats(entity)
+        try:
+            floats = self._struct.unpack(self._struct.pack(*floats))
+        except (struct.error, OverflowError, TypeError): # e.g. None, or too large for half precision
+            floats = tuple(None if value is None else _quantize_float16(value) for value in floats)
+        others = tuple([tuple(value) if type(value) is list else value for value in self._get_others(entity)])
+        return floats, others
+
+    def delta(self, before: tuple[tuple, tuple], now: tuple[tuple, tuple], is_live: bool) -> Optional[str]:
+        """Sparse JSON of what the reader cannot derive from the last record; None if that is nothing."""
+        floats_before, others_before = before
+        floats, others = now
+        entries = []
+        if self.has_previous_position:
+            expected = floats_before[0:2] if is_live else floats_before[2:4]
+            if floats[2:4] != expected:
+                entries.append(f'[{self.vectors[1][0]},[{_to_json(floats[2])},{_to_json(floats[3])}]]')
+        if floats != floats_before:
+            for index, at in self.vectors:
+                if at == 2 and self.has_previous_position:
+                    continue
+                if floats[at] != floats_before[at] or floats[at + 1] != floats_before[at + 1]:
+                    entries.append(f'[{index},[{_to_json(floats[at])},{_to_json(floats[at + 1])}]]')
+            for index, at in self.numbers:
+                if floats[at] != floats_before[at]:
+                    entries.append(f'[{index},{_to_json(floats[at])}]')
+        if others != others_before:
+            for index, value, value_before in zip(self.others, others, others_before):
+                if value != value_before:
+                    entries.append(f'[{index},{_to_json(_serialize_value(value, dynamic_only=True))}]')
+        return _sparse_json(entries) if entries else None
+
 
 def _serialize_for_jsonl(obj, _seen: Optional[set[int]] = None):
     """
@@ -443,14 +564,15 @@ class RoomJsonlLogger:
         self.room_id = room.room_id
         self.enabled = bool(getattr(Config, 'JSONL_LOGGING_ENABLED', True))
         self.state_path: Optional[Path] = None
-        self.cpu_path: Optional[Path] = None
         self.state_file = None
-        self.cpu_file = None
         self._header_written = False
         # last events of _log_replay_events by type, to write them only when they change
         self._last_replay_events: dict[str, dict] = {}
-        self._initial_state_snapshot_written = False
-        self._previous_dynamic_snapshot = None
+        # state of the last record: entity order, values per entity, values of the game state itself
+        self._entity_ids: Optional[tuple] = None
+        self._entity_values: dict[tuple, tuple] = {}
+        self._state_values: dict[str, object] = {}
+        self._encoders: dict[type, _EntityEncoder] = {}
         self._last_dynamic_keyframe_tick = None
         # the room's computer player logs to this child of "computer_player"; its INFO records
         # (move starts and ends with status and reason, strategy choices, ...) go to the room's _computer_player.log
@@ -463,11 +585,7 @@ class RoomJsonlLogger:
             logs_dir.mkdir(parents=True, exist_ok=True)
             base_name = f"room_{room.room_id}_{created_stamp}"
 
-            state_path = logs_dir / f"{base_name}_state.jsonl"
-            cpu_path = logs_dir / f"{base_name}_cpu_moves.jsonl"
-
-            self.state_path = state_path
-            self.cpu_path = cpu_path
+            self.state_path = logs_dir / f"{base_name}_state.jsonl.gz"
 
             handler = logging.FileHandler(logs_dir / f"{base_name}_computer_player.log", encoding='utf-8', delay=True)
             handler.setLevel(logging.INFO)
@@ -494,209 +612,53 @@ class RoomJsonlLogger:
             return value == 0
         return False
 
-    @staticmethod
-    def _is_leaf_list(value) -> bool:
-        """Whether `value` is a list without nested lists (a vector, an id list, ...); it is logged as a whole."""
-        if not isinstance(value, list):
-            return False
-        for item in value:
-            if isinstance(item, list):
-                return False
-        return True
-
     def _is_default_leaf_list(self, value: list) -> bool:
         """Whether a leaf list is empty or only holds None, False and 0."""
         if len(value) == 0:
             return True
         return all(self._is_default_scalar(item) for item in value)
 
-    def _sparsify_snapshot(self, value, omit_defaults: bool):
+    def _sparsify_snapshot(self, value):
         """
-        Sparse form of a whole snapshot: nested lists become {'_': [[index, item], ...]}.
+        Sparse form of a whole snapshot for a keyframe: nested lists become {'_': [[index, item], ...]}.
 
-        With `omit_defaults` (keyframes), None and all-default leaf lists are left out; _OMIT is
-        returned if nothing remains. The reader fills them in again with _keyframe_template.
+        None and all-default leaf lists are left out; _OMIT is returned if nothing remains. The reader
+        fills them in again with _keyframe_template.
         """
         if isinstance(value, list):
-            if self._is_leaf_list(value):
-                if omit_defaults and self._is_default_leaf_list(value):
-                    return _OMIT
-                return value
-
+            if _is_leaf_list(value):
+                return _OMIT if self._is_default_leaf_list(value) else value
             entries = []
             for index, item in enumerate(value):
-                sparse_item = self._sparsify_snapshot(item, omit_defaults=omit_defaults)
-                if sparse_item is _OMIT:
-                    continue
-                entries.append([index, sparse_item])
-
-            if not entries:
-                return _OMIT if omit_defaults else {_SPARSE_LIST_KEY: []}
-            return {_SPARSE_LIST_KEY: entries}
+                sparse_item = self._sparsify_snapshot(item)
+                if sparse_item is not _OMIT:
+                    entries.append([index, sparse_item])
+            return {_SPARSE_LIST_KEY: entries} if entries else _OMIT
 
         # only None: a left out False or 0 could not be told apart from None (e.g. possession_team 0) when reading
-        if omit_defaults and value is None:
-            return _OMIT
-        return value
-
-    def _build_sparse_delta(self, previous, current):
-        """
-        Sparse form of what changed from snapshot `previous` to `current`, _OMIT if nothing did.
-
-        A changed leaf list is written as a whole, and so is a nested list whose length changed.
-        """
-        if isinstance(current, list):
-            if self._is_leaf_list(current):
-                if previous == current:
-                    return _OMIT
-                return current
-
-            if not isinstance(previous, list) or len(previous) != len(current):
-                return self._sparsify_snapshot(current, omit_defaults=False)
-
-            entries = []
-            for index, current_item in enumerate(current):
-                delta_item = self._build_sparse_delta(previous[index], current_item)
-                if delta_item is _OMIT:
-                    continue
-                entries.append([index, delta_item])
-
-            if not entries:
-                return _OMIT
-            return {_SPARSE_LIST_KEY: entries}
-
-        if previous == current:
-            return _OMIT
-        return current
-
-    def _extract_structure(self, value, dynamic_only: bool = False, _type_registry: Optional[dict] = None) -> dict:
-        """Extract the nested structure and build a type registry for all encountered classes."""
-        if _type_registry is None:
-            _type_registry = {}
-        
-        if value is None or isinstance(value, (str, bool, int, float, datetime, Enum)):
-            return None
-
-        # Use dynamic serialization to get the actual structure being logged.
-        if dynamic_only and hasattr(value, 'serialize_dynamic_attributes'):
-            value = value.serialize_dynamic_attributes()
-
-        if isinstance(value, dict):
-            keys = list(value.keys())
-            return {'type': 'dict', 'keys': keys, 'element_structures': [self._extract_structure(value[k], dynamic_only, _type_registry) for k in keys]}
-        if isinstance(value, (list, tuple, set, deque)):
-            # For sequences, just capture the structure of the first element.
-            if value:
-                return {'type': 'sequence', 'element_structure': self._extract_structure(list(value)[0], dynamic_only, _type_registry)}
-            return {'type': 'sequence'}
-        if is_dataclass(value) or hasattr(value, '__dict__'):
-            field_names = _object_field_names(value)
-            class_name = f"{value.__class__.__module__}.{value.__class__.__qualname__}"
-            
-            # Register this type and its fields once.
-            if class_name not in _type_registry:
-                _type_registry[class_name] = {
-                    'fields': field_names,
-                    'field_structures': {k: self._extract_structure(getattr(value, k, None), dynamic_only, _type_registry) for k in field_names}
-                }
-            else:
-                # Ensure nested structures are also registered for already-seen types.
-                for k in field_names:
-                    self._extract_structure(getattr(value, k, None), dynamic_only, _type_registry)
-            
-            return {'type': 'object', 'class': class_name}
-        return None
-    
-    def _build_structure_with_registry(self, value, dynamic_only: bool = False) -> Tuple[dict, dict]:
-        """Build structure map and type registry, returning (structure, type_registry)."""
-        type_registry = {}
-        structure = self._extract_structure(value, dynamic_only, type_registry)
-        return structure, type_registry
-
-    def _collect_ordered_key_schema(self, value, path: str, dynamic_only: bool = False, _schema: Optional[list[dict]] = None, _seen: Optional[set[int]] = None) -> list[dict]:
-        """Collect ordered keys/fields using the same traversal and ordering as _serialize_value."""
-        if _schema is None:
-            _schema = []
-        if _seen is None:
-            _seen = set()
-
-        if value is None or isinstance(value, (str, bool, int, float, datetime, Enum)):
-            return _schema
-
-        if dynamic_only and hasattr(value, 'serialize_dynamic_attributes'):
-            value = value.serialize_dynamic_attributes()
-
-        obj_id = id(value)
-        if obj_id in _seen:
-            return _schema
-
-        if isinstance(value, dict):
-            keys = list(value.keys())
-            _schema.append({'path': path, 'kind': 'dict', 'keys': [str(key) for key in keys]})
-            _seen.add(obj_id)
-            try:
-                for index, key in enumerate(keys):
-                    self._collect_ordered_key_schema(value[key], f"{path}.{index}", dynamic_only=dynamic_only, _schema=_schema, _seen=_seen)
-            finally:
-                _seen.discard(obj_id)
-            return _schema
-
-        if isinstance(value, (list, tuple, set, deque)):
-            _schema.append({'path': path, 'kind': 'sequence'})
-            _seen.add(obj_id)
-            try:
-                for index, item in enumerate(value):
-                    self._collect_ordered_key_schema(item, f"{path}.{index}", dynamic_only=dynamic_only, _schema=_schema, _seen=_seen)
-            finally:
-                _seen.discard(obj_id)
-            return _schema
-
-        if is_dataclass(value) or hasattr(value, '__dict__'):
-            field_names = _object_field_names(value)
-
-            _schema.append({
-                'path': path,
-                'kind': 'object',
-                'name': f"{value.__class__.__module__}.{value.__class__.__qualname__}",
-                'keys': field_names,
-            })
-            _seen.add(obj_id)
-            try:
-                for key in field_names:
-                    self._collect_ordered_key_schema(getattr(value, key, None), f"{path}.{key}", dynamic_only=dynamic_only, _schema=_schema, _seen=_seen)
-            finally:
-                _seen.discard(obj_id)
-
-        return _schema
+        return _OMIT if value is None else value
 
     def _ensure_header_written(self, room) -> None:
         """
-        Write the room metadata as first line of both jsonl files, once.
+        Open the state log and write the room metadata as its first line, once.
 
-        Done with the first record, when all players are in the game state: the metadata describes the
-        attribute order of the lists in the records (the reader takes the GameState field order from it).
+        Done with the first record, when all players are in the game state: the metadata names the
+        attributes of the lists in the records (the reader takes the GameState field order from it).
         """
         if self._header_written or not self.enabled:
             return
         try:
-            self.state_file = self.state_path.open('a', encoding='utf-8', buffering=1024 * 1024)
-            self.cpu_file = self.cpu_path.open('a', encoding='utf-8', buffering=1024 * 1024)
+            self.state_file = gzip.open(self.state_path, 'ab', compresslevel=_GZIP_LEVEL)
         except OSError:
-            logger.exception('Failed to open the logs of room=%s', self.room_id)
+            logger.exception('Failed to open the state log of room=%s', self.room_id)
             self.enabled = False
             self.close()
             return
 
-        # Build snapshots and extract structures with type registry before writing metadata.
-        _ = _serialize_value(room.game_state, dynamic_only=False)
-        _ = _serialize_value(room.game_state, dynamic_only=True)
-        full_structure, full_type_registry = self._build_structure_with_registry(room.game_state, dynamic_only=False)
-        dynamic_structure, dynamic_type_registry = self._build_structure_with_registry(room.game_state, dynamic_only=True)
-        full_ordered_key_schema = self._collect_ordered_key_schema(room.game_state, 'game_state', dynamic_only=False)
-        dynamic_ordered_key_schema = self._collect_ordered_key_schema(room.game_state, 'game_state', dynamic_only=True)
-
+        gs = room.game_state
         metadata = {
             'event': 'room_metadata',
+            'log_version': _LOG_VERSION,
             'room_id': room.room_id,
             'created_at': room.created_at,
             'creator_id': room.creator_id,
@@ -720,29 +682,24 @@ class RoomJsonlLogger:
             'dynamic_keyframe_interval_ticks': _DYNAMIC_KEYFRAME_INTERVAL_TICKS,
             'dynamic_sparse_list_key': _SPARSE_LIST_KEY,
             'dynamic_keyframe_omits': 'null', # older logs also omitted false and 0
-            'game_state_structure': full_structure,
-            'game_state_types': full_type_registry,
-            'game_state_ordered_key_schema': full_ordered_key_schema,
-            'game_state_dynamic_structure': dynamic_structure,
-            'game_state_dynamic_types': dynamic_type_registry,
-            'game_state_dynamic_ordered_key_schema': dynamic_ordered_key_schema,
-            'cpu_move_record_keys': ['cpu_move_tick', 'game_time', 'cpu_moves'],
-            'cpu_move_keys': ['player_id', 'direction_x', 'direction_y'],
+            'game_state_types': {'core.game_state.GameState': {'fields': _object_field_names(gs)}},
+            # attributes of the lists in keyframes and deltas
+            'dynamic_keys': {
+                'game_state': list(gs.serialize_dynamic_attributes()),
+                **{type(entity).__name__: list(entity.serialize_dynamic_attributes()) for _, _, entity in self._entities(gs)},
+            },
         }
-        self._write_line(self.state_file, metadata)
-        self._write_line(self.cpu_file, metadata)
+        self._write_line(json.dumps(_serialize_for_jsonl(metadata), separators=(',', ':'), ensure_ascii=False))
         self._header_written = True
 
-    def _write_line(self, file_obj, payload: dict) -> None:
-        """Write a dict or list as one JSON line (buffered). Errors are logged, not raised."""
-        if not self.enabled or file_obj is None:
+    def _write_line(self, text: str) -> None:
+        """Write one line of JSON (buffered). Errors are logged, not raised."""
+        if not self.enabled or self.state_file is None:
             return
-        compact_payload = _serialize_for_jsonl(payload)
         try:
-            file_obj.write(json.dumps(compact_payload, separators=(',', ':'), ensure_ascii=False))
-            file_obj.write('\n')
+            self.state_file.write(f'{text}\n'.encode('utf-8'))
         except Exception:
-            logger.exception('Failed to write JSONL payload for room=%s', self.room_id)
+            logger.exception('Failed to write to the state log of room=%s', self.room_id)
 
     def log_event(self, room, event: dict) -> None:
         """
@@ -754,7 +711,8 @@ class RoomJsonlLogger:
         if not self.enabled:
             return
         self._ensure_header_written(room)
-        self._write_line(self.state_file, [room.game_tick_count, _STATE_RECORD_KIND_EVENT, event])
+        payload = _serialize_for_jsonl([room.game_tick_count, _STATE_RECORD_KIND_EVENT, event])
+        self._write_line(json.dumps(payload, separators=(',', ':'), ensure_ascii=False))
 
     def _log_replay_events(self, room) -> None:
         """
@@ -773,95 +731,117 @@ class RoomJsonlLogger:
     def flush(self) -> None:
         """Bring the state log on disk up to date, for reading it while the room still exists."""
         if self.state_file is not None:
-            self.state_file.flush()
+            self.state_file.flush() # with a sync flush of the compressor, so that all lines so far can be read
+
+    @staticmethod
+    def _entities(gs: GameState) -> list[tuple[str, str, object]]:
+        """(GameState attribute, id, entity) of everything with dynamic attributes of its own, each entity once."""
+        entities = [('players', player_id, player) for player_id, player in gs.players.items()]
+        entities += [('balls', ball_id, ball) for ball_id, ball in gs.balls.items()]
+        if gs.flag_runner is not None:
+            entities.append(('flag_runner', gs.flag_runner.id, gs.flag_runner))
+        return entities
+
+    def _encoder(self, entity) -> _EntityEncoder:
+        encoder = self._encoders.get(type(entity))
+        if encoder is None:
+            encoder = self._encoders[type(entity)] = _EntityEncoder(entity)
+        return encoder
+
+    @staticmethod
+    def _own_values(attributes: dict) -> dict:
+        """Serialized dynamic attributes of the game state itself, without the entities (see _entities)."""
+        return {
+            key: _serialize_value(value, dynamic_only=True) for key, value in attributes.items()
+            if key not in ('players', 'balls', 'volleyball', 'dodgeballs', 'flag_runner')
+        }
+
+    @staticmethod
+    def _full_record(gs: GameState) -> str:
+        """JSON of all attributes of the game state; the distances are left out, the reader skips them."""
+        return _to_json([
+            None if name.startswith('squared_distances_') else _serialize_value(getattr(gs, name, None))
+            for name in _object_field_names(gs)
+        ])
+
+    def _keyframe_record(self, attributes: dict) -> str:
+        """JSON of all dynamic attributes, without the defaults and the second copies of the balls."""
+        sparse = self._sparsify_snapshot([
+            None if key in ('volleyball', 'dodgeballs') else _serialize_value(value, dynamic_only=True)
+            for key, value in attributes.items()
+        ])
+        return _to_json({_SPARSE_LIST_KEY: []} if sparse is _OMIT else sparse)
+
+    def _delta_entries(self, gs: GameState, attributes: dict, entities: list, entity_values: dict, state_values: dict) -> list[str]:
+        """The '[index,item]' texts of the changes since the last record, in the order of the attributes."""
+        changes: dict[str, list[str]] = {'players': [], 'balls': [], 'flag_runner': []}
+        positions = {'players': 0, 'balls': 0}
+        for kind, entity_id, entity in entities:
+            key = (kind, entity_id)
+            delta = self._encoder(entity).delta(self._entity_values[key], entity_values[key], gs.is_game_live)
+            if kind == 'flag_runner':
+                if delta is not None:
+                    changes[kind].append(delta)
+                continue
+            if delta is not None:
+                changes[kind].append(f'[{positions[kind]},{delta}]')
+            positions[kind] += 1
+
+        entries = []
+        for index, key in enumerate(attributes):
+            if key in state_values:
+                if state_values[key] != self._state_values[key]:
+                    entries.append(f'[{index},{_to_json(state_values[key])}]')
+            elif changes.get(key):
+                item = changes[key][0] if key == 'flag_runner' else _sparse_json(changes[key])
+                entries.append(f'[{index},{item}]')
+        return entries
 
     def log_game_state_snapshot(self, room) -> None:
         """
         Append the state record of the current tick; the game loop calls it once per tick.
 
         The first record is the full state, later ones hold the dynamic attributes: a delta to the
-        previous tick, or a keyframe every _DYNAMIC_KEYFRAME_INTERVAL_TICKS ticks.
+        last record, or a keyframe every _DYNAMIC_KEYFRAME_INTERVAL_TICKS ticks. A new full state is
+        written if players or balls were added or removed. After the game is over, ticks without a
+        change are not logged.
         """
         if not self.enabled:
             return
         self._ensure_header_written(room)
         self._log_replay_events(room)
-        if not self._initial_state_snapshot_written:
-            game_state_payload = _serialize_value(room.game_state, dynamic_only=False)
-            self._initial_state_snapshot_written = True
-            dynamic_snapshot = _serialize_value(room.game_state, dynamic_only=True)
-            self._previous_dynamic_snapshot = dynamic_snapshot
-            self._last_dynamic_keyframe_tick = int(_serialize_for_jsonl(room.game_tick_count))
-            payload = [
-                _serialize_for_jsonl(room.game_tick_count),
-                _STATE_RECORD_KIND_FULL,
-                game_state_payload,
-            ]
-        else:
-            tick = int(_serialize_for_jsonl(room.game_tick_count))
-            dynamic_snapshot = _serialize_value(room.game_state, dynamic_only=True)
+        gs = room.game_state
+        tick = int(room.game_tick_count)
+        attributes = gs.serialize_dynamic_attributes()
+        entities = self._entities(gs)
+        entity_ids = tuple([(kind, entity_id) for kind, entity_id, _ in entities])
+        entity_values = {(kind, entity_id): self._encoder(entity).values(entity) for kind, entity_id, entity in entities}
+        state_values = self._own_values(attributes)
 
+        is_keyframe = False
+        if entity_ids != self._entity_ids:
+            kind, record = _STATE_RECORD_KIND_FULL, self._full_record(gs)
+            self._last_dynamic_keyframe_tick = tick
+        else:
+            entries = self._delta_entries(gs, attributes, entities, entity_values, state_values)
+            if not entries and gs.is_game_over:
+                return
             # Prefer stable interval boundaries (e.g. 200, 400, 600, ...) and
             # fall back to elapsed-distance emission if boundaries are skipped.
-            is_interval_boundary = (tick > 0 and tick % _DYNAMIC_KEYFRAME_INTERVAL_TICKS == 0)
-            should_emit_keyframe = (
-                self._last_dynamic_keyframe_tick is None
-                or (
-                    is_interval_boundary
-                    and tick != self._last_dynamic_keyframe_tick
-                )
+            is_keyframe = tick != self._last_dynamic_keyframe_tick and (
+                tick % _DYNAMIC_KEYFRAME_INTERVAL_TICKS == 0
                 or tick - self._last_dynamic_keyframe_tick >= _DYNAMIC_KEYFRAME_INTERVAL_TICKS
             )
-
-            if should_emit_keyframe:
-                sparse_payload = self._sparsify_snapshot(dynamic_snapshot, omit_defaults=True)
-                if sparse_payload is _OMIT:
-                    sparse_payload = {_SPARSE_LIST_KEY: []}
-                payload = [
-                    tick,
-                    _STATE_RECORD_KIND_KEYFRAME,
-                    sparse_payload,
-                ]
+            if is_keyframe:
+                kind, record = _STATE_RECORD_KIND_KEYFRAME, self._keyframe_record(attributes)
                 self._last_dynamic_keyframe_tick = tick
             else:
-                delta_payload = self._build_sparse_delta(self._previous_dynamic_snapshot, dynamic_snapshot)
-                if delta_payload is _OMIT:
-                    delta_payload = {_SPARSE_LIST_KEY: []}
-                payload = [
-                    tick,
-                    _STATE_RECORD_KIND_DELTA,
-                    delta_payload,
-                ]
+                kind, record = _STATE_RECORD_KIND_DELTA, _sparse_json(entries)
 
-            self._previous_dynamic_snapshot = dynamic_snapshot
-
-        self._write_line(self.state_file, payload)
-
-    def log_cpu_move_snapshot(self, room) -> None:
-        """Append [cpu move count, game time, [[player id, direction x, direction y], ...]], called after each make_move."""
-        if not self.enabled:
-            return
-        self._ensure_header_written(room)
-        cpu_moves = []
-        # The players the AI actually drove on the last move — this follows player
-        # switches, unlike `cpu_player_ids` (the fixed set spawned at game start).
-        driven_ids = getattr(room, 'last_cpu_driven_ids', None) or room.cpu_player_ids
-        for cpu_player_id in driven_ids:
-            player = room.game_state.get_player(cpu_player_id)
-            if player is None:
-                continue
-            cpu_moves.append([
-                cpu_player_id,
-                _serialize_for_jsonl(getattr(getattr(player, 'direction', None), 'x', 0.0)),
-                _serialize_for_jsonl(getattr(getattr(player, 'direction', None), 'y', 0.0)),
-            ])
-
-        payload = [
-            _serialize_for_jsonl(room.cpu_move_tick_count),
-            _serialize_for_jsonl(room.game_state.game_time),
-            cpu_moves,
-        ]
-        self._write_line(self.cpu_file, payload)
+        self._entity_ids, self._entity_values, self._state_values = entity_ids, entity_values, state_values
+        self._write_line(f'[{tick},{kind},{record}]')
+        if is_keyframe:
+            self.flush() # what a crash can lose
 
     def close(self) -> None:
         """Flush and close the log files and detach the computer player log handler; can be called twice."""
@@ -871,12 +851,6 @@ class RoomJsonlLogger:
             except Exception:
                 pass
             self.state_file = None
-        if self.cpu_file is not None:
-            try:
-                self.cpu_file.close()
-            except Exception:
-                pass
-            self.cpu_file = None
         if self.computer_player_log_handler is not None:
             logging.getLogger(self.computer_player_logger_name).removeHandler(self.computer_player_log_handler)
             self.computer_player_log_handler.close()
@@ -889,7 +863,7 @@ class RoomJsonlLogger:
 
 
 class RoomJsonlStateReader:
-    """Read a room state.jsonl file and reconstruct GameState snapshots."""
+    """Read a state log (*_state.jsonl.gz, or *_state.jsonl of older games) and reconstruct GameState snapshots."""
 
     def __init__(self, state_file_path):
         self.state_file_path = Path(state_file_path)
@@ -897,20 +871,65 @@ class RoomJsonlStateReader:
         # (tick, event) of the event records passed so far, see RoomJsonlLogger.log_event
         self.events: list[tuple[int, dict]] = []
 
+    def _iter_lines(self):
+        """The lines of the log. A gzipped one may be cut off, by a crash or because the game is still running."""
+        if self.state_file_path.suffix != '.gz':
+            with self.state_file_path.open('r', encoding='utf-8') as handle:
+                yield from handle
+            return
+        rest = b''
+        with self.state_file_path.open('rb') as handle:
+            decompressor = zlib.decompressobj(wbits=31)
+            while chunk := handle.read(1 << 16):
+                *lines, rest = (rest + decompressor.decompress(chunk)).split(b'\n')
+                for line in lines:
+                    yield line.decode('utf-8')
+
     def _iter_records(self):
         """Yield (tick, kind, payload) of the state records; the room metadata goes to self.metadata."""
-        with self.state_file_path.open('r', encoding='utf-8') as handle:
-            for line in handle:
-                stripped_line = line.strip()
-                if not stripped_line:
-                    continue
-                record = json.loads(stripped_line)
-                if isinstance(record, dict) and record.get('event') == 'room_metadata':
-                    self.metadata = record
-                    continue
-                if not isinstance(record, list) or len(record) < 3:
-                    continue
-                yield int(record[0]), int(record[1]), record[2]
+        for line in self._iter_lines():
+            stripped_line = line.strip()
+            if not stripped_line:
+                continue
+            record = json.loads(stripped_line)
+            if isinstance(record, dict) and record.get('event') == 'room_metadata':
+                self.metadata = record
+                continue
+            if not isinstance(record, list) or len(record) < 3:
+                continue
+            yield int(record[0]), int(record[1]), record[2]
+
+    @staticmethod
+    def _complete_snapshot(state: GameState, before: Optional[list], delta: Optional[dict], snapshot: list) -> list:
+        """
+        `snapshot` with what the logger leaves out since log version 2 (see the module docstring).
+
+        `before` is the snapshot of the last record and `delta` the record of this one, both None for a
+        keyframe, which has the previous positions.
+        """
+        attributes = state.serialize_dynamic_attributes()
+        index_of = {key: index for index, key in enumerate(attributes)}
+        snapshot = list(snapshot)
+        if delta is not None:
+            is_live = snapshot[index_of['is_game_live']]
+            changes = dict(delta[_SPARSE_LIST_KEY])
+            for kind in ('players', 'balls'):
+                kind_index = index_of[kind]
+                changed = dict(changes[kind_index][_SPARSE_LIST_KEY]) if kind_index in changes else {}
+                rows = list(snapshot[kind_index])
+                for row, entity in enumerate(attributes[kind].values()):
+                    keys = list(entity.serialize_dynamic_attributes())
+                    position, previous = keys.index('position'), keys.index('previous_position')
+                    if row in changed and any(index == previous for index, _ in changed[row][_SPARSE_LIST_KEY]):
+                        continue
+                    rows[row] = list(rows[row])
+                    rows[row][previous] = before[kind_index][row][position if is_live else previous]
+                snapshot[kind_index] = rows
+        balls = snapshot[index_of['balls']]
+        ball_index = {ball_id: index for index, ball_id in enumerate(state.balls)}
+        snapshot[index_of['volleyball']] = balls[ball_index[state.volleyball.id]] if state.volleyball is not None else None
+        snapshot[index_of['dodgeballs']] = [balls[ball_index[ball.id]] for ball in state.dodgeballs]
+        return snapshot
 
     def _game_state_field_names(self) -> list[str]:
         """GameState field order of the full record: the one in the header, else the current dataclass."""
@@ -1060,6 +1079,7 @@ class RoomJsonlStateReader:
             if record_kind == _STATE_RECORD_KIND_EVENT:
                 self.events.append((record_tick, payload))
                 continue
+            is_slim = (self.metadata or {}).get('log_version', 1) >= 2
             if record_kind == _STATE_RECORD_KIND_FULL:
                 state = self._decode_game_state_full_payload(payload)
                 snapshot = _serialize_value(state, dynamic_only=True)
@@ -1068,8 +1088,13 @@ class RoomJsonlStateReader:
             elif record_kind == _STATE_RECORD_KIND_KEYFRAME:
                 legacy = (self.metadata or {}).get('dynamic_keyframe_omits') != 'null'
                 snapshot = _apply_sparse_snapshot(_keyframe_template(snapshot, legacy), payload)
+                if is_slim:
+                    snapshot = self._complete_snapshot(state, None, None, snapshot)
             elif record_kind == _STATE_RECORD_KIND_DELTA:
-                snapshot = _apply_sparse_snapshot(snapshot, payload)
+                before = snapshot
+                snapshot = _apply_sparse_snapshot(before, payload)
+                if is_slim:
+                    snapshot = self._complete_snapshot(state, before, payload, snapshot)
             else:
                 continue
             yield record_tick, state, snapshot

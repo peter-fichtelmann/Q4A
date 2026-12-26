@@ -2,7 +2,7 @@
 
     python tools/replay_viewer.py [state.jsonl] [--start TICK]
 
-Without a file the newest *_state.jsonl in game_data/logs is used. Keys:
+Without a file the newest state log in game_data/logs is used. Keys:
     space play/pause   r reverse direction   left/right step 1 tick (shift: 20)
     up/down speed (x0.25 to x16, also the speed slider)   [ / ] jump 10 game s   home/end start/end   g jump to tick (type, enter)
     click or drag the slider to scrub.
@@ -34,9 +34,9 @@ ROLE_MARKERS = {'KEEPER': 's', 'CHASER': 'o', 'BEATER': '^', 'SEEKER': 'D'}
 
 def latest_state_log() -> Path:
     """The state log modified last, without empty ones; exits if there is none."""
-    logs = [p for p in (ROOT / 'game_data' / 'logs').glob('*_state.jsonl') if p.stat().st_size > 0]
+    logs = [p for p in (ROOT / 'game_data' / 'logs').glob('*_state.jsonl*') if p.stat().st_size > 0]
     if not logs:
-        raise SystemExit('no state.jsonl found in game_data/logs')
+        raise SystemExit('no state log found in game_data/logs')
     return max(logs, key=lambda p: p.stat().st_mtime)
 
 

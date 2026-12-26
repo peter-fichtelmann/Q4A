@@ -18,8 +18,9 @@ logger = logging.getLogger('quadball')
 ROOM_ABANDON_GRACE_SECONDS = 5 * 60
 TUTORIAL_ABANDON_GRACE_SECONDS = 30
 
-# Files of the games of this server only: a log file of a room, or the recording made of it.
-_GAME_FILE_RE = re.compile(r'(room_([0-9a-f]{8})_\d{8}T\d{6})_(state\.jsonl|cpu_moves\.jsonl|computer_player\.log|replay_v\d+\.bin\.gz)')
+# Files of the games of this server only: a log file of a room (older games: state logs that are not zipped,
+# and cpu_moves), or the recording made of it.
+_GAME_FILE_RE = re.compile(r'(room_([0-9a-f]{8})_\d{8}T\d{6})_(state\.jsonl(?:\.gz)?|cpu_moves\.jsonl|computer_player\.log|replay_v\d+\.bin\.gz)')
 # Games of the last day stay in any case: another server may be running them, or somebody still wants the replay.
 _MIN_AGE_SECONDS = 24 * 60 * 60
 

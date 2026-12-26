@@ -168,8 +168,9 @@ def build_replay(log_path) -> bytes:
 
 def _find_log(room_id: str) -> Optional[Path]:
     """The latest state log of a room."""
-    # the time stamp in the names sorts by time
-    return max(LOGS_DIR.glob(f'room_{room_id}_*_state.jsonl'), key=lambda path: path.name, default=None)
+    # the time stamp in the names sorts by time; the logs of older games are not zipped
+    logs = [path for name in ('state.jsonl', 'state.jsonl.gz') for path in LOGS_DIR.glob(f'room_{room_id}_*_{name}')]
+    return max(logs, key=lambda path: path.name, default=None)
 
 
 def _build_file(log_path: Path, replay_path: Path) -> None:
@@ -207,7 +208,7 @@ async def get_replay_file(room_id: str, log_path: Optional[Path] = None) -> Path
         log_path = await asyncio.to_thread(_find_log, room_id)
     if log_path is None:
         raise ReplayError('replay_not_found', 404)
-    name = log_path.name.removesuffix('_state.jsonl')
+    name = log_path.name.removesuffix('.gz').removesuffix('_state.jsonl')
     replay_path = REPLAYS_DIR / f'{name}_replay_v{FORMAT_VERSION}.bin.gz'
     if _build_lock is None:
         _build_lock = asyncio.Lock()
