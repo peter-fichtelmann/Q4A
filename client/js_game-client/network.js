@@ -13,7 +13,7 @@ import { ensureSettingsButton, applyPauseState, sendThrowAssist } from './settin
 import { handlePenaltyTurnover, handleInbounding, handleReset } from './penalty_announcements.js';
 import { applySavedViewMode } from './view.js';
 import { ensureViewButtons } from './view_buttons.js';
-import { recordState } from './catch_replay.js';
+import { recordState } from './match_replay.js';
 import { handleStartup } from './startup.js';
 
 function getNowMs() {

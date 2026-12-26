@@ -1,8 +1,9 @@
-// Slow motion picture of a flag catch: a recorded stretch of play, drawn in 3D from the height
-// and distance of the broadcast camera, zoomed in on the seeker who caught and the flag runner.
+// Slow motion picture of a flag catch or goal: a recorded stretch of play, drawn in 3D from the
+// height and distance of the broadcast camera, zoomed in on the seeker who caught and the flag
+// runner, or on the volleyball and the hoop it goes through.
 //
 // It has a scene of its own on its own canvas, so it also works on top of the top-down view and
-// leaves the live broadcast picture alone. catch_replay.js records the play, runs the clock and
+// leaves the live broadcast picture alone. match_replay.js records the play, runs the clock and
 // loads this module (and three.js with it) on demand.
 
 import * as THREE from './three.js';
@@ -17,16 +18,29 @@ import { defaultElevation } from './camera.js';
 
 // --- Tuning -------------------------------------------------------------------------------
 const CAMERA_DISTANCE = 42;     // m from the pair, about as far as the live camera is: a zoom, not a close-up
-const LOOK_HEIGHT = 0.95;       // m above the grass
-const TIGHT_HALF_HEIGHT = 1.35; // m, half the picture's height with the two in contact ...
-const WIDE_HALF_HEIGHT = 5;     // m, ... and at most while they are still apart
-const MARGIN_SIDE = 1.3;        // m kept free beside the two
-const MARGIN_ABOVE = 1.15;      // m kept free above and below
+// In m; the pair is seeker and flag runner, or ball and hoop.
+const FRAMING = {
+  catch: {
+    lookHeight: 0.95,           // above the grass
+    tight: 1.35,                // half the picture's height with the two in contact ...
+    wide: 5,                    // ... and at most while they are still apart
+    marginSide: 1.3,            // kept free beside the two
+    marginAbove: 1.15,          // kept free above and below
+  },
+  goal: { lookHeight: 1.35, tight: 2.1, wide: 6, marginSide: 2, marginAbove: 1.9 },
+};
+const HOOP_REACH = 14;          // m from the ball toward the hoop that are shown at most: a far shot stays large
 const CAMERA_RATE = 5;          // 1/s of play, how quickly the camera follows and zooms
 const VIEW_SECONDS = 0.4;       // s before the catch that decide on the side it is seen from
+const GOAL_VIEW_SECONDS = 0.8;  // the same before a goal
 // Degrees the camera may stand away from the exact side view for a free sight, and what that
 // costs; 180 is the opposite sideline. Somebody right in front of the two costs about 1.5.
 const TURN_OPTIONS = [[0, 0], [20, 0.2], [-20, 0.2], [40, 0.4], [-40, 0.4], [180, 0.5], [160, 0.7], [-160, 0.7]];
+// The same for a goal, as turns away from the near sideline. From exactly there the ring is seen
+// edge on, so the camera always stands at an angle to it.
+const GOAL_TURNS = [[45, 0], [-45, 0], [30, 0.2], [-30, 0.2], [60, 0.2], [-60, 0.2],
+  [135, 0.5], [-135, 0.5], [150, 0.7], [-150, 0.7]];
+const GOAL_FRONT_COST = 0.1;    // rather from where the ball comes out of the ring, toward the camera
 const LEAD_IN_STEP = 1 / 30;    // s, steps of the part that is played unseen
 const JUMP_DISTANCE = 2.5;      // m between two ticks; further is a teleport, not a run
 // ------------------------------------------------------------------------------------------
@@ -77,11 +91,43 @@ function samplePosition(track, i, u) {
 }
 
 /**
+ * How much the players in front of a target hide it from a camera at `yaw`, on average over the
+ * ticks from..last: about 1 for somebody right before it all the time. `targetAt(i)`: {x, y};
+ * `depth`: m before the target at which a player no longer hides it.
+ */
+function hiddenShare(players, yaw, from, last, targetAt, depth, skipId = null) {
+  const sin = Math.sin(yaw); const cos = Math.cos(yaw);
+  let hidden = 0;
+  for (const id in players) {
+    if (id === skipId) continue;
+    for (let i = from; i <= last; i++) {
+      const target = targetAt(i);
+      const ox = players[id].x[i] - target.x;
+      const oy = players[id].y[i] - target.y;
+      const toward = ox * sin + oy * cos; // m toward the camera; from above it looks over those further off
+      const beside = Math.abs(ox * cos - oy * sin);
+      if (toward > 0) hidden += Math.max(0, 1 - toward / depth) * Math.max(0, 1 - beside / 1.1);
+    }
+  }
+  return hidden / (last - from + 1);
+}
+
+/** The turn with the least cost; `costOf(turn, turnCost)` for each [turn, turnCost] of `turns`. */
+function cheapestTurn(turns, costOf) {
+  let best = 0; let bestCost = Infinity;
+  for (const [turn, turnCost] of turns) {
+    const cost = costOf(turn, turnCost);
+    if (cost < bestCost) { bestCost = cost; best = turn; }
+  }
+  return best;
+}
+
+/**
  * Where to stand to see the catch: the turn of the camera (rad, as State.view.yaw) that shows
  * the two from the side, so that neither hides the hand and the flag, with nobody in front of
  * them if possible. From the near sideline's half, like the live camera, unless they are hidden there.
  */
-function chooseYaw(tracks, seekerId, count) {
+function chooseCatchYaw(tracks, seekerId, count) {
   const seeker = tracks.players[seekerId]; const runner = tracks.runner;
   const last = runner.x.length - 1;
   const from = Math.max(0, last - count);
@@ -89,37 +135,36 @@ function chooseYaw(tracks, seekerId, count) {
   for (let i = from; i <= last; i++) { dx += runner.x[i] - seeker.x[i]; dy += runner.y[i] - seeker.y[i]; }
   // Square to the line between them; of the two sides the one toward the near sideline.
   const side = dx < 0 ? Math.atan2(dy, -dx) : Math.atan2(-dy, dx);
-  let best = 0; let bestCost = Infinity;
-  for (const [turn, turnCost] of TURN_OPTIONS) {
-    const yaw = side + turn * DEG;
-    const sin = Math.sin(yaw); const cos = Math.cos(yaw);
-    let hidden = 0;
-    for (const id in tracks.players) {
-      if (id === seekerId) continue;
-      const other = tracks.players[id];
-      for (let i = from; i <= last; i++) {
-        const ox = other.x[i] - (seeker.x[i] + runner.x[i]) / 2;
-        const oy = other.y[i] - (seeker.y[i] + runner.y[i]) / 2;
-        const toward = ox * sin + oy * cos; // m toward the camera; from above it looks over those further off
-        const beside = Math.abs(ox * cos - oy * sin);
-        if (toward > 0) hidden += Math.max(0, 1 - toward / 2.5) * Math.max(0, 1 - beside / 1.1);
-      }
-    }
-    const cost = turnCost + 2 * hidden / (last - from + 1);
-    if (cost < bestCost) { bestCost = cost; best = yaw; }
-  }
-  return best;
+  const middle = (i) => ({ x: (seeker.x[i] + runner.x[i]) / 2, y: (seeker.y[i] + runner.y[i]) / 2 });
+  return side + DEG * cheapestTurn(TURN_OPTIONS, (turn, turnCost) => (
+    turnCost + 2 * hiddenShare(tracks.players, side + turn * DEG, from, last, middle, 2.5, seekerId)));
+}
+
+/** The same for a goal: at an angle to the ring, with nobody in front of the ball if possible. */
+function chooseGoalYaw(tracks, ballId, hoop, count) {
+  const ball = tracks.balls[ballId];
+  const last = ball.x.length - 1;
+  const from = Math.max(0, last - count);
+  const out = Math.sign(ball.x[last] - hoop.x); // the side of the ring the ball comes out of
+  const ballAt = (i) => ({ x: ball.x[i], y: ball.y[i] });
+  return DEG * cheapestTurn(GOAL_TURNS, (turn, turnCost) => (
+    turnCost + (Math.sin(turn * DEG) * out > 0 ? 0 : GOAL_FRONT_COST)
+      + 2 * hiddenShare(tracks.players, turn * DEG, from, last, ballAt, 1.8)));
 }
 
 /**
- * Set up the replay on `canvas`. `clip`: { frames, tickSeconds, seekerId, hoops }, where frames
- * are the states { players, balls, flag_runner } of consecutive server ticks, tickSeconds the real
- * time between them, and the last one is the catch. `leadIn` (s) at the start of the clip only
+ * Set up the replay on `canvas`. `clip`: { kind, frames, tickSeconds, hoops } and seekerId for the
+ * kind 'catch', ballId and hoopId for 'goal'. frames are the states { players, balls, flag_runner }
+ * of consecutive server ticks, tickSeconds the real time between them, and the last one is the
+ * catch or goal. `leadIn` (s) at the start of the clip only
  * brings the figures into their running poses and is not shown.
  * Throws when the browser has no WebGL.
  */
 export function createReplay(canvas, clip, leadIn) {
-  const { frames, tickSeconds, seekerId } = clip;
+  const { frames, tickSeconds, seekerId, ballId } = clip;
+  const isGoal = clip.kind === 'goal'; // in overtime, without seekers and flag runner
+  const framing = FRAMING[clip.kind];
+  const hoop = isGoal ? clip.hoops[clip.hoopId].position : null;
   const duration = (frames.length - 1) * tickSeconds;
   const timeRatio = Number(Config.GAME_TIME_TO_REAL_TIME_RATIO) || 1;
 
@@ -127,7 +172,7 @@ export function createReplay(canvas, clip, leadIn) {
   for (const kind of ['players', 'balls']) {
     for (const id in frames[0][kind]) tracks[kind][id] = createTrack(frames.map((f) => f[kind][id]));
   }
-  tracks.runner = createTrack(frames.map((f) => f.flag_runner));
+  if (!isGoal) tracks.runner = createTrack(frames.map((f) => f.flag_runner));
 
   const base = createScene(canvas);
   const hoops = createHoops();
@@ -138,7 +183,9 @@ export function createReplay(canvas, clip, leadIn) {
   const holders = new Map();
   const colors = getColors();
   const elevation = defaultElevation();
-  const yaw = chooseYaw(tracks, seekerId, Math.round(VIEW_SECONDS / tickSeconds));
+  const yaw = isGoal
+    ? chooseGoalYaw(tracks, ballId, hoop, Math.round(GOAL_VIEW_SECONDS / tickSeconds))
+    : chooseCatchYaw(tracks, seekerId, Math.round(VIEW_SECONDS / tickSeconds));
   const sin = Math.sin(yaw); const cos = Math.cos(yaw);
   let width = 0; let height = 0;
   let time = null;          // s into the clip, as posed last
@@ -155,30 +202,37 @@ export function createReplay(canvas, clip, leadIn) {
       const velocity = { x: at.dx * perGameSecond, y: at.dy * perGameSecond };
       return { ...entity, position: { x: at.x, y: at.y }, velocity, drawn_velocity: velocity };
     }
-    const gs = { players: {}, balls: {}, hoops: clip.hoops, seeker_on_pitch: true, flag_runner_on_pitch: true };
+    const gs = { players: {}, balls: {}, hoops: clip.hoops, seeker_on_pitch: !isGoal, flag_runner_on_pitch: !isGoal };
     for (const id in tracks.players) gs.players[id] = moved(frames[i].players[id], tracks.players[id]);
     for (const id in tracks.balls) gs.balls[id] = moved(frames[i].balls[id], tracks.balls[id]);
-    gs.flag_runner = moved(frames[i].flag_runner, tracks.runner);
+    if (!isGoal) gs.flag_runner = moved(frames[i].flag_runner, tracks.runner);
     return gs;
   }
 
-  function moveCamera(gs, dt, first) {
-    const a = gs.players[seekerId].position;
-    const b = gs.flag_runner.position;
+  /** The two positions the picture is about. */
+  function pairIn(gs) {
+    if (!isGoal) return [gs.players[seekerId].position, gs.flag_runner.position];
+    const ball = gs.balls[ballId].position;
+    const dx = hoop.x - ball.x; const dy = hoop.y - ball.y;
+    const share = Math.min(1, HOOP_REACH / Math.max(0.01, Math.hypot(dx, dy)));
+    return [ball, { x: ball.x + dx * share, y: ball.y + dy * share }];
+  }
+
+  function moveCamera([a, b], dt, first) {
     const aspect = width / Math.max(1, height);
     const dx = a.x - b.x; const dy = a.y - b.y;
-    const wanted = Math.min(WIDE_HALF_HEIGHT, Math.max(
-      TIGHT_HALF_HEIGHT,
-      Math.abs(dx * sin + dy * cos) / 2 * Math.sin(elevation) + MARGIN_ABOVE,
-      (Math.abs(dx * cos - dy * sin) / 2 + MARGIN_SIDE) / aspect,
+    const wanted = Math.min(framing.wide, Math.max(
+      framing.tight,
+      Math.abs(dx * sin + dy * cos) / 2 * Math.sin(elevation) + framing.marginAbove,
+      (Math.abs(dx * cos - dy * sin) / 2 + framing.marginSide) / aspect,
     ));
     const blend = first ? 1 : 1 - Math.exp(-CAMERA_RATE * dt);
     lookX += ((a.x + b.x) / 2 - lookX) * blend;
     lookY += ((a.y + b.y) / 2 - lookY) * blend;
     halfHeight += (wanted - halfHeight) * blend;
     const back = CAMERA_DISTANCE * Math.cos(elevation);
-    camera.position.set(lookX + back * sin, LOOK_HEIGHT + CAMERA_DISTANCE * Math.sin(elevation), lookY + back * cos);
-    camera.lookAt(lookX, LOOK_HEIGHT, lookY);
+    camera.position.set(lookX + back * sin, framing.lookHeight + CAMERA_DISTANCE * Math.sin(elevation), lookY + back * cos);
+    camera.lookAt(lookX, framing.lookHeight, lookY);
     camera.fov = 2 * Math.atan(halfHeight / CAMERA_DISTANCE) / DEG;
     camera.aspect = aspect;
     camera.updateProjectionMatrix();
@@ -192,7 +246,8 @@ export function createReplay(canvas, clip, leadIn) {
     time = t;
     const gs = stateAt(t);
     resolveHolders(gs, holders);
-    const a = gs.players[seekerId].position; const b = gs.flag_runner.position;
+    const pair = pairIn(gs);
+    const [a, b] = pair;
     // Round the runner on the side the camera sees.
     const armSide = (b.y - a.y) * sin - (b.x - a.x) * cos > 0 ? 1 : -1;
     const frame = {
@@ -206,12 +261,12 @@ export function createReplay(canvas, clip, leadIn) {
       held: balls.held,
       ballHeight: balls.heightOf,
       chargeFraction: 0,
-      grab: { playerId: seekerId, inSeconds: duration - t, side: armSide },
+      grab: isGoal ? null : { playerId: seekerId, inSeconds: duration - t, side: armSide },
     };
     hoops.update(gs);
     balls.update(gs, frame);
     players.update(gs, frame);
-    moveCamera(gs, dt, first);
+    moveCamera(pair, dt, first);
   }
 
   function fitCanvas() {

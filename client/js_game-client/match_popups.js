@@ -6,14 +6,15 @@
 // counts `flag_catch_continue_timer` down to zero. This module reads that countdown
 // out of the state and stages the message off it:
 //
-//   full .. half   "was it a good catch?" with the slow motion replay (catch_replay.js); the
+//   full .. half   "was it a good catch?" with the slow motion replay (match_replay.js); the
 //                  verdict waits for the end of the replay, should that take longer
 //   half .. zero   the verdict, then either a real-seconds "get ready" countdown to
 //                  the overtime resume, or the final score
 //   zero           `is_game_over` puts the game over box up instead, or overtime resumes
 //
 // Overtime ends with a goal that reaches the set score; the game over box then comes up
-// without a review box before it.
+// without a review box before it. It shows the slow motion replay of that goal first and the
+// final score after it.
 //
 // Built in JS with inline styles like the rest of the game-page chrome (fullscreen,
 // player switch, mute buttons). The match state arrives as an argument; State is only
@@ -26,7 +27,7 @@ import { State } from './state.js';
 import { returnToLobby } from './network.js';
 import { onActivate } from './utils.js';
 import { speak } from './audio.js';
-import { runReplay, closeReplay, isReplayPlaying } from './catch_replay.js';
+import { runReplay, closeReplay, isReplayPlaying } from './match_replay.js';
 
 let reviewBox = null;
 let gameOverBox = null;
@@ -46,7 +47,7 @@ const BOX_STYLE = 'position: fixed; top: 50%; left: 50%; transform: translate(-5
   + 'font-family: sans-serif; font-size: 18px; line-height: 1.45; text-align: center; '
   + 'pointer-events: none; user-select: none;';
 
-// Width of the review box while it shows the replay: as large as text and picture fit the window.
+// Width of a box while it shows a replay: as large as text and picture fit the window.
 const REPLAY_BOX_WIDTH = 'min(720px, 86vw, 100vh)';
 
 // Dark on the white box, and the one thing in either popup that takes clicks back
@@ -150,25 +151,48 @@ function finalScoreLine(gameState) {
   return I18N.t('Game over! The final score is {score}.', { score: scoreLine(gameState) });
 }
 
-/** Stage both boxes for the current state. Safe to call on every frame. */
-export function updateMatchPopups(gameState) {
-  reviewBox = ensureBox(reviewBox, 'flagCatchReviewBox', { withCountdown: true, withReplay: true });
-  gameOverBox = ensureBox(gameOverBox, 'gameOverBox', { withLobbyButton: true });
-  if (!gameState) return;
+/** The name of the team whose goal reached the set score. */
+function setScoreTeam(gameState) {
+  return State.teamNames[gameState.score[0] >= gameState.set_score ? 0 : 1];
+}
 
-  const caughtTeam = gameState.flag_catched_team;
-  const hasCatch = caughtTeam === 0 || caughtTeam === 1;
-  // A replay that is late (slow device) is still shown to its end.
-  const isGameOver = gameState.is_game_over === true && !isReplayPlaying();
+/** Make room in the box for the replay in it, or none without one. */
+function fitToReplay(box) {
+  const hasReplay = box.querySelector('.popup-replay').childElementCount > 0;
+  box.style.width = hasReplay ? REPLAY_BOX_WIDTH : '';
+  box.style.maxWidth = hasReplay ? 'none' : BOX_MAX_WIDTH;
+}
 
-  if (isGameOver) {
+/** The replay of the goal that ended the overtime, if there is one, then the final score. */
+function updateGameOverBox(gameState) {
+  gameOverBox.hidden = false; // the replay measures its canvas
+  const replayRunning = runReplay('goal', gameOverBox.querySelector('.popup-replay'));
+  if (replayRunning) {
+    setLines(gameOverBox, [I18N.t('{team} reached the set score with this goal!', { team: setScoreTeam(gameState) })]);
+  } else {
+    closeReplay('goal');
     if (!gameOverSpoken) {
       gameOverSpoken = true;
       speak((t) => spokenFinalScore(gameState, t));
     }
     setLines(gameOverBox, [finalScoreLine(gameState)]);
-    gameOverBox.style.opacity = '1';
-    gameOverBox.hidden = false;
+  }
+  fitToReplay(gameOverBox);
+}
+
+/** Stage both boxes for the current state. Safe to call on every frame. */
+export function updateMatchPopups(gameState) {
+  reviewBox = ensureBox(reviewBox, 'flagCatchReviewBox', { withCountdown: true, withReplay: true });
+  gameOverBox = ensureBox(gameOverBox, 'gameOverBox', { withLobbyButton: true, withReplay: true });
+  if (!gameState) return;
+
+  const caughtTeam = gameState.flag_catched_team;
+  const hasCatch = caughtTeam === 0 || caughtTeam === 1;
+  // A replay that is late (slow device) is still shown to its end.
+  const isGameOver = gameState.is_game_over === true && !isReplayPlaying('catch');
+
+  if (isGameOver) {
+    updateGameOverBox(gameState);
   } else {
     gameOverBox.hidden = true;
   }
@@ -179,7 +203,7 @@ export function updateMatchPopups(gameState) {
   if (!hasCatch || gameState.is_game_live !== false || isGameOver) {
     reviewBox.hidden = true;
     verdictSpoken = false;
-    closeReplay();
+    closeReplay('catch');
     return;
   }
 
@@ -190,13 +214,11 @@ export function updateMatchPopups(gameState) {
 
   const lines = [I18N.t('The flag was caught by {team}, but was it a good catch?', { team: State.teamNames[caughtTeam] })];
   reviewBox.hidden = false; // the replay measures its canvas
-  const replayRunning = runReplay(reviewBox.querySelector('.popup-replay'), remaining / ratio);
+  const replayRunning = runReplay('catch', reviewBox.querySelector('.popup-replay'), remaining / ratio);
   const isVerdict = total > 0 && remaining <= half && !replayRunning;
   // The verdict needs the room, above all on a phone.
-  if (isVerdict) closeReplay();
-  const hasReplay = reviewBox.querySelector('.popup-replay').childElementCount > 0;
-  reviewBox.style.width = hasReplay ? REPLAY_BOX_WIDTH : '';
-  reviewBox.style.maxWidth = hasReplay ? 'none' : BOX_MAX_WIDTH;
+  if (isVerdict) closeReplay('catch');
+  fitToReplay(reviewBox);
 
   // Real seconds left until play resumes, so it counts down one whole number per
   // real second regardless of how fast the game clock itself runs.

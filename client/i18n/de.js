@@ -271,6 +271,7 @@ window.I18N.register('de', {
         'Continuing to overtime.': 'Es geht in die Verlängerung.',
         'Continuing to overtime. Set score is {setScore}. Current score is {score}.': 'Es geht in die Verlängerung. Die Zielpunktzahl ist {setScore}. Aktueller Spielstand: {score}.',
         'Get ready!': 'Macht euch bereit!',
+        '{team} reached the set score with this goal!': '{team} hat mit diesem Tor die Zielpunktzahl erreicht!',
         'Game over! The final score is {score}.': 'Das Spiel ist aus! Endstand: {score}.',
         'Game over! Final score: {teamA} {scoreA}, {teamB} {scoreB}.': 'Das Spiel ist aus! Endstand: {teamA} {scoreA}, {teamB} {scoreB}.',
         'Return to lobby': 'Zurück zur Lobby',
