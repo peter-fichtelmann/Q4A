@@ -119,6 +119,31 @@ const MAX_SEPARATION = 0.6; // m a seeker's body is moved off the runner's at mo
 const SEPARATION_TAU = 0.04; // s
 const SEPARATION_SPEED = 4; // m/s at most
 
+// Start of the game: down on one knee with the stick on the grass at "Sticks down!", a sprinter's
+// set position with one hand at the stick at "Ready!", up and away at "Sticks up!". The knee on the
+// grass is on the side of the stick hand. Metres in the figure's own frame, x toward that hand.
+const START_DOWN_TIME = 0.55; // s to get down on the knee and lay down the stick
+const START_KNEEL_TIME = 1.1; // s until the upper body is up again
+const START_SET_TIME = 0.6;
+const START_UP_TIME = 0.4; // short: the players can run from "Sticks up!" on
+const START_FRONT_FOOT_Z = 0.4;
+const START_BACK_FOOT_Z = -0.46;
+const START_FOOT_OUT = 0.03; // m each foot is further out than its hip
+const START_STEP_LIFT = 0.07; // m a foot is lifted while it steps to its place and back
+const START_STICK_Z = 0.25; // middle of the stick
+const START_STICK_YAW = 0.35; // rad toward the hand
+const START_HAND_UP = 0.045; // m from the lying stick up to the middle of the hand
+const START_CARRY_REACH = 0.565; // m from the shoulder to the hand while it carries the stick down and up
+const START_LAY_LEAN = 1.38; // rad, to reach the grass
+const START_ARM_BACK = 0.35; // rad, the free arm in the set position ...
+const START_ARM_BEND = 1.0; // ... and its elbow
+// Kneeling and set position:
+const START_HIP_Y = [0.5, 0.6];
+const START_HIP_Z = [0, 0.1];
+const START_LEAN = [0.2, 1.55];
+const START_TWIST = [0, 0.25]; // stick shoulder down
+const START_BACK_FOOT_PITCH = [1.2, 1.0];
+
 // Beat immunity.
 const SHIELD_POP_TIME = 0.2;
 const SHIELD_PERIOD_MS = 2000; // same pulse as the 2D badge
@@ -423,6 +448,9 @@ export function createFigure() {
     attempt: 0, attemptTime: 0, attemptSide: 1, cooldown: 0,
     runnerDist: -1, closing: 0,
     flagX: 0, flagY: 0, flagZ: 0, runnerX: 0, runnerZ: 0, // last seen, to finish an attempt
+    // Start of the game: weight of the pose, s since "Sticks down!", from kneeling (0) to set (1).
+    start: 0, startTime: 0, startSet: 0, startCarrying: false, // the stick is in the hand, going down or up
+    headForward: 0, headDown: 0,
     shield: 0,
     player: null, seen: 0, posed: 0,
   };
@@ -547,6 +575,7 @@ const pose = {
   evade: 0, evadeSide: 1, // the flag runner's arm on this side makes room for a seeker coming past
   runs: 0, // 0 walking .. 1 running
   ready: 0, // free hands in front of the body
+  start: 0, startSet: 0, startRest: 0, // start of the game; startRest: stick hand on the knee
 };
 
 /**
@@ -703,7 +732,9 @@ function updateHeading(figure, player, held, frame, ctx, dt, timeRatio) {
   let maxSpeed = MAX_TURN_SPEED;
   const x = figure.root.position.x;
   const z = figure.root.position.z;
-  if (figure.tackling > 0 && figure.partner) {
+  if (frame.startCall) {
+    target = 0; // from the starting sideline into the pitch
+  } else if (figure.tackling > 0 && figure.partner) {
     target = yawOf(figure.partner.root.position.x - x, figure.partner.root.position.z - z);
     rate = 2 * TURN_RATE;
     maxSpeed = TACKLE_TURN_SPEED;
@@ -774,6 +805,55 @@ function updateCatch(figure, player, held, ctx, frame, dt, timeRatio) {
   }
   figure.catching = blendWeight(figure.catching, found, dt, GRIP_TIME, GRIP_TIME);
   return found;
+}
+
+/** Advances the poses of the start of the game. frame.startCall: 1 after "Sticks down!", 2 after "Ready!", else 0. */
+function updateStart(figure, frame, dt) {
+  const call = frame.startCall || 0;
+  figure.start = blendWeight(figure.start, call > 0, dt, START_DOWN_TIME, START_UP_TIME);
+  figure.startCarrying = call === 0 || figure.startTime < START_DOWN_TIME;
+  if (call > 0) {
+    figure.startTime += dt;
+    figure.startSet = blendWeight(figure.startSet, call === 2, dt, START_SET_TIME, START_SET_TIME);
+  } else if (figure.start === 0) {
+    figure.startTime = 0;
+    figure.startSet = 0;
+  }
+}
+
+/** Upper body at the start of the game; legs, stick and arms follow in poseLegs, poseStick and poseArms. */
+function poseStart(figure, breathe) {
+  pose.start = ramp(0, 1, figure.start);
+  pose.startSet = ramp(0, 1, figure.startSet);
+  pose.startRest = 0;
+  if (pose.start === 0) return;
+  // Bent down until the stick lies on the grass, then up again.
+  const risen = ramp(START_DOWN_TIME, START_KNEEL_TIME, figure.startTime);
+  const kneelLean = mix(START_LAY_LEAN, START_LEAN[0], risen);
+  pose.startRest = risen * (1 - ramp(0, 0.6, figure.startSet));
+  pose.leanX = mix(pose.leanX, mix(kneelLean, START_LEAN[1], pose.startSet) + 0.015 * breathe, pose.start);
+  pose.leanZ *= 1 - pose.start;
+  pose.twist = mix(pose.twist, -figure.stickSide * mix(START_TWIST[0], START_TWIST[1], pose.startSet), pose.start);
+}
+
+/** Moves the feet that poseLegs has placed to the start position. Returns the height of the hips. */
+function placeStartFeet(figure, hipY) {
+  const hipZ = mix(START_HIP_Z[0], START_HIP_Z[1], pose.startSet);
+  let y = mix(hipY, mix(START_HIP_Y[0], START_HIP_Y[1], pose.startSet), pose.start);
+  figure.hips.position.z = hipZ * pose.start;
+  for (let i = 0; i < 2; i++) {
+    const back = figure.legs[i].side === figure.stickSide;
+    // One after the other: the front foot steps first, and the back foot leaves first.
+    const w = back ? ramp(0.35, 1, figure.start) : ramp(0, 0.55, figure.start);
+    const pitch = back ? mix(START_BACK_FOOT_PITCH[0], START_BACK_FOOT_PITCH[1], pose.startSet) : 0;
+    const ankleY = SOLE * Math.cos(pitch) + TOE_Z * Math.sin(pitch);
+    _footZ[i] = mix(_footZ[i], back ? START_BACK_FOOT_Z : START_FRONT_FOOT_Z, w) - figure.hips.position.z;
+    _footX[i] = mix(_footX[i], START_FOOT_OUT, w);
+    _footPitch[i] = mix(_footPitch[i], pitch, w);
+    _ankleY[i] = mix(_ankleY[i], ankleY, w) + START_STEP_LIFT * Math.sin(Math.PI * w);
+    y = Math.min(y, hipLimit(i));
+  }
+  return y;
 }
 
 /** Turns the upper body to the ball in both hands, and bends down to one on the grass. */
@@ -996,6 +1076,13 @@ function mix(a, b, t) {
   return a + (b - a) * t;
 }
 
+/** Highest hips (m) at which the leg still reaches the foot that poseLegs has placed. */
+function hipLimit(i) {
+  const legLen = THIGH_LEN + SHIN_LEN - 0.005;
+  const flat = _footZ[i] * _footZ[i] + _footX[i] * _footX[i];
+  return _ankleY[i] + Math.sqrt(Math.max(0.04, legLen * legLen - flat));
+}
+
 /**
  * Poses hips and legs for moving at `speed` (m/s real) in the direction (moveF forward, moveS
  * to the left), walking or running (pose.runs). Returns the metres covered per cycle, which
@@ -1060,11 +1147,11 @@ function poseLegs(figure, speed, moveF, moveS, squat) {
     _footX[i] = out + side * sideScale * travel;
     _footPitch[i] = pitch;
     _ankleY[i] = sole + mix(lift * up, runLift, runs) + pose.hop + 0.2 * pose.air;
-    const legLen = THIGH_LEN + SHIN_LEN - 0.005;
-    const flat = _footZ[i] * _footZ[i] + _footX[i] * _footX[i];
     // A long step brings the hips down instead of lifting the foot off the grass.
-    hipY = Math.min(hipY, _ankleY[i] + Math.sqrt(Math.max(0.04, legLen * legLen - flat)));
+    hipY = Math.min(hipY, hipLimit(i));
   }
+  figure.hips.position.z = 0;
+  if (pose.start > 0) hipY = placeStartFeet(figure, hipY);
   figure.hips.position.y = hipY;
   figure.hips.rotation.x = pose.pitch;
   for (let i = 0; i < 2; i++) {
@@ -1079,7 +1166,7 @@ function updateGrips(figure, held, reaching, dt) {
   else if (held) figure.stickSide = -figure.holdSide;
   // A seeker reaches for the flag with one hand only, at any speed.
   const busy = figure.tackling > 0 || reaching || (held && figure.caughtTimer > 0);
-  const onStick = !figure.isFlagRunner && !busy && (figure.riding || figure.attempt > 0);
+  const onStick = !figure.isFlagRunner && !busy && (figure.riding || figure.attempt > 0 || figure.start > 0);
   const both = !!held && !onStick;
   figure.twoHands = blendWeight(figure.twoHands, both, dt, GRIP_TIME, GRIP_TIME);
   for (let i = 0; i < 2; i++) {
@@ -1095,12 +1182,12 @@ function gripPoint(tilt, yaw) {
   return _grip.set(flat * Math.sin(yaw), STICK_Y + STICK_GRIP * Math.sin(tilt), flat * Math.cos(yaw)).applyQuaternion(_qTorso);
 }
 
-/** Lays the stick between the thighs or up into the hand; leaves the hand's place in _grip. */
+/** Lays the stick between the thighs, up into the hand or (start of the game) on the grass; leaves the hand's place in _grip. */
 function poseStick(figure) {
   const left = ramp(0, 1, figure.arms[0].grip);
   const right = ramp(0, 1, figure.arms[1].grip);
   const side = left >= right ? 1 : -1;
-  const yaw = STICK_YAW * (left - right);
+  let yaw = STICK_YAW * (left - right);
   _qTorso.copy(figure.torso.quaternion).invert();
   let tilt = STICK_TILT;
   for (let i = 0; i < 3; i++) {
@@ -1110,8 +1197,26 @@ function poseStick(figure) {
     tilt = Math.min(0.9, tilt + 4 * missing);
   }
   tilt = STICK_REST_TILT + (tilt - STICK_REST_TILT) * Math.max(left, right);
+  const lying = pose.start;
+  tilt *= 1 - lying;
+  yaw = mix(yaw, figure.stickSide * START_STICK_YAW, lying);
+  figure.stick.position.set(0, mix(STICK_Y, STICK_RADIUS - figure.hips.position.y, lying),
+    (START_STICK_Z - figure.hips.position.z) * lying);
   figure.stick.rotation.set(-tilt, yaw, 0);
   gripPoint(tilt, yaw);
+  if (lying > 0) {
+    _target.copy(figure.stick.position);
+    _target.y += START_HAND_UP * lying - STICK_Y; // STICK_Y is in _grip already
+    _grip.add(_target.applyQuaternion(_qTorso));
+    if (figure.startCarrying) {
+      // Not further down than the hand gets.
+      _target.set(figure.stickSide * SHOULDER_X, SHOULDER_Y, 0).sub(_grip).applyQuaternion(figure.torso.quaternion);
+      const down = Math.sqrt(Math.max(0, START_CARRY_REACH ** 2 - _target.x ** 2 - _target.z ** 2));
+      const raise = Math.max(0, _target.y - down) * (1 - pose.startRest);
+      figure.stick.position.y += raise;
+      _grip.add(_target.set(0, raise, 0).applyQuaternion(_qTorso));
+    }
+  }
 }
 
 /**
@@ -1183,6 +1288,24 @@ function poseArms(figure, held, reaching, run, moveF, dt) {
       const bend = solveReach(arm, _grip, 0, 1, -0.2, -0.7);
       arm.shoulder.quaternion.slerp(_qIk, grip);
       elbow += (bend - elbow) * grip;
+    }
+    if (pose.start > 0) {
+      // Kneeling, the hands rest on the front knee: the free one at once, the other one after laying down the stick.
+      const free = side !== figure.stickSide;
+      const rest = free ? pose.start * (1 - pose.startSet) : pose.start * pose.startRest;
+      const set = free ? pose.start * pose.startSet : 0;
+      if (set > 0) {
+        _euler.set(START_ARM_BACK, 0, side * 0.15);
+        arm.shoulder.quaternion.slerp(_qIk.setFromEuler(_euler), set);
+        elbow += (START_ARM_BEND - elbow) * set;
+      }
+      if (rest > 0) {
+        _target.set(-figure.stickSide * (free ? 0.16 : 0.08), START_HIP_Y[0] + 0.13, free ? 0.32 : 0.38)
+          .sub(figure.hips.position).applyQuaternion(_qTorso);
+        const bend = solveReach(arm, _target, 0, 1, -0.6, -0.4);
+        arm.shoulder.quaternion.slerp(_qIk, rest);
+        elbow += (bend - elbow) * rest;
+      }
     }
     if (pose.wrap > 0) {
       _target.set(backX + side * acrossX, backY + side * 0.03, backZ + side * acrossZ).applyMatrix4(_toTorso);
@@ -1272,11 +1395,17 @@ export function updateFigure(figure, player, frame, isFlagRunner, ctx) {
     // toward the opponents' half, at the starting sideline into the pitch
     figure.yaw = frame.liningUp ? 0 : (pos.x < Config.PITCH_LENGTH / 2 ? Math.PI / 2 : -Math.PI / 2);
     figure.headingSet = true;
+    if (frame.startCall && !isFlagRunner) { // seen for the first time after the call: down already
+      figure.start = 1;
+      figure.startTime = START_KNEEL_TIME;
+      figure.startSet = frame.startCall === 2 ? 1 : 0;
+    }
   }
   figure.idle = (figure.idle + dt) % 1000;
 
   const isSeeker = !isFlagRunner && roleName(player) === 'seeker';
   updateTackleState(figure, player, dt);
+  if (!isFlagRunner && !isSeeker) updateStart(figure, frame, dt);
   if (isSeeker) updateAttempt(figure, player, ctx, dt, frame.grab);
   const held = frame.held && player.id !== undefined ? frame.held.get(player.id) || null : null;
   const reaching = !isFlagRunner && updateCatch(figure, player, held, ctx, frame, dt, timeRatio);
@@ -1356,6 +1485,7 @@ export function updateFigure(figure, player, frame, isFlagRunner, ctx) {
   poseTackled(figure);
   poseTackler(figure);
   if (!isFlagRunner) poseBallHandling(figure, held);
+  poseStart(figure, breathe);
   const squat = Math.min(1, pose.squat);
 
   figure.body.position.set(pose.offX, 0, pose.offZ);
@@ -1366,7 +1496,9 @@ export function updateFigure(figure, player, frame, isFlagRunner, ctx) {
 
   figure.torso.rotation.set(pose.leanX, pose.twist, pose.leanZ);
   // Keep looking ahead despite the lean.
-  figure.head.rotation.x = -0.6 * (pose.leanX + pose.pitch);
+  figure.head.rotation.x = -(0.6 + 0.2 * pose.start) * (pose.leanX + pose.pitch);
+  figure.headForward = pose.start * (figure.hips.position.z + HEAD_Y * Math.sin(pose.leanX));
+  figure.headDown = pose.start * (HIP_Y - figure.hips.position.y + HEAD_Y * (1 - Math.cos(pose.leanX)));
   figure.face.blink((frame.nowMs || 0) / 1000);
 
   if (isFlagRunner) {
@@ -1384,8 +1516,9 @@ export function updateFigure(figure, player, frame, isFlagRunner, ctx) {
 }
 
 /**
- * All figures of the match: { group, update(gs, frame), headingOf(id) }, update once per drawn
- * frame. headingOf: the way a player's figure faces (rad from +y toward +x).
+ * All figures of the match: { group, update(gs, frame), headingOf(id), headShiftOf(id) }, update
+ * once per drawn frame. headingOf: the way a player's figure faces (rad from +y toward +x).
+ * headShiftOf: { forward, down } in m, where the start of the game takes the head of the figure.
  */
 export function createPlayers() {
   const group = new THREE.Group();
@@ -1508,5 +1641,10 @@ export function createPlayers() {
     return figure ? figure.yaw : 0;
   }
 
-  return { group: group, update: update, headingOf: headingOf };
+  function headShiftOf(id) {
+    const figure = pool.get(id);
+    return { forward: figure ? figure.headForward : 0, down: figure ? figure.headDown : 0 };
+  }
+
+  return { group: group, update: update, headingOf: headingOf, headShiftOf: headShiftOf };
 }

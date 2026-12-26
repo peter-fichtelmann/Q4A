@@ -83,7 +83,8 @@ export function createPlayerCamera() {
     return Math.hypot(x, y) < 0.3 ? yaw : yawToward(x, y);
   }
 
-  function update(gs, id, heading, dt, aspect) {
+  /** `heading` and `headShift`: headingOf and headShiftOf of the figure (players.js). */
+  function update(gs, id, heading, headShift, dt, aspect) {
     const player = gs.players && gs.players[id];
     if (!player) return;
     const view = State.view;
@@ -121,7 +122,11 @@ export function createPlayerCamera() {
     }
 
     const drawnYaw = yaw + view.lookYaw;
-    camera.position.set(pos.x + EYE_BACK * Math.sin(drawnYaw), EYE_HEIGHT, pos.y + EYE_BACK * Math.cos(drawnYaw));
+    camera.position.set(
+      pos.x + EYE_BACK * Math.sin(drawnYaw) + headShift.forward * Math.sin(heading),
+      EYE_HEIGHT - headShift.down,
+      pos.y + EYE_BACK * Math.cos(drawnYaw) + headShift.forward * Math.cos(heading),
+    );
     camera.rotation.set(-(TILT + view.lookTilt), drawnYaw, 0);
     camera.aspect = aspect;
     camera.fov = Math.min(FOV_DEG, 2 * Math.atan(Math.tan(MAX_WIDE_FOV_DEG * DEG / 2) / aspect) / DEG);

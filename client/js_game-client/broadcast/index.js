@@ -20,6 +20,7 @@ import { createSmoother } from './smoothing.js';
 
 export { defaultElevation };
 
+const START_CALLS = { sticks_down: 1, ready_call: 2 }; // startup phase -> frame.startCall
 const NAME_HEIGHT = 2.0; // m above the grass at which a name floats: over the head
 
 let world = null;
@@ -122,6 +123,7 @@ export function render(gs, nowMs = performance.now()) {
     localPlayerId: State.localPlayerId,
     viewerId, // the camera is in this player's head
     liningUp: State.startup !== null, // the players stand at the starting sideline
+    startCall: (State.startup && START_CALLS[State.startup.phase]) || 0, // the figures kneel, get set
     timeRatio,
     holders,
     hoops: hoops.list,
@@ -135,7 +137,7 @@ export function render(gs, nowMs = performance.now()) {
   players.update(gs, frame);
   groundMarks.update(gs, frame);
   const aspect = world.width / Math.max(1, world.height);
-  if (viewerId !== null) playerCamera.update(gs, viewerId, players.headingOf(viewerId), dt, aspect);
+  if (viewerId !== null) playerCamera.update(gs, viewerId, players.headingOf(viewerId), players.headShiftOf(viewerId), dt, aspect);
   else rig.update(gs, dt, aspect);
   // The match stands still while the catch replay plays: the last picture stays on the canvas
   // and the graphics power goes to the replay.
