@@ -5,16 +5,27 @@
 import { Config } from './config.js';
 import { State } from './state.js';
 
-function cloneGameStateForRendering(gameState) {
-  if (!gameState) return null;
-  if (typeof structuredClone === 'function') {
-    try {
-      return structuredClone(gameState);
-    } catch (err) {
-      // Fall back to JSON cloning for plain network state objects.
-    }
-  }
-  return JSON.parse(JSON.stringify(gameState));
+/** A copy of an entity whose position can be changed, and to which attributes can be added. */
+function copyEntity(entity) {
+  const copy = { ...entity };
+  if (entity.position) copy.position = { ...entity.position };
+  if (entity.pos) copy.pos = { ...entity.pos };
+  return copy;
+}
+
+function copyEntities(entityMap) {
+  const copies = {};
+  for (const id in entityMap) copies[id] = copyEntity(entityMap[id]);
+  return copies;
+}
+
+/** Copies only what is changed for drawing: the moving entities with their positions. This runs in every frame. */
+function copyForDrawing(gameState) {
+  const copy = { ...gameState };
+  if (gameState.players) copy.players = copyEntities(gameState.players);
+  if (gameState.balls) copy.balls = copyEntities(gameState.balls);
+  if (gameState.flag_runner) copy.flag_runner = copyEntity(gameState.flag_runner);
+  return copy;
 }
 
 // Real seconds the renderer predicts ahead at most, a few server ticks: when updates
@@ -46,13 +57,14 @@ function extrapolateEntities(entityMap, deltaSeconds) {
 }
 
 /**
- * The state to draw this frame, or null before the first one arrived. Safe to change: it is a copy.
+ * The state to draw this frame, or null before the first one arrived. The players, the balls and the flag
+ * runner are copies, whose positions may be changed; everything else belongs to the server state.
  * predict: false leaves the positions as received (broadcast view).
  */
 export function buildRenderableState({ predict = true } = {}) {
   const baseState = State.gameState;
   if (!baseState) return null;
-  const renderState = cloneGameStateForRendering(baseState);
+  const renderState = copyForDrawing(baseState);
   // Nothing moves while the server holds the match on a flag catch, so predicting
   // ahead there would only drift entities away from where they stopped.
   const deltaSeconds = (!predict || baseState.is_game_live === false) ? 0 : getPredictionDeltaSeconds();

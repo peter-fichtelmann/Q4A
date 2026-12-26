@@ -453,6 +453,12 @@ function drawFollowedPlayer(ctx, gs) {
   ctx.restore();
 }
 
+/** Writing a text lays out the page again, so only when it is a new one. */
+function setText(elementId, text) {
+  const element = document.getElementById(elementId);
+  if (element.textContent !== text) element.textContent = text;
+}
+
 /**
  * Everything drawn over the picture of the pitch, in every view: names, the volleyball's
  * delay clock and stalled countdown, referee calls, arrows to off-screen balls, the throw
@@ -522,12 +528,12 @@ function drawHud(ctx, gs) {
   drawPenaltyAnnouncements(ctx, (x, y) => View.worldToScreen(x, y), scale);
 
   // The catching team's score keeps a star after it, here and in the popups.
-  if (gs.score) { document.getElementById('score0').textContent = teamScoreText(gs, 0); document.getElementById('score1').textContent = teamScoreText(gs, 1); }
+  if (gs.score) { setText('score0', teamScoreText(gs, 0)); setText('score1', teamScoreText(gs, 1)); }
   if (!State.playback) updateMatchPopups(gs);
   updateStartupBox();
   View.followStartup();
   if (gs.game_time !== undefined) {
-    const total = Math.floor(gs.game_time); const m = Math.floor(total / 60); const s = total % 60; document.getElementById('gameTime').textContent = `${m}:${s.toString().padStart(2, '0')}`;
+    const total = Math.floor(gs.game_time); const m = Math.floor(total / 60); const s = total % 60; setText('gameTime', `${m}:${s.toString().padStart(2, '0')}`);
   }
 
   // The follow viewport keeps a spectator's picture still, so it points at no balls for them;

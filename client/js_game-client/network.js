@@ -321,30 +321,56 @@ export function handleMessage(message) {
   }
 }
 
-/** Send a movement direction in pitch coordinates: 4 bytes, two little-endian 16-bit floats. */
+function floatToHalf(v) {
+  const f32 = new Float32Array(1);
+  const u32 = new Uint32Array(f32.buffer);
+  f32[0] = v;
+  const x = u32[0];
+  const sign = (x >> 16) & 0x8000;
+  const mantissa = x & 0x007fffff;
+  let exp = (x >> 23) & 0xff;
+  if (exp === 255) { if (mantissa !== 0) return sign | 0x7e00; return sign | 0x7c00; }
+  exp = exp - 127 + 15;
+  if (exp >= 31) return sign | 0x7c00;
+  if (exp <= 0) { if (exp < -10) return sign; const m = (mantissa | 0x00800000) >> (1 - exp); return sign | (m >> 13); }
+  return sign | (exp << 10) | (mantissa >> 13);
+}
+
+const REPEAT_INPUT_MS = 200;    // an unchanged direction is sent again at the latest after this time
+const SAME_WAY_COSINE = 0.97;   // about 14 degrees
+const STANDING_SPEED = 0.02;    // m per game second
+
+/**
+ * Whether the steered player does what (dirX, dirY) asks for. The server lets go of the last direction
+ * by itself, e.g. after a tackle, a knockout or an inbounding, and then needs it again at once.
+ */
+function movesAsAsked(dirX, dirY) {
+  const player = State.gameState && State.gameState.players && State.gameState.players[State.localPlayerId];
+  const velocity = player && player.velocity;
+  if (!velocity) return false;
+  const speed = Math.hypot(velocity.x, velocity.y); const length = Math.hypot(dirX, dirY);
+  if (length === 0) return speed < STANDING_SPEED;
+  return speed > STANDING_SPEED && velocity.x * dirX + velocity.y * dirY > SAME_WAY_COSINE * speed * length;
+}
+
+let lastInput = { socket: null, playerId: null, x: 0, y: 0, atMs: 0 };
+
+/**
+ * Send a movement direction in pitch coordinates: 4 bytes, two little-endian 16-bit floats.
+ * One that the server has already is left out as long as the player follows it.
+ */
 export function sendPlayerInput(dirX, dirY) {
-  const sock = State.gameSocket;
-  if (sock && sock.readyState === WebSocket.OPEN) {
-    function floatToHalf(v) {
-      const f32 = new Float32Array(1);
-      const u32 = new Uint32Array(f32.buffer);
-      f32[0] = v;
-      const x = u32[0];
-      const sign = (x >> 16) & 0x8000;
-      const mantissa = x & 0x007fffff;
-      let exp = (x >> 23) & 0xff;
-      if (exp === 255) { if (mantissa !== 0) return sign | 0x7e00; return sign | 0x7c00; }
-      exp = exp - 127 + 15;
-      if (exp >= 31) return sign | 0x7c00;
-      if (exp <= 0) { if (exp < -10) return sign; const m = (mantissa | 0x00800000) >> (1 - exp); return sign | (m >> 13); }
-      return sign | (exp << 10) | (mantissa >> 13);
-    }
-    const buf = new ArrayBuffer(4);
-    const dv = new DataView(buf);
-    dv.setUint16(0, floatToHalf(Number(dirX) || 0), true);
-    dv.setUint16(2, floatToHalf(Number(dirY) || 0), true);
-    sock.send(buf);
-  }
+  const socket = State.gameSocket;
+  if (!socket || socket.readyState !== WebSocket.OPEN) return;
+  const x = floatToHalf(Number(dirX) || 0); const y = floatToHalf(Number(dirY) || 0);
+  const now = performance.now(); const playerId = State.localPlayerId;
+  const isRepeated = socket === lastInput.socket && playerId === lastInput.playerId && x === lastInput.x && y === lastInput.y;
+  if (isRepeated && now - lastInput.atMs < REPEAT_INPUT_MS && movesAsAsked(dirX, dirY)) return;
+  lastInput = { socket, playerId, x, y, atMs: now };
+  const view = new DataView(new ArrayBuffer(4));
+  view.setUint16(0, x, true);
+  view.setUint16(2, y, true);
+  socket.send(view.buffer);
 }
 
 // The throw action is held to charge the throw: throw_start when pressed (also tackles until throw_end), throw_end when
