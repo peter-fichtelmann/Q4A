@@ -1,11 +1,10 @@
-// Room-page tutorial: introduction + game_room.
+// Room-page tutorial: section game_room.
 // Relies on room_client.js globals (setPlayerSlot, startGame) and its
 // 'q4a:room_state' CustomEvent for interaction detection.
 
 import { runSections, saveState, clearState, currentPart, returnToTutorialRoom, askWhatNext, FREE_PLAY } from './engine.js';
 import { COMPLETE } from './parts.js';
 import { QUIPS } from './donatella.js';
-import { introductionSection } from './steps_introduction.js';
 
 const TARGET_SLOT = 'team_a_chaser_1';
 
@@ -53,7 +52,6 @@ function persistHandoffToGamePage() {
 }
 
 const sections = [
-    introductionSection,
     {
         id: 'game_room',
         onSkip: () => {

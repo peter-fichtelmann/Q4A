@@ -5,20 +5,14 @@ export const COMPLETE = 'complete';
 
 /**
  * Part id -> { label, text (for the tutorial room, in English),
- *   sections (in playing order), page ('tutorial' | 'room' | 'game': where the first one is played) }
+ *   sections (in playing order), page ('room' | 'game': where the first one is played) }
  */
 export const PARTS = {
     complete: {
         label: 'Complete tutorial',
         text: 'All parts, one after the other.',
-        sections: ['introduction', 'game_room', 'controls', 'startup', 'rules'],
+        sections: ['game_room', 'controls', 'startup', 'rules'],
         page: 'room',
-    },
-    lobby: {
-        label: 'Lobby',
-        text: 'Meet Donatella and quadball.',
-        sections: ['introduction'],
-        page: 'tutorial',
     },
     game_room: {
         label: 'Game Room',

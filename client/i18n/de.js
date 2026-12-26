@@ -66,11 +66,11 @@ window.I18N.register('de', {
         // ---- tutorial room (tutorial.html, tutorial/tutorial_room.js, tutorial/parts.js) ----
         'Quadball - Tutorial Room': 'Quadball - Tutorialraum',
         'Tutorial Room': 'Tutorialraum',
+        "I'm Donatella — lynx, mascot, legend.\nAnd you, trainee, are my next champion.": 'Ich bin Donatella – Luchs, Maskottchen, Legende.\nUnd du, Trainee, stehst bald ganz oben auf dem Treppchen.',
+        'Quadball is a fast-paced team sport.\nWith 4 balls and 4 different positions it will never be the same.': 'Quadball ist ein rasanter Teamsport.\nMit 4 Bällen und 4 Positionen ist kein Spiel wie das andere.',
         'Play it all or pick a part': 'Spiel alles oder such dir einen Teil aus',
         'Complete tutorial': 'Komplettes Tutorial',
         'All parts, one after the other.': 'Alle Teile nacheinander.',
-        'Lobby': 'Lobby',
-        'Meet Donatella and quadball.': 'Lerne Donatella und Quadball kennen.',
         'Positions, computer skill, your name and the start.': 'Positionen, Computerstärke, dein Name und der Start.',
         'Game - Controls': 'Spiel - Steuerung',
         'Move, pass, score, tackle and the cameras.': 'Laufen, passen, Goals erzielen, tackeln und die Kameras.',
@@ -310,7 +310,6 @@ window.I18N.register('de', {
         'Return to lobby': 'Zurück zur Lobby',
 
         // ---- tutorial: frame of the bubbles ----
-        'Introduction': 'Einführung',
         'Game Room': 'Spielraum',
         'Controls': 'Steuerung',
         'Rules': 'Regeln',
@@ -335,9 +334,7 @@ window.I18N.register('de', {
         "We'll take this step by step.": 'Wir gehen das Schritt für Schritt an.',
         'A lynx never attacks from where you are expected.': 'Ein Luchs greift nie von dort an, wo man ihn erwartet.',
 
-        // ---- tutorial: introduction and game room (steps_room.js) ----
-        "I'm Donatella — lynx, mascot, legend.\nAnd you, trainee, are my next champion.": 'Ich bin Donatella – Luchs, Maskottchen, Legende.\nUnd du, Trainee, stehst bald ganz oben auf dem Treppchen.',
-        'Quadball is a fast-paced team sport.\nWith 4 balls and 4 different positions it will never be the same.': 'Quadball ist ein rasanter Teamsport.\nMit 4 Bällen und 4 Positionen ist kein Spiel wie das andere.',
+        // ---- tutorial: game room (steps_room.js) ----
         "This is your room's ID.\nShare it to invite fellow cubs.": 'Das ist die ID deines Raums.\nGib sie weiter, um dein Rudel einzuladen.',
         'Two teams, their positions —\nand the spectator bench in the middle.': 'Zwei Teams mit ihren Positionen –\nund in der Mitte die Zuschauer:innenbank.',
         'Here you set how good the computer\nplayers of each team are.': 'Hier stellst du ein, wie gut die\nComputerspieler:innen der Teams sind.',

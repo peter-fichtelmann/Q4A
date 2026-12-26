@@ -10,7 +10,6 @@ import { QUIPS } from './donatella.js';
 const STORAGE_KEY = 'q4a_tutorial';
 
 export const SECTION_LABELS = {
-    introduction: 'Introduction',
     game_room: 'Game Room',
     controls: 'Controls',
     startup: 'Start of the game',
