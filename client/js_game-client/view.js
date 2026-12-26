@@ -86,7 +86,7 @@ export async function setView(mode, { remember = true } = {}) {
     try {
       if (!broadcast) {
         // Loaded on first use only, so players who stay top-down do not download three.js
-        // before the flag runner is on (then the catch replay needs it, see catch_replay.js).
+        // before the flag runner is on (then the slow motion replays need it, see match_replay.js).
         const module = await import('./broadcast/index.js');
         if (!broadcast) { module.init(State.canvas3d); broadcast = module; }
       }

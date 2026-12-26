@@ -139,7 +139,7 @@ export function render(gs, nowMs = performance.now()) {
   const aspect = world.width / Math.max(1, world.height);
   if (viewerId !== null) playerCamera.update(gs, viewerId, players.headingOf(viewerId), players.headShiftOf(viewerId), dt, aspect);
   else rig.update(gs, dt, aspect);
-  // The match stands still while the catch replay plays: the last picture stays on the canvas
+  // The match stands still while a slow motion replay plays: the last picture stays on the canvas
   // and the graphics power goes to the replay.
   if (!State.view.replaying || resized) base.draw((viewerId !== null ? playerCamera : rig).camera, dt);
 }
