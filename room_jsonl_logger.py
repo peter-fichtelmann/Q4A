@@ -394,6 +394,18 @@ def _number_text(value: float) -> str:
     return text
 
 
+# The other way round: logged text -> half precision value.
+_logged_numbers: dict[str, float] = {}
+
+
+def _logged_number(text: str) -> float:
+    """Half precision value of a logged number; exactly the one that was logged, also from a shortened text."""
+    value = _logged_numbers.get(text)
+    if value is None:
+        value = _logged_numbers[text] = _quantize_float16(float(text))
+    return value
+
+
 def _to_json(value) -> str:
     """Compact JSON of a serialized value (_serialize_value, _sparsify_snapshot): its floats are in half precision."""
     if isinstance(value, float):
@@ -891,7 +903,7 @@ class RoomJsonlStateReader:
             stripped_line = line.strip()
             if not stripped_line:
                 continue
-            record = json.loads(stripped_line)
+            record = json.loads(stripped_line, parse_float=_logged_number)
             if isinstance(record, dict) and record.get('event') == 'room_metadata':
                 self.metadata = record
                 continue
