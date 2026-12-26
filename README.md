@@ -203,6 +203,7 @@ The message types are listed in the docstrings of the two WebSocket handlers in 
 	- `lobby.html` / `lobby_client.js` — main lobby: create or join a room, list of the public rooms, open the tutorial room
 	- `player_token.js` — the secret that proves to the server which player this browser is
 	- `profile.js` — your name and look, remembered by the browser
+	- `room_music.js` — background music of the main lobby, the tutorial room and the game room, and its button
 	- `tutorial.html` — tutorial room: Donatella's greeting, pick the complete tutorial or a part of it
 	- `room.html` / `room_client.js` — room lobby: teams, positions, names, computer skill, starting roles and room settings
 	- `game.html` — game page, loads `js_game-client/main.js`
@@ -272,7 +273,7 @@ python tools/cpu_ab_benchmark.py --skill-a high --skill-b low --seeds 1-5
 
 ## Roadmap
 
-- Lobby music, player strengths/weaknesses adjustment
+- Player strengths/weaknesses adjustment
 - Saving and loading of games
 
 ## License
@@ -280,6 +281,11 @@ python tools/cpu_ab_benchmark.py --skill-a high --skill-b low --seeds 1-5
 The code may be used, changed and shared for non-commercial purposes, on terms based on the MIT License; ask before any commercial use. The sounds, the music, three.js and the word lists of the name filter have their own licenses. See [LICENSE](LICENSE) and the credits in the main lobby.
 
 Music: "[Battle Theme A](https://opengameart.org/content/battle-theme-a)" by cynicmusic / The Cynic Project, [cynicmusic.com](https://cynicmusic.com) [pixelsphere.org](https://pixelsphere.org)
+
+"Inspired"<br>
+Kevin MacLeod ([incompetech.com](https://incompetech.com))<br>
+Licensed under Creative Commons: By Attribution 4.0<br>
+http://creativecommons.org/licenses/by/4.0/
 
 ## How to Contribute
 
