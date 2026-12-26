@@ -1492,7 +1492,8 @@ export function updateFigure(figure, player, frame, isFlagRunner, ctx) {
   figure.body.rotation.y = figure.yaw;
   const perCycle = poseLegs(figure, speed, moveF, moveS, squat);
   const cadence = perCycle > 1e-4 ? Math.min(speed / perCycle, MAX_CADENCE) : 0;
-  figure.phase = (figure.phase + Math.PI * 2 * cadence * dt) % (Math.PI * 2);
+  // Played backwards (replay room), the steps run backwards too.
+  figure.phase = (figure.phase + Math.PI * 2 * (frame.reversed ? 1 - cadence * dt % 1 : cadence * dt)) % (Math.PI * 2);
 
   figure.torso.rotation.set(pose.leanX, pose.twist, pose.leanZ);
   // Keep looking ahead despite the lean.

@@ -21,6 +21,7 @@ import { createSmoother } from './smoothing.js';
 export { defaultElevation };
 
 const START_CALLS = { sticks_down: 1, ready_call: 2 }; // startup phase -> frame.startCall
+const LEAD_IN_SECONDS = 0.05; // s of play between two states of State.playback.leadIn: one tick
 const NAME_HEIGHT = 2.0; // m above the grass at which a name floats: over the head
 
 let world = null;
@@ -89,36 +90,19 @@ export function ballHeight(ballId) {
   return world ? world.balls.heightOf(ballId) : 0;
 }
 
-/**
- * Draw one frame. `gs` is a copy of the server state at its last update; the positions in it
- * are replaced by the smoothed ones that are drawn, so the HUD on top uses the same.
- */
-export function render(gs, nowMs = performance.now()) {
-  if (!world) return;
-  const { base, hoops, players, balls, groundMarks, rig, playerCamera, smoother, holders } = world;
-  const viewerId = State.view.mode === 'player' ? followedPlayerId() : null;
-
-  // Follow the size view.js / viewport.js gave the canvases.
-  const resized = world.width !== Config.CANVAS_WIDTH || world.height !== Config.CANVAS_HEIGHT;
-  if (resized) {
-    world.width = Config.CANVAS_WIDTH;
-    world.height = Config.CANVAS_HEIGHT;
-    base.resize(world.width, world.height);
-  }
-
-  // Animations stand still while the game is paused, and a tab coming back from the
-  // background must not replay the time it was away in one step.
-  const dt = (world.lastMs === null || State.paused) ? 0 : Math.min(0.1, Math.max(0, (nowMs - world.lastMs) / 1000));
-  world.lastMs = nowMs;
-
+/** Bring figures, balls and marks to the state `gs`, `dt` seconds of play after the last one. */
+function pose(gs, nowMs, dt, viewerId, { restart = false, smooth = null } = {}) {
+  const { hoops, players, balls, groundMarks, holders } = world;
   // velocity (m per game second) * timeRatio = m per real second
   const timeRatio = Number(Config.GAME_TIME_TO_REAL_TIME_RATIO) || 1;
   resolveHolders(gs, holders);
-  smoother.apply(gs, nowMs, dt, timeRatio, holders);
+  if (smooth) smooth(timeRatio);
   const charge = State.throwCharge;
   const frame = {
     dt,
     nowMs,
+    restart, // nothing to go on from: the play jumped here
+    reversed: !!(State.playback && State.playback.reversed),
     colors: getColors(),
     localPlayerId: State.localPlayerId,
     viewerId, // the camera is in this player's head
@@ -136,9 +120,49 @@ export function render(gs, nowMs = performance.now()) {
   balls.update(gs, frame);      // fills balls.held, which the players' arms reach for
   players.update(gs, frame);
   groundMarks.update(gs, frame);
+}
+
+/**
+ * Draw one frame. `gs` is a copy of the server state at its last update; the positions in it
+ * are replaced by the smoothed ones that are drawn, so the HUD on top uses the same.
+ * In the replay room (State.playback) they are exact already, and the play has a speed of its own.
+ */
+export function render(gs, nowMs = performance.now()) {
+  if (!world) return;
+  const { base, players, rig, playerCamera, smoother, holders } = world;
+  const viewerId = State.view.mode === 'player' ? followedPlayerId() : null;
+
+  // Follow the size view.js / viewport.js gave the canvases.
+  const resized = world.width !== Config.CANVAS_WIDTH || world.height !== Config.CANVAS_HEIGHT;
+  if (resized) {
+    world.width = Config.CANVAS_WIDTH;
+    world.height = Config.CANVAS_HEIGHT;
+    base.resize(world.width, world.height);
+  }
+
+  // Animations stand still while the game is paused, and a tab coming back from the
+  // background must not replay the time it was away in one step.
+  const dt = (world.lastMs === null || State.paused) ? 0 : Math.min(0.1, Math.max(0, (nowMs - world.lastMs) / 1000));
+  world.lastMs = nowMs;
+
+  const { playback } = State;
+  // The cameras keep up with fast play, and can be turned while it stands still.
+  const cameraDt = playback ? Math.max(dt, playback.dt) : dt;
+  if (playback) {
+    if (playback.leadIn) {
+      // After a jump: the last moments before it, unseen, bring the figures into their poses.
+      playback.leadIn.forEach((state, i) => pose(state, nowMs, LEAD_IN_SECONDS, viewerId, { restart: i === 0 }));
+      playback.leadIn = null;
+      rig.reset();
+      playerCamera.reset();
+    }
+    pose(gs, nowMs, playback.dt, viewerId);
+  } else {
+    pose(gs, nowMs, dt, viewerId, { smooth: (timeRatio) => smoother.apply(gs, nowMs, dt, timeRatio, holders) });
+  }
   const aspect = world.width / Math.max(1, world.height);
-  if (viewerId !== null) playerCamera.update(gs, viewerId, players.headingOf(viewerId), players.headShiftOf(viewerId), dt, aspect);
-  else rig.update(gs, dt, aspect);
+  if (viewerId !== null) playerCamera.update(gs, viewerId, players.headingOf(viewerId), players.headShiftOf(viewerId), cameraDt, aspect);
+  else rig.update(gs, cameraDt, aspect);
   // The match stands still while a slow motion replay plays: the last picture stays on the canvas
   // and the graphics power goes to the replay.
   if (!State.view.replaying || resized) base.draw((viewerId !== null ? playerCamera : rig).camera, dt);

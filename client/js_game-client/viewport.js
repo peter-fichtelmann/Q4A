@@ -18,7 +18,8 @@ export function resizeCanvasToFit() {
   if (!canvas) return;
 
   const ratio = screenTooSmallRatio();
-  State.viewport.enabled = ratio < 1.0;
+  // The replay room has nobody to follow: the top-down view shows the whole pitch.
+  State.viewport.enabled = ratio < 1.0 && !(State.playback && State.view.mode === 'topdown');
   if (State.viewport.enabled) {
     State.viewport.worldWidth = Math.max(30, Config.PITCH_LENGTH * ratio);
     State.viewport.worldHeight = Math.max(16.5, Config.PITCH_WIDTH * ratio);
@@ -28,7 +29,7 @@ export function resizeCanvasToFit() {
   }
 
   const maxWidth = window.innerWidth;
-  const maxHeight = window.innerHeight;
+  const maxHeight = window.innerHeight - State.bottomInset;
   let targetRatio = State.viewport.enabled
     ? State.viewport.worldWidth / State.viewport.worldHeight
     : (Config.PITCH_WIDTH > 0 ? (Config.PITCH_LENGTH / Config.PITCH_WIDTH) : (60 / 33));

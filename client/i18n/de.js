@@ -43,6 +43,26 @@ window.I18N.register('de', {
         '🐾 Play the Tutorial': '🐾 Tutorial spielen',
         'New to Q4A? Mascot Donatella will show you the ropes.': 'Neu bei Q4A? Maskottchen Donatella zeigt dir, wie es geht.',
 
+        // ---- replay room (replay.html, replay/) ----
+        'Quadball - Replay': 'Quadball - Replay',
+        'Watch replay': 'Replay ansehen',
+        'Preparing the replay …': 'Das Replay wird vorbereitet …',
+        'There is no replay of this game.': 'Von diesem Spiel gibt es kein Replay.',
+        'This game is not over yet. Its replay is available after the end.': 'Dieses Spiel läuft noch. Das Replay gibt es nach dem Ende.',
+        'The replay could not be loaded.': 'Das Replay konnte nicht geladen werden.',
+        'Previous event (P)': 'Voriges Ereignis (P)',
+        'Next event (N)': 'Nächstes Ereignis (N)',
+        'Play backwards (B)': 'Rückwärts abspielen (B)',
+        'Play (space)': 'Abspielen (Leertaste)',
+        'Speed (arrow keys up and down)': 'Geschwindigkeit (Pfeiltasten hoch und runter)',
+        'Position in the game': 'Stelle im Spiel',
+        'Goal for {team}: {score}': 'Goal für {team}: {score}',
+        'Flag caught by {team}: {score}': 'Flag gefangen von {team}: {score}',
+        'The flag runner enters the pitch': 'Der:die Flagläufer:in kommt aufs Feld',
+        'The seekers enter the pitch': 'Die Seeker kommen aufs Feld',
+        'Overtime up to {setScore} points': 'Overtime bis {setScore} Punkte',
+        'Final score: {score}': 'Endstand: {score}',
+
         // ---- tutorial room (tutorial.html, tutorial/tutorial_room.js, tutorial/parts.js) ----
         'Quadball - Tutorial Room': 'Quadball - Tutorialraum',
         'Tutorial Room': 'Tutorialraum',

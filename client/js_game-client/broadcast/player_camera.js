@@ -176,5 +176,10 @@ export function createPlayerCamera() {
     yaw() { return yaw + State.view.lookYaw; },
   };
 
-  return { camera, update, projection };
+  /** Look at the play afresh with the next update, as for a new player. */
+  function reset() {
+    playerId = null;
+  }
+
+  return { camera, update, reset, projection };
 }

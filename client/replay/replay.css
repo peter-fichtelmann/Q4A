@@ -1,0 +1,170 @@
+/* Replay room: the controls below the pitch, see controls.js */
+
+/* The pitch leaves room for the controls (makeRoomFor in replay_room.js) */
+body:has(#replayControls) { align-items: flex-start; }
+
+#replayExit {
+    position: fixed;
+    top: 10px;
+    left: 10px;
+    z-index: 1000;
+    padding: 9px 14px;
+    border: 2px solid rgba(255, 255, 255, 0.3);
+    border-radius: 8px;
+    background: rgba(0, 0, 0, 0.7);
+    color: #ffffff;
+    font-size: 14px;
+    text-decoration: none;
+}
+#replayExit:hover { border-color: rgba(255, 255, 255, 0.6); }
+
+#replayStatus {
+    position: fixed;
+    top: 45%;
+    left: 50%;
+    z-index: 1100;
+    transform: translate(-50%, -50%);
+    max-width: 90vw;
+    padding: 18px 26px;
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.9);
+    color: #14181f;
+    font-size: 18px;
+    text-align: center;
+}
+
+#replayStatus[hidden], #replayControls[hidden] { display: none; }
+
+#replayControls {
+    position: fixed;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 900;
+    padding: 6px 14px 8px;
+    background: #11151f;
+    color: #ffffff;
+    font-size: 15px;
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+.replay-row { display: flex; align-items: center; gap: 6px; }
+
+.replay-button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 34px;
+    padding: 0;
+    border: 1px solid rgba(255, 255, 255, 0.3);
+    border-radius: 8px;
+    background: #2f3b5c;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+.replay-button:hover { border-color: #ffffff; }
+.replay-button svg { width: 20px; height: 20px; fill: #ffffff; }
+
+#replaySpeed {
+    flex: none;
+    width: auto; /* styles.css stretches the inputs of the lobby pages */
+    height: 34px;
+    margin-left: 4px;
+    padding: 0 6px;
+    border: 1px solid rgba(255, 255, 255, 0.3);
+    border-radius: 8px;
+    background: #2f3b5c;
+    color: #ffffff;
+    font-size: 15px;
+}
+
+.replay-button:focus-visible, #replaySpeed:focus-visible, #replaySlider:focus-visible { outline: 2px solid #ffd740; outline-offset: 2px; }
+
+.replay-time { margin-left: 8px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.replay-caption {
+    flex: 1;
+    min-width: 0;
+    margin-left: 10px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: bold;
+    text-align: right;
+}
+
+.replay-timeline { --thumb: 14px; position: relative; margin-top: 4px; }
+.replay-lane { position: relative; height: 14px; }
+/* no phases or penalties: no empty row */
+.replay-lane-neutral:empty { height: 0; }
+
+.replay-marker {
+    /* where the middle of the slider's thumb is at that tick */
+    position: absolute;
+    top: 0;
+    left: calc(var(--thumb) / 2 + var(--share) * (100% - var(--thumb)));
+    width: 14px;
+    height: 14px;
+    margin-left: -7px;
+    padding: 1px;
+    border: 0;
+    background: none;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+.replay-marker svg { display: block; width: 12px; height: 12px; fill: currentColor; }
+.replay-marker-catch { z-index: 1; }
+.replay-marker-catch svg { width: 16px; height: 16px; margin: -2px; stroke: #ffffff; stroke-width: 0.8; overflow: visible; }
+.replay-marker:hover { z-index: 2; transform: scale(1.35); }
+
+#replaySlider {
+    --track: linear-gradient(to right,
+        #ffd740 calc(var(--thumb) / 2 + var(--share, 0) * (100% - var(--thumb))),
+        #56617f calc(var(--thumb) / 2 + var(--share, 0) * (100% - var(--thumb))));
+    display: block;
+    width: 100%;
+    height: 18px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    cursor: pointer;
+    touch-action: none;
+    appearance: none;
+    -webkit-appearance: none;
+}
+#replaySlider::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: var(--track); }
+#replaySlider::-moz-range-track { height: 6px; border-radius: 3px; background: var(--track); }
+#replaySlider::-webkit-slider-thumb {
+    width: var(--thumb);
+    height: 14px;
+    margin-top: -4px;
+    border: 0;
+    border-radius: 50%;
+    background: #ffffff;
+    appearance: none;
+    -webkit-appearance: none;
+}
+#replaySlider::-moz-range-thumb { width: var(--thumb); height: 14px; border: 0; border-radius: 50%; background: #ffffff; }
+
+.replay-tooltip {
+    position: absolute;
+    bottom: calc(100% + 4px);
+    z-index: 3;
+    padding: 4px 10px;
+    transform: translateX(-50%);
+    border-radius: 6px;
+    background: #ffffff;
+    color: #14181f;
+    font-size: 14px;
+    white-space: nowrap;
+    pointer-events: none;
+}
+
+@media (max-width: 560px) {
+    #replayExit { top: 54px; } /* below the score */
+    #replayControls { padding: 6px 8px 8px; }
+    .replay-row { flex-wrap: wrap; }
+    .replay-caption { flex-basis: 100%; min-height: 18px; margin: 0; text-align: left; }
+}

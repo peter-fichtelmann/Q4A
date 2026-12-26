@@ -29,7 +29,8 @@ function nowMs() {
   return (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
 }
 
-function ruleLabel(rule) {
+/** English name of a rule, a key for I18N.t(). */
+export function ruleLabel(rule) {
   return RULE_LABELS[rule] || String(rule || 'Penalty').replace(/_/g, ' ');
 }
 
@@ -55,6 +56,11 @@ export function handlePenaltyTurnover(message) {
     calls.push(balls ? t('{balls} turnover', { balls }) : t('turnover'));
     return `${t(label)} - ${calls.join(', ')}`;
   });
+}
+
+/** Take the labels off the screen (replay room: after a jump). */
+export function clearAnnouncements() {
+  active.length = 0;
 }
 
 /** Handle a `reset` message: the first legal reset of a drive. */

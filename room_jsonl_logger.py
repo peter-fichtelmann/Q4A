@@ -4,7 +4,8 @@ computer players (*_cpu_moves.jsonl) and their decisions as text (*_computer_pla
 
 RoomJsonlLogger writes them, RoomJsonlStateReader rebuilds GameState objects from a state log. The
 first line of a jsonl file is the room metadata. State records are [tick, kind, game_state]: one full
-state, then dynamic attributes only, as sparse deltas with a keyframe every 200 ticks. Entities are
+state, then dynamic attributes only, as sparse deltas with a keyframe every 200 ticks. In between,
+[tick, 3, event] records hold what a replay needs beside the game state, see RoomJsonlLogger.log_event. Entities are
 stored as lists of their attributes in order, and floats in half precision (e.g. game_time in steps
 of 1 s from 1024 s on).
 """
@@ -29,12 +30,14 @@ except Exception:
     _orjson = None
 
 from config import Config
+from state_broadcast import live_extras
 
 logger = logging.getLogger('quadball')
 
 _STATE_RECORD_KIND_FULL = 0
 _STATE_RECORD_KIND_KEYFRAME = 1
 _STATE_RECORD_KIND_DELTA = 2
+_STATE_RECORD_KIND_EVENT = 3
 _DYNAMIC_KEYFRAME_INTERVAL_TICKS = 200
 _SPARSE_LIST_KEY = '_'
 _OMIT = object()
@@ -443,9 +446,12 @@ class RoomJsonlLogger:
         """
         self.room_id = room.room_id
         self.enabled = bool(getattr(Config, 'JSONL_LOGGING_ENABLED', True))
+        self.state_path: Optional[Path] = None
         self.state_file = None
         self.cpu_file = None
         self._header_written = False
+        # last events of _log_replay_events by type, to write them only when they change
+        self._last_replay_events: dict[str, dict] = {}
         self._initial_state_snapshot_written = False
         self._previous_dynamic_snapshot = None
         self._last_dynamic_keyframe_tick = None
@@ -463,6 +469,7 @@ class RoomJsonlLogger:
             state_path = logs_dir / f"{base_name}_state.jsonl"
             cpu_path = logs_dir / f"{base_name}_cpu_moves.jsonl"
 
+            self.state_path = state_path
             self.state_file = state_path.open('a', encoding='utf-8', buffering=1024 * 1024)
             self.cpu_file = cpu_path.open('a', encoding='utf-8', buffering=1024 * 1024)
 
@@ -704,6 +711,7 @@ class RoomJsonlLogger:
                 'full': _STATE_RECORD_KIND_FULL,
                 'dynamic_keyframe': _STATE_RECORD_KIND_KEYFRAME,
                 'dynamic_delta': _STATE_RECORD_KIND_DELTA,
+                'event': _STATE_RECORD_KIND_EVENT,
             },
             'dynamic_keyframe_interval_ticks': _DYNAMIC_KEYFRAME_INTERVAL_TICKS,
             'dynamic_sparse_list_key': _SPARSE_LIST_KEY,
@@ -735,6 +743,37 @@ class RoomJsonlLogger:
         except Exception:
             logger.exception('Failed to write JSONL payload for room=%s', self.room_id)
 
+    def log_event(self, room, event: dict) -> None:
+        """
+        Append an event of the current tick; it comes before the state record of that tick.
+
+        `event` has a `type`: the referee calls as sent to the clients (penalty_turnover, reset,
+        inbounding), and `names` and `extras` of _log_replay_events.
+        """
+        if not self.enabled:
+            return
+        self._ensure_header_written(room)
+        self._write_line(self.state_file, [room.game_tick_count, _STATE_RECORD_KIND_EVENT, event])
+
+    def _log_replay_events(self, room) -> None:
+        """
+        Log what the clients are shown beside the game state, whenever it changes: `names` (names of
+        teams and humans, looks of the players) and `extras` (tackles, stalled volleyball countdown).
+        """
+        tackling_ids, tackled_ids, stalled_countdown = live_extras(room.game_state, room.game_logic)
+        for event in (
+            {'type': 'names', 'team_names': list(room.team_names), 'human_names': room.human_names(), 'looks': room.looks},
+            {'type': 'extras', 'tackling': sorted(tackling_ids), 'tackled': sorted(tackled_ids), 'stalled_countdown': stalled_countdown},
+        ):
+            if self._last_replay_events.get(event['type']) != event:
+                self._last_replay_events[event['type']] = event
+                self.log_event(room, event)
+
+    def flush(self) -> None:
+        """Bring the state log on disk up to date, for reading it while the room still exists."""
+        if self.state_file is not None:
+            self.state_file.flush()
+
     def log_game_state_snapshot(self, room) -> None:
         """
         Append the state record of the current tick; the game loop calls it once per tick.
@@ -745,6 +784,7 @@ class RoomJsonlLogger:
         if not self.enabled:
             return
         self._ensure_header_written(room)
+        self._log_replay_events(room)
         if not self._initial_state_snapshot_written:
             game_state_payload = _serialize_value(room.game_state, dynamic_only=False)
             self._initial_state_snapshot_written = True
@@ -853,6 +893,8 @@ class RoomJsonlStateReader:
     def __init__(self, state_file_path):
         self.state_file_path = Path(state_file_path)
         self.metadata: Optional[dict] = None
+        # (tick, event) of the event records passed so far, see RoomJsonlLogger.log_event
+        self.events: list[tuple[int, dict]] = []
 
     @staticmethod
     def _loads(line: str):
@@ -1017,9 +1059,13 @@ class RoomJsonlStateReader:
             if record_kind == _STATE_RECORD_KIND_KEYFRAME:
                 replay_start_tick = record_tick
 
+        self.events = []
         state: Optional[GameState] = None
         snapshot = None
         for record_tick, record_kind, payload in self._iter_records():
+            if record_kind == _STATE_RECORD_KIND_EVENT:
+                self.events.append((record_tick, payload))
+                continue
             if record_kind == _STATE_RECORD_KIND_FULL:
                 state = self._decode_game_state_full_payload(payload)
                 snapshot = _serialize_value(state, dynamic_only=True)

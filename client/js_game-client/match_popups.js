@@ -19,7 +19,7 @@
 // Built in JS with inline styles like the rest of the game-page chrome (fullscreen,
 // player switch, mute buttons). The match state arrives as an argument; State is only
 // read for the team names. None of the imports (Config to convert the overtime countdown
-// to real seconds, network.js's returnToLobby for the game over box's button, audio.js's
+// to real seconds, network.js's returnToLobby for a button of the game over box, audio.js's
 // speak for the spoken verdict, ...) reaches back here, so no cycle.
 
 import { Config } from './config.js';
@@ -64,21 +64,26 @@ const COUNTDOWN_LABEL_STYLE = 'margin-top: 14px; font-size: 14px; letter-spacing
   + 'text-transform: uppercase; opacity: 0.75;';
 const COUNTDOWN_NUMBER_STYLE = 'font-size: 64px; font-weight: 800; line-height: 1.1;';
 
-/** The game over box's button: closes the game socket and opens the main lobby. */
-function lobbyButton() {
+/** Opens the replay room (client/replay/) for the game that just ended. */
+function watchReplay() {
+  if (State.gameSocket) State.gameSocket.close();
+  window.location.href = `/replay?room=${encodeURIComponent(State.roomId)}`;
+}
+
+/** A button of the game over box, without its text. */
+function boxButton(id, onClick) {
   const button = document.createElement('button');
-  button.id = 'returnToLobbyButton';
-  I18N.mark(button, { text: 'Return to lobby' });
+  button.id = id;
   button.style.cssText = LOBBY_BUTTON_STYLE;
   button.addEventListener('mouseenter', () => { button.style.transform = 'scale(1.05)'; });
   button.addEventListener('mouseleave', () => { button.style.transform = 'scale(1)'; });
-  onActivate(button, () => returnToLobby());
+  onActivate(button, onClick);
   return button;
 }
 
 // The text sits in its own child so `setLines` can rebuild it without taking the
-// return-to-lobby button or the countdown (siblings) with it.
-function ensureBox(existing, id, { withLobbyButton = false, withCountdown = false, withReplay = false } = {}) {
+// buttons or the countdown (siblings) with it.
+function ensureBox(existing, id, { withExitButtons = false, withCountdown = false, withReplay = false } = {}) {
   if (existing) return existing;
   const box = document.createElement('div');
   box.id = id;
@@ -105,7 +110,19 @@ function ensureBox(existing, id, { withLobbyButton = false, withCountdown = fals
     box.appendChild(label);
     box.appendChild(number);
   }
-  if (withLobbyButton) box.appendChild(lobbyButton());
+  if (withExitButtons) {
+    const row = document.createElement('div');
+    row.style.cssText = 'display: flex; flex-wrap: wrap; justify-content: center; column-gap: 12px;';
+    if (State.hasReplay) {
+      const replayButton = boxButton('watchReplayButton', watchReplay);
+      I18N.mark(replayButton, { text: 'Watch replay' });
+      row.appendChild(replayButton);
+    }
+    const exitButton = boxButton('returnToLobbyButton', returnToLobby);
+    I18N.mark(exitButton, { text: 'Return to lobby' });
+    row.appendChild(exitButton);
+    box.appendChild(row);
+  }
   document.body.appendChild(box);
   return box;
 }
@@ -183,7 +200,7 @@ function updateGameOverBox(gameState) {
 /** Stage both boxes for the current state. Safe to call on every frame. */
 export function updateMatchPopups(gameState) {
   reviewBox = ensureBox(reviewBox, 'flagCatchReviewBox', { withCountdown: true, withReplay: true });
-  gameOverBox = ensureBox(gameOverBox, 'gameOverBox', { withLobbyButton: true, withReplay: true });
+  gameOverBox = ensureBox(gameOverBox, 'gameOverBox', { withExitButtons: true, withReplay: true });
   if (!gameState) return;
 
   const caughtTeam = gameState.flag_catched_team;

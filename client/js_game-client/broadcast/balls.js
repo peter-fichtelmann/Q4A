@@ -203,7 +203,7 @@ export function createBalls() {
     const ease = 1 - Math.exp(-dt / HEIGHT_TAU);
     const timeRatio = frame.timeRatio || 1;
     const holders = frame.holders;
-    if (lastMs !== null && frame.nowMs - lastMs > GAP_MS) for (const e of pool.values()) e.h = -1;
+    if (frame.restart || (lastMs !== null && frame.nowMs - lastMs > GAP_MS)) for (const e of pool.values()) e.h = -1;
     lastMs = frame.nowMs;
 
     if (balls) {
@@ -264,7 +264,7 @@ export function createBalls() {
           // Roll about the horizontal axis perpendicular to the velocity (up x v), world space.
           const inv = 1 / Math.hypot(vel.x, vel.y);
           axis.set(vel.y * inv, 0, -vel.x * inv);
-          qDelta.setFromAxisAngle(axis, speed * dt / r);
+          qDelta.setFromAxisAngle(axis, (frame.reversed ? -speed : speed) * dt / r);
           e.mesh.quaternion.premultiply(qDelta).normalize();
         }
 

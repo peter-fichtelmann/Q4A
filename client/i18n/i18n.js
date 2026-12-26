@@ -8,7 +8,7 @@
 // the texts that were forgotten.
 //
 // Adding a language: write client/i18n/<code>.js like de.js and add its script tag below that
-// of de.js in lobby.html, tutorial.html, room.html and game.html. The toggles list it by themselves.
+// of de.js in lobby.html, tutorial.html, room.html, game.html and replay.html. The toggles list it by themselves.
 
 (function () {
     const STORAGE_KEY = 'q4a_language';

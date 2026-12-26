@@ -14,7 +14,7 @@ try:
 except Exception:
     _orjson = None
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Response
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from datetime import datetime, timedelta
@@ -34,6 +34,8 @@ from computer_player.computer_player_utility.interception_calculator import Inte
 from computer_player.computer_player_utility.throw_assist import ThrowAssist
 from config import Config
 from room_jsonl_logger import RoomJsonlLogger
+from state_broadcast import build_binary_state, client_config, live_extras, tick_time_seconds
+import game_replay
 from tutorial import setup_tutorial_room, mark_tutorial_room_abandoned, sweep_abandoned_tutorial_rooms
 import player_switch
 from name_filter import check_name, clean_name, warm_up as warm_up_name_filter
@@ -446,6 +448,10 @@ class GameRoom:
         cpu_ids = set(self.cpu_player_ids)
         return [p for pid, p in self.players.items() if pid not in cpu_ids]
 
+    def has_replay(self) -> bool:
+        """Whether the game can be watched in the replay room once it is over: it needs the room log."""
+        return self.room_jsonl_logger.enabled and not self.is_tutorial
+
     def pause_state_message(self) -> dict:
         """The `game_paused` message; `by` lists the names of the players with the settings menu open."""
         names = [self.players[pid]["name"] for pid in self.settings_open_by if pid in self.players]
@@ -785,6 +791,37 @@ async def room_lobby_page():
 async def game():
     """Serve game page"""
     return FileResponse("client/game.html")
+
+@app.get("/replay")
+async def replay_room_page():
+    """Serve the replay room, where one watches a finished game (?room=<room id>)."""
+    return FileResponse("client/replay.html")
+
+
+@app.get("/api/replays/{room_id}")
+async def replay_data(room_id: str):
+    """
+    The recording of a finished game (format in game_replay.py), rebuilt from the room log.
+
+    Works without the room as well, e.g. after a restart. Errors are {"error": code}, with the codes
+    replay_not_found, game_not_over and replay_failed.
+    """
+    log_path = None
+    room = lobby_manager.get_room(room_id)
+    if room is not None:
+        if not room.has_replay():
+            return JSONResponse({"error": "replay_not_found"}, status_code=404)
+        if not room.game_state.is_game_over:
+            return JSONResponse({"error": "game_not_over"}, status_code=409)
+        room.room_jsonl_logger.flush()
+        log_path = room.room_jsonl_logger.state_path
+    try:
+        path = await game_replay.get_replay_file(room_id, log_path)
+    except game_replay.ReplayError as error:
+        return JSONResponse({"error": error.code}, status_code=error.status)
+    return FileResponse(path, media_type="application/octet-stream",
+                        headers={"Content-Encoding": "gzip", "Cache-Control": "no-cache"})
+
 
 @app.get("/api/rooms")
 async def list_rooms():
@@ -1467,7 +1504,7 @@ async def websocket_game(websocket: WebSocket, room_id: str, player_id: str):
     switch_player, throw_assist, settings_open, settings_close or tutorial_step (tutorial rooms only).
 
     Server messages: initial_state once, then a binary state update per game tick (layout in
-    broadcast_to_room). JSON in between: game_paused, human_names, team_names, controlled_player,
+    build_binary_state). JSON in between: game_paused, human_names, team_names, controlled_player,
     switch_player_failed, startup (GameStartup.message, while the players line up), the referee calls
     penalty_turnover, inbounding and reset, and tutorial_event. During the startup, throw_start
     confirms the starting position or being ready.
@@ -1503,6 +1540,8 @@ async def websocket_game(websocket: WebSocket, room_id: str, player_id: str):
                 # correct without waiting for a binary state update
                 "controlled_player_id": room.controlled_player_by_player.get(player_id),
                 "is_tutorial": room.is_tutorial,
+                # whether the game over box can offer the replay
+                "has_replay": room.has_replay(),
                 "paused": room.pause_state_message(),
                 "team_names": room.team_names,
                 "human_names": room.human_names(),
@@ -1513,25 +1552,10 @@ async def websocket_game(websocket: WebSocket, room_id: str, player_id: str):
                 # charge bars of a throw at full strength (one per tick)
                 "throw_charge_full_ticks": room.game_state.throw_charge_full_ticks,
                 # send the fixed game tick duration once so the client can extrapolate between updates
-                "tick_time_seconds": (1.0 / Config.FPS) * Config.GAME_TIME_TO_REAL_TIME_RATIO,
+                "tick_time_seconds": tick_time_seconds(),
             "players": list(room.players.values()),
             # expose a small subset of server-side config so clients render to scale
-            "config": {
-                "pitch_length": Config.PITCH_LENGTH,
-                "pitch_width": Config.PITCH_WIDTH,
-                "keeper_zone_x": Config.KEEPER_ZONE_X,
-                "hoop_radius": Config.HOOP_RADIUS * 2,  # convert to diameter-like value
-                "hoop_thickness": Config.HOOP_THICKNESS,
-                "player_radius": Config.PLAYER_RADIUS,
-                "volleyball_radius": Config.VOLLEYBALL_RADIUS,
-                "dodgeball_radius": Config.DODGEBALL_RADIUS,
-                "dodgeball_dead_velocity_threshold": Config.DODGEBALL_DEAD_VELOCITY_THRESHOLD,
-                "ball_deacceleration_rate": Config.BALL_DEACCELERATION_RATE,
-                "flag_runner_radius": Config.FLAG_RUNNER_RADIUS,
-                # lets the client turn game-time timers (e.g. flag_catch_continue_timer)
-                # into real seconds for on-screen countdowns
-                "game_time_to_real_time_ratio": Config.GAME_TIME_TO_REAL_TIME_RATIO,
-            }
+            "config": client_config()
         })
 
         while True:
@@ -1727,208 +1751,9 @@ async def broadcast_to_room(room: GameRoom, message: dict):
     #     logger.exception('Error while logging broadcast summary')
 
     disconnected = set()
-    # For frequent `state_update` messages we send a compact binary payload
-    def build_binary_state(r: GameRoom) -> bytes:
-        """Build a compact binary representation of dynamic entities.
-
-        Format (little-endian):
-        - uint8: version (9)
-        - uint8: player_count
-        - uint8: ball_count
-        - float16: game_time
-        - uint8 score team 0, uint8 score team 1
-        - for each player: float16 x, float16 y, float16 vx, float16 vy, uint8 flags
-            flags bit0 = is_knocked_out, bit1 = has_ball, bit2 = dodgeball_immunity, bit3 = is_claiming,
-            bit4 = is tackling an opponent, bit5 = is being tackled (both only for looks)
-        - for each ball: float16 x, float16 y, float16 vx, float16 vy, uint8 holder_flag,
-            uint8 state flags, uint8 possession (0=None, 1=team_0, 2=team_1)
-            state flags bit0 = is_dead, bit1 = in turnover (flies to its receiver, cannot beat; only for looks)
-        - uint8 delay-of-game bin, uint8 volleyball possession
-        - uint8 flag seeker phase flags
-            flags bit0 = flag_runner_on_pitch, bit1 = seeker_on_pitch
-        - float16 flag runner x, y, vx, vy (zeros when there is no flag runner)
-        - uint8 match flags
-            flags bit0 = is_game_live, bit1 = is_game_over, bit2 = is_overtime
-        - uint8 flag_catched_team (0=None, 1=team_0, 2=team_1)
-        - float16 flag_catch_continue_timer (game seconds left of the catch pause)
-        - uint8 set_score (255 = None)
-        - uint8 third_dodgeball_team (0=None, 1=team_0, 2=team_1)
-        - uint8 third dodgeball index into balls_order (255 = None)
-        - uint8 stalled volleyball countdown (whole game seconds left, 0 = no countdown)
-
-        The caller appends two more uint8 per client: the index of the player that
-        client controls (255 = none) and the ticks charged of that player's throw
-        (0 = not charging; version 9). These trailing bytes are the only per-client
-        part of the payload, so the rest is built once per room per tick.
-
-        Clients must use the `players_order` and `balls_order` arrays sent in the
-        initial_state message to map these items to entity ids.
-
-        Note: this uses the struct 'e' format (half-precision). Requires Python
-        3.6+ where 'e' is supported by the `struct` module.
-        """
-        gs = r.game_state
-        players = list(gs.players.values())
-        balls = list(gs.balls.values())
-
-        buf = bytearray()
-        # header (version 8 adds the stalled volleyball countdown, version 9 the per-client throw charge)
-        buf += struct.pack('<B', 9)
-        buf += struct.pack('<B', len(players))
-        buf += struct.pack('<B', len(balls))
-        buf += struct.pack('<e', float(gs.game_time))
-        # include current score for both teams as two uint8 values
-        try:
-            score_list = getattr(gs, 'score', None)
-            if score_list and len(score_list) >= 2:
-                s0 = int(score_list[0])
-                s1 = int(score_list[1])
-            else:
-                s0 = 0
-                s1 = 0
-        except Exception:
-            s0 = 0
-            s1 = 0
-        buf += struct.pack('<BB', s0, s1)
-
-        # players: x,y,vx,vy + flags
-        # the tackles of this tick, unless the match is held (then no tick clears them)
-        contact_logic = r.game_logic.physical_contact_logic if getattr(r, 'game_logic', None) is not None and gs.is_game_live else None
-        tackling_ids = contact_logic.tackling_ids if contact_logic is not None else ()
-        tackled_ids = contact_logic.tackled_ids if contact_logic is not None else ()
-        for p in players: # TODO: send only updates when changed, also in game-client
-            px = float(getattr(p.position, 'x', 0.0))
-            py = float(getattr(p.position, 'y', 0.0))
-            vx = float(getattr(p.velocity, 'x', 0.0))
-            vy = float(getattr(p.velocity, 'y', 0.0))
-            buf += struct.pack('<eeee', px, py, vx, vy)
-            flags = (1 if getattr(p, 'is_knocked_out', False) else 0) | ((1 if getattr(p, 'has_ball', False) else 0) << 1) | ((1 if getattr(p, 'dodgeball_immunity', False) else 0) << 2) | ((1 if getattr(p, 'is_claiming', False) else 0) << 3)
-            flags |= ((1 if p.id in tackling_ids else 0) << 4) | ((1 if p.id in tackled_ids else 0) << 5)
-            buf += struct.pack('<B', flags)
-
-        # balls: x,y,vx,vy + holder_flag + state flags + possession_team
-        for b in balls:
-            bx = float(getattr(b.position, 'x', 0.0))
-            by = float(getattr(b.position, 'y', 0.0))
-            bvx = float(getattr(b.velocity, 'x', 0.0))
-            bvy = float(getattr(b.velocity, 'y', 0.0))
-            buf += struct.pack('<eeee', bx, by, bvx, bvy)
-            buf += struct.pack('<B', 1 if getattr(b, 'holder_id', None) else 0)
-            buf += struct.pack('<B', (1 if getattr(b, 'is_dead', None) else 0) | ((1 if getattr(b, 'turnover_to_player', None) is not None else 0) << 1))
-            # encode possession team: 0=None, 1=team_0, 2=team_1
-            poss_code = 0
-            try:
-                poss = getattr(b, 'possession_team', None)
-                if poss == 0:
-                    poss_code = 1
-                elif poss == 1:
-                    poss_code = 2
-            except Exception:
-                poss_code = 0
-            buf += struct.pack('<B', int(poss_code))
-
-        # compute and append an 8-bin delay-of-game indicator for volleyball
-        try:
-            # remaining time until delay-of-game limit
-            delay_limit = float(getattr(gs, 'delay_of_game_time_limit', 0.0) or 0.0)
-            volleyball = None
-            # prefer GameState helper if available
-            try:
-                volleyball = gs.volleyball
-            except Exception:
-                volleyball = None
-            v_delay = float(getattr(volleyball, 'delay_of_game_timer', 0.0) or 0.0) if volleyball else 0.0
-            if delay_limit > 0.0:
-                remaining = max(0.0, delay_limit - v_delay)
-                frac = remaining / delay_limit
-                # bin 0 means no significant delay (safe), 7 means near limit
-                bin_index = int((1.0 - frac) * 8.0)
-                if bin_index < 0:
-                    bin_index = 0
-                if bin_index > 7:
-                    bin_index = 7
-            else:
-                bin_index = 0
-        except Exception:
-            bin_index = 0
-
-        # encode volleyball possession: 0=None, 1=team_0, 2=team_1
-        possession_code = 0
-        try:
-            if volleyball:
-                poss = getattr(volleyball, 'possession_team', None)
-                if poss == 0:
-                    possession_code = 1
-                elif poss == 1:
-                    possession_code = 2
-        except Exception:
-            pass
-
-        buf += struct.pack('<B', int(bin_index))
-        buf += struct.pack('<B', int(possession_code))
-
-        # flag seeker phase: visibility flags plus the flag runner's kinematics
-        phase_flags = (1 if getattr(gs, 'flag_runner_on_pitch', False) else 0) | ((1 if getattr(gs, 'seeker_on_pitch', False) else 0) << 1)
-        buf += struct.pack('<B', phase_flags)
-        flag_runner = getattr(gs, 'flag_runner', None)
-        if flag_runner is not None:
-            buf += struct.pack(
-                '<eeee',
-                float(flag_runner.position.x),
-                float(flag_runner.position.y),
-                float(flag_runner.velocity.x),
-                float(flag_runner.velocity.y),
-            )
-        else:
-            buf += struct.pack('<eeee', 0.0, 0.0, 0.0, 0.0)
-
-        # flag catch: everything the client needs to render the catch-review popup,
-        # the game over box and the star on the catching team's score.
-        match_flags = (
-            (1 if getattr(gs, 'is_game_live', True) else 0)
-            | ((1 if getattr(gs, 'is_game_over', False) else 0) << 1)
-            | ((1 if getattr(gs, 'is_overtime', False) else 0) << 2)
-        )
-        buf += struct.pack('<B', match_flags)
-        flag_catched_team = getattr(gs, 'flag_catched_team', None)
-        if flag_catched_team == 0:
-            catched_team_code = 1
-        elif flag_catched_team == 1:
-            catched_team_code = 2
-        else:
-            catched_team_code = 0
-        buf += struct.pack('<B', catched_team_code)
-        buf += struct.pack('<e', max(0.0, float(getattr(gs, 'flag_catch_continue_timer', 0.0) or 0.0)))
-        set_score = getattr(gs, 'set_score', None)
-        # 255 stands for "no set score yet"; a real set score is the other team's score at the flag catch plus 3.
-        buf += struct.pack('<B', 255 if set_score is None else min(254, max(0, int(set_score))))
-        # third dodgeball team: lets the client offer the claim action to its beaters
-        third_dodgeball_team = getattr(gs, 'third_dodgeball_team', None) if getattr(gs, 'third_dodgeball', None) is not None else None
-        if third_dodgeball_team == 0:
-            third_dodgeball_team_code = 1
-        elif third_dodgeball_team == 1:
-            third_dodgeball_team_code = 2
-        else:
-            third_dodgeball_team_code = 0
-        buf += struct.pack('<B', third_dodgeball_team_code)
-        # which ball it is, for the claim line drawn to it
-        third_dodgeball_id = getattr(gs, 'third_dodgeball', None)
-        third_dodgeball_index = 255
-        for index, ball in enumerate(balls):
-            if ball.id == third_dodgeball_id:
-                third_dodgeball_index = index
-                break
-        buf += struct.pack('<B', third_dodgeball_index)
-        # stalled volleyball: seconds counted down next to the volleyball of a tackled carrier
-        game_logic = getattr(r, 'game_logic', None)
-        stalled_countdown = game_logic.volleyball_logic.stalled_volleyball_countdown() if game_logic is not None else 0
-        buf += struct.pack('<B', min(255, stalled_countdown))
-
-        return bytes(buf)
-
     # Precompute payload once and send to all clients; track bytes per successful send
     if message.get('type') == 'state_update':
-        base_bytes = build_binary_state(room)
+        base_bytes = build_binary_state(room.game_state, *live_extras(room.game_state, room.game_logic))
         for client_id, websocket in list(room.client_connections.items()):
             # Only the trailing controlled-player index and its throw charge differ per client.
             connection_player_id = room.game_client_player_ids.get(client_id)
@@ -2130,6 +1955,10 @@ async def game_loop_manager():
                 # Referee calls: penalty turnovers (shown at the spot and announced) and the inbounding team
                 for announcement in room.game_logic.penalty_logic.pop_announcements():
                     await broadcast_to_room(room, announcement)
+                    try:
+                        room.room_jsonl_logger.log_event(room, announcement)
+                    except Exception:
+                        logger.exception('Failed to log referee call for room=%s', room.room_id)
                 if room.computer_player is not None and (tick_counter % Config.COMPUTER_PLAYER_TICK_RATE == 0):
                     if Config.COMPUTER_PLAYER_STEP_PROFILING_ENABLED and not room.cpu_step_profile_finished:
                         profile_start_move = max(0, int(Config.COMPUTER_PLAYER_STEP_PROFILE_START_MOVE))

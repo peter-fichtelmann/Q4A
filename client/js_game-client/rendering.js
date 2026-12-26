@@ -523,7 +523,7 @@ function drawHud(ctx, gs) {
 
   // The catching team's score keeps a star after it, here and in the popups.
   if (gs.score) { document.getElementById('score0').textContent = teamScoreText(gs, 0); document.getElementById('score1').textContent = teamScoreText(gs, 1); }
-  updateMatchPopups(gs);
+  if (!State.playback) updateMatchPopups(gs);
   updateStartupBox();
   View.followStartup();
   if (gs.game_time !== undefined) {

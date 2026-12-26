@@ -11,6 +11,7 @@ import * as Rendering from './rendering.js';
 import * as PlayerSwitch from './player_switch.js';
 import * as Audio from './audio.js';
 import * as View from './view.js';
+import { enableMouseTurning } from './view_buttons.js';
 
 function gameLoop(nowMs) { Rendering.renderGame(nowMs); requestAnimationFrame(gameLoop); }
 
@@ -64,22 +65,7 @@ export function initializeCanvas() {
     window.addEventListener('blur', () => Network.sendThrowEnd());
 
     // hold the right mouse button and drag to turn the 3D camera
-    let turnFrom = null;
-    State.canvas.addEventListener('contextmenu', (e) => { if (View.is3d()) e.preventDefault(); });
-    State.canvas.addEventListener('mousedown', (e) => {
-      if (e.button !== 2 || !View.is3d()) return;
-      e.preventDefault();
-      turnFrom = { x: e.clientX, y: e.clientY };
-      if (State.mousePos) State.view.turning = View.screenToWorld(State.mousePos.x, State.mousePos.y);
-    });
-    window.addEventListener('mousemove', (e) => {
-      if (!turnFrom) return;
-      View.turnCamera(e.clientX - turnFrom.x, e.clientY - turnFrom.y);
-      turnFrom = { x: e.clientX, y: e.clientY };
-    });
-    const stopTurning = () => { if (turnFrom) { turnFrom = null; View.endTurn(); } };
-    window.addEventListener('mouseup', (e) => { if (e.button === 2) stopTurning(); });
-    window.addEventListener('blur', stopTurning);
+    enableMouseTurning(State.canvas);
   }
 
   if (State.isTouchDevice) {
