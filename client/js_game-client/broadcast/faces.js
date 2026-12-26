@@ -58,6 +58,9 @@ export const FEATURES = {
     mouthRise: [0.045, 0.022],    // the corners: from almost neutral to a slight smile
     lips: [1, 0.35],              // thickness, relative
   },
+  beard: {
+    beardLength: [0.075, 0.035],  // away from the skin; not of stubble
+  },
   glasses: {
     glassesWidth: [0.26, 0.025],  // half of a lens
     glassesHeight: [0.215, 0.03],
@@ -79,7 +82,12 @@ const DYED_SHARE = 1 / 6; // of the players, instead of a natural colour: 2 of 1
 const DYED_COLOURS = [
   ['#2f6fd6', 1], ['#ee5fa7', 1], ['#8a4fd0', 1], ['#24a5cf', 1],
 ];
-const HAIR_STYLES = [['short', 4], ['curly', 3], ['bob', 2], ['bun', 3]];
+const HAIR_STYLES = [
+  ['short', 4], ['curly', 3], ['bob', 2], ['bun', 2], ['bald', 1], ['buzz', 2], ['pixie', 2],
+  ['ponytail', 3], ['braid', 2], ['pigtails', 2],
+];
+const BEARD_SHARE = 1 / 6; // of the players: 2 of 12 on average
+const BEARDS = [['full', 3], ['goatee', 2], ['moustache', 2], ['stubble', 3]];
 const GLASSES_SHARE = 1 / 6; // of the players: 2 of 12 on average
 const GLASSES = [['round', 1], ['square', 1]];
 const FRAME_COLOURS = [
@@ -92,6 +100,20 @@ const A = 0.98;
 const B = 1.12;
 const C = 0.95;
 const EYE_RADIUS = 0.2;
+// How thick the hair is, and `band`: the size of the headband around it (1 is the bare head).
+const HAIR = {
+  short: { thickness: 0.085, band: 1.125 },
+  curly: { thickness: 0.1, band: 1.15 },
+  bob: { thickness: 0.13, band: 1.165 },
+  bun: { thickness: 0.085, band: 1.125 },
+  bald: { thickness: 0, band: 1.045 },
+  buzz: { thickness: 0.03, band: 1.075 },
+  pixie: { thickness: 0.03, band: 1.085 }, // the sides; see hairSurface() for the top
+  ponytail: { thickness: 0.075, band: 1.115 },
+  braid: { thickness: 0.075, band: 1.115 },
+  pigtails: { thickness: 0.075, band: 1.115 },
+};
+const HAIR_TIE = '#33323a';
 const BAND_BOTTOM = 0.47;
 const BAND_TOP = 0.93;
 const BROW_SHADE = '#2a1609';
@@ -100,8 +122,8 @@ const LIP_COLOUR = '#b8483f';
 const LIP_LINE = '#5a1a16';
 
 // Segments: [around, top to bottom] of the closed surfaces, and of the small parts.
-const FINE = { head: [72, 56], hair: [96, 64], ball: [20, 14], cap: 20, along: 20, around: 8, details: true };
-const COARSE = { head: [30, 24], hair: [28, 20], ball: [8, 6], cap: 8, along: 7, around: 4, details: false };
+const FINE = { head: [72, 56], hair: [96, 64], beard: [110, 90], strand: [10, 8], ball: [20, 14], cap: 20, along: 20, around: 8, details: true };
+const COARSE = { head: [30, 24], hair: [28, 20], beard: [64, 60], strand: [5, 4], ball: [8, 6], cap: 8, along: 7, around: 4, details: false };
 // Height of the picture = 2, so 1.5 / 9 is a head 9 m away in the view through a player's eyes.
 const FINE_FROM = 0.17;
 const COARSE_BELOW = 0.14;
@@ -144,6 +166,8 @@ export const CHOICES = {
   hair: [...HAIR_COLOURS, ...DYED_COLOURS].map(([value]) => value),
   brows: HAIR_COLOURS.map(([value]) => value),
   iris: IRIS_COLOURS.map(([value]) => value),
+  beard: ['shaven', ...BEARDS.map(([value]) => value)],
+  beardColour: HAIR_COLOURS.map(([value]) => value),
   glasses: ['none', ...GLASSES.map(([value]) => value)],
   frame: FRAME_COLOURS.map(([value]) => value),
 };
@@ -193,6 +217,9 @@ export function createLook(seed, appearance = null) {
       if (typeof value === 'number' && Math.abs(value) <= 1) look[name] = value;
     }
   }
+  const beard = pick(BEARDS);
+  look.beard = random() < BEARD_SHARE ? beard : 'shaven';
+  look.beardColour = naturalHair;
   const shape = pick(GLASSES);
   look.glasses = random() < GLASSES_SHARE ? shape : 'none';
   look.frame = pick(FRAME_COLOURS);
@@ -269,14 +296,17 @@ function closedSurface([around, down], focus, place) {
   return geometry;
 }
 
-/** Tube along `points`, `radius(t)` thick, pressed `flat` onto the head: brows, lips and strands. */
-function taper(points, around, radius, flat) {
+/**
+ * Tube along `points`, `radius(t)` thick, pressed `flat` onto the head: brows, lips and strands.
+ * `outward`: the direction it is pressed in, by default away from the face.
+ */
+function taper(points, around, radius, flat, outward = null) {
   const n = points.length;
   const positions = [];
   const indices = [];
   for (let i = 0; i < n; i++) {
     const along = points[Math.min(n - 1, i + 1)].clone().sub(points[Math.max(0, i - 1)]).normalize();
-    const out = vec(points[i].x * 0.8, 0, 1).normalize();
+    const out = outward || vec(points[i].x * 0.8, 0, 1).normalize();
     const up = out.clone().cross(along).normalize();
     const r = radius(i / (n - 1));
     for (let j = 0; j < around; j++) {
@@ -304,9 +334,13 @@ function hairline(style, angle) {
   return (0.62 * (1 - toSide) + (bob ? -0.75 : -0.02) * toSide) * (1 - toBack) + (bob ? -0.85 : -0.6) * toBack;
 }
 
+/** Half the width of the parting between two pigtails. */
+const PARTING = 0.035;
+
 /** A shell that rises out of the scalp above the hairline. */
-function hairSurface(style, surface, detail) {
-  const thickness = { bob: 0.13, curly: 0.1 }[style] || 0.085;
+function hairSurface(style, detail) {
+  const { thickness } = HAIR[style];
+  const cropped = style === 'buzz' || style === 'pixie';
   return closedSurface(detail.hair, 0, (u, v, w) => {
     const y = B * v;
     const line = hairline(style, Math.atan2(Math.abs(u), w));
@@ -314,11 +348,66 @@ function hairSurface(style, surface, detail) {
     let k = 0.95 + (0.05 + thickness) * rise;
     if (style === 'curly') {
       k += rise * 0.07 * Math.sin(u * 17) * Math.sin(v * 17 + 1) * Math.sin(w * 17 + 2);
-    } else {
+    } else if (!cropped) {
       k += rise * (0.006 * Math.sin(Math.atan2(u, w) * 26) + 0.022 * smooth(0.8, 1, y) * Math.sin(u * 9 + 1) * Math.sin(w * 11));
+    }
+    if (style === 'pigtails') k -= 0.05 * rise * (1 - smooth(0, 2 * PARTING, Math.abs(u)));
+    if (style === 'pixie') {
+      // Long on top, in locks combed to one side and forward.
+      const top = smooth(0.8, 0.98, y);
+      k += top * (0.11 + 0.05 * w + 0.03 * Math.sin(u * 7 - w * 13) + 0.012 * Math.sin(u * 19 - w * 31));
     }
     return vec(u * A * k, v * B * k, w * C * k);
   });
+}
+
+/**
+ * How much of a beard there is at a point of the head, 0..1. A full beard goes from ear to ear and
+ * under the chin; the lips are always free.
+ */
+function beardMask(f, x, y, z) {
+  const ax = Math.abs(x);
+  const top = f.mouthY + 0.22; // of the moustache, under the nose
+  const edge = (line) => smooth(line + 0.03, line - 0.03, y);
+  const lips = Math.hypot(x / (f.mouthWidth + 0.03), (y - f.mouthY - 0.01) / (0.075 * f.lips + 0.03));
+  let share;
+  if (f.beard === 'moustache') {
+    // Thinner toward the ends, which hang down a little beside the mouth.
+    const low = f.mouthY + 0.04 - 0.7 * ax * ax;
+    share = edge(top - 1.5 * ax * ax) * smooth(low - 0.03, low + 0.03, y) * smooth(f.mouthWidth + 0.1, f.mouthWidth - 0.02, ax);
+  } else if (f.beard === 'goatee') {
+    // Round the mouth, narrower toward the chin.
+    const half = f.mouthWidth + 0.09 - 0.2 * smooth(f.mouthY - 0.05, -1.1, y);
+    share = edge(top - 1.1 * ax * ax) * smooth(half + 0.03, half - 0.05, ax);
+  } else {
+    const cheek = top - 0.13 * smooth(0.15, 0.4, ax) + 0.42 * smooth(0.45, 0.85, ax);
+    share = edge(cheek);
+  }
+  return share * smooth(0.85, 1.12, lips) * smooth(-0.3, 0, z);
+}
+
+/** The beard as a shell on the skin; only the part that is there. */
+function beardSurface(f, surface, detail) {
+  const { beardLength } = f;
+  const shown = [];
+  const geometry = closedSurface(detail.beard, 0.6, (u, v, w) => {
+    const p = surface.point(u, v, w);
+    const share = beardMask(f, p.x, p.y, p.z);
+    shown.push(share > 0);
+    // Longest at the chin, and a little uneven.
+    const chin = smooth(-0.7, -1.0, p.y) * smooth(0.5, 0.1, Math.abs(p.x));
+    const hairs = 0.012 * Math.sin(p.x * 34) * Math.sin(p.y * 23 + Math.abs(p.x) * 9);
+    const thickness = f.beard === 'moustache' ? Math.min(0.07, beardLength) : beardLength;
+    const out = -0.03 + share * (0.03 + thickness * (1 + chin) + hairs);
+    return p.add(vec(u, v * 0.6, w).normalize().multiplyScalar(out));
+  });
+  const index = geometry.index.array;
+  const kept = [];
+  for (let i = 0; i < index.length; i += 3) {
+    if (shown[index[i]] || shown[index[i + 1]] || shown[index[i + 2]]) kept.push(index[i], index[i + 1], index[i + 2]);
+  }
+  geometry.setIndex(kept);
+  return geometry;
 }
 
 // --- Merging ------------------------------------------------------------------------------
@@ -366,7 +455,12 @@ function addSkin(merger, f, surface, detail) {
   const lightness = base.getHSL({}, THREE.SRGBColorSpace).l;
   const blush = mix(base, '#e0503c', 0.36 * smooth(0.15, 0.85, lightness));
   const colour = new THREE.Color();
+  const stubble = f.beard === 'stubble' ? new THREE.Color(f.beardColour) : null;
   merger.add(closedSurface(detail.head, 0.55, surface.point), (x, y, z) => {
+    if (stubble) {
+      const share = 0.5 * beardMask(f, x, y, z);
+      if (share > 0) return colour.copy(base).lerp(stubble, share);
+    }
     if (z <= 0) return base;
     const share = 0.95 * gauss(Math.abs(x), y, 0.52, -0.27, 0.25, 0.17) + 0.6 * gauss(x, y, 0, surface.noseY + 0.01, 0.16, 0.1);
     return colour.copy(base).lerp(blush, Math.min(1, share));
@@ -458,18 +552,88 @@ function addMouth(merger, f, surface, detail) {
     new THREE.Color(f.skin).multiplyScalar(0.28).lerp(new THREE.Color(LIP_LINE), 0.4));
 }
 
-function addHair(merger, f, surface, detail) {
-  const colour = new THREE.Color(f.hair);
-  merger.add(hairSurface(f.style, surface, detail), colour);
-  if (f.style !== 'bun') return;
-  merger.add(new THREE.SphereGeometry(0.27, ...detail.ball), colour, new THREE.Matrix4().makeTranslation(0, 1.2, -0.25));
-  if (!detail.details) return;
-  // Loose strands at the temples.
-  for (const [from, to, end] of [[0.76, 0.8, -0.12], [-0.76, -0.79, -0.02], [-0.7, -0.73, 0.2]]) {
-    const points = list(12, (t) => surface.at(
-      from + (to - from) * t + Math.sign(from) * 0.035 * Math.sin(t * 4), 0.5 + (end - 0.5) * t, 0.022));
-    merger.add(taper(points, detail.around, (t) => 0.019 * (1 - t * 0.8), 0.7), colour);
+/**
+ * Plait along `path` (points), `width(t)` across. `side`: unit vector across the plait, along the
+ * head. Ends in a hair tie and a tuft.
+ */
+function addPlait(merger, path, width, side, colour, detail) {
+  const curve = new THREE.CatmullRomCurve3(path);
+  const strands = Math.round(curve.getLength() / 0.095);
+  const basis = new THREE.Matrix4();
+  for (let i = 0; i < strands; i++) {
+    const t = i / (strands - 1);
+    const w = width(t);
+    const along = curve.getTangentAt(t);
+    const out = side.clone().cross(along).normalize();
+    // Strands come in from the left and the right in turn, slanted toward the middle.
+    const hand = i % 2 ? 1 : -1;
+    const across = along.clone().cross(out).normalize();
+    const turn = new THREE.Quaternion().setFromRotationMatrix(basis.makeBasis(across, along, out));
+    turn.multiply(new THREE.Quaternion().setFromAxisAngle(Z_AXIS, hand * 0.65));
+    const at = curve.getPointAt(t).addScaledVector(across, hand * 0.4 * w);
+    merger.add(new THREE.SphereGeometry(1, ...detail.strand), colour,
+      new THREE.Matrix4().compose(at, turn, vec(0.55 * w, 1.05 * w, 0.62 * w)));
   }
+  const end = curve.getPointAt(1);
+  const down = curve.getTangentAt(1);
+  const w = width(1);
+  merger.add(new THREE.SphereGeometry(1, ...detail.strand), new THREE.Color(HAIR_TIE),
+    new THREE.Matrix4().makeScale(0.62 * w, 0.4 * w, 0.62 * w).setPosition(end.clone().addScaledVector(down, 0.6 * w)));
+  merger.add(taper(list(6, (t) => end.clone().addScaledVector(down, w * (0.7 + 2.2 * t))), detail.around,
+    (t) => w * (0.35 + 0.9 * t) * (1 - t) ** 0.5 + 0.004, 0.8, side), colour);
+}
+
+function addHair(merger, f, surface, detail) {
+  if (f.style === 'bald') return;
+  const hair = new THREE.Color(f.hair);
+  const skin = new THREE.Color(f.skin);
+  const shade = new THREE.Color();
+  let colour = hair;
+  if (f.style === 'buzz' || f.style === 'pixie') {
+    // The scalp shines through where the hair is cropped: more at the sides than on top.
+    const least = f.style === 'buzz' ? 0.12 : 0;
+    colour = (x, y) => shade.copy(hair).lerp(skin, least + (0.38 - least) * smooth(0.85, 0.1, y));
+  } else if (f.style === 'pigtails') {
+    colour = (x, y, z) => shade.copy(hair).lerp(skin, 0.75 * (1 - smooth(0.4 * PARTING, 1.2 * PARTING, Math.abs(x))));
+  }
+  merger.add(hairSurface(f.style, detail), colour);
+
+  if (f.style === 'bun') {
+    merger.add(new THREE.SphereGeometry(0.27, ...detail.ball), hair, new THREE.Matrix4().makeTranslation(0, 1.2, -0.25));
+    if (!detail.details) return;
+    // Loose strands at the temples.
+    for (const [from, to, end] of [[0.76, 0.8, -0.12], [-0.76, -0.79, -0.02], [-0.7, -0.73, 0.2]]) {
+      const points = list(12, (t) => surface.at(
+        from + (to - from) * t + Math.sign(from) * 0.035 * Math.sin(t * 4), 0.5 + (end - 0.5) * t, 0.022));
+      merger.add(taper(points, detail.around, (t) => 0.019 * (1 - t * 0.8), 0.7), hair);
+    }
+  } else if (f.style === 'ponytail') {
+    // Tied above the headband, falls down behind it.
+    const curve = new THREE.CatmullRomCurve3([
+      vec(0, 0.98, -0.55), vec(0, 1.17, -0.85), vec(0, 1.08, -1.2), vec(0, 0.62, -1.4), vec(0, 0.05, -1.4), vec(0, -0.55, -1.28),
+    ]);
+    const thickness = (t) => 0.02 + 0.27 * smooth(-0.35, 0.4, t) * (1 - t ** 2.6);
+    merger.add(taper(curve.getPoints(detail.along), 2 * detail.around, thickness, 1.1, X_AXIS), hair);
+    merger.add(new THREE.SphereGeometry(1, ...detail.ball), new THREE.Color(HAIR_TIE),
+      new THREE.Matrix4().makeRotationX(-0.6).scale(vec(0.17, 0.17, 0.09)).setPosition(0, 1.1, -0.72));
+  } else if (f.style === 'braid') {
+    // French braid: plaited along the head from the crown, under the headband, then down the back.
+    addPlait(merger, [
+      vec(0, 1.17, -0.3), vec(0, 0.98, -0.72), vec(0, 0.6, -1.0), vec(0, 0.1, -1.13), vec(0, -0.4, -1.12), vec(0, -0.9, -1.12), vec(0, -1.35, -1.15),
+    ], (t) => 0.11 + 0.12 * smooth(0, 0.35, t) - 0.1 * smooth(0.55, 1, t), X_AXIS, hair, detail);
+  } else if (f.style === 'pigtails') {
+    for (const side of [1, -1]) {
+      // From behind the ears over the shoulders to the front.
+      addPlait(merger, [
+        vec(side * 0.72, 0.4, -0.78), vec(side * 0.97, 0.02, -0.5), vec(side * 1.05, -0.4, -0.3), vec(side * 1.03, -0.85, -0.08), vec(side * 1, -1.28, 0.12),
+      ], (t) => 0.17 - 0.06 * smooth(0.4, 1, t), Z_AXIS, hair, detail);
+    }
+  }
+}
+
+function addBeard(merger, f, surface, detail) {
+  if (f.beard === 'shaven' || f.beard === 'stubble') return; // stubble: see addSkin()
+  merger.add(beardSurface(f, surface, detail), new THREE.Color(f.beardColour));
 }
 
 /**
@@ -554,6 +718,7 @@ function headGeometry(f, detail, withLids) {
   }
   addBrows(merger, f, surface, detail);
   addMouth(merger, f, surface, detail);
+  addBeard(merger, f, surface, detail);
   addHair(merger, f, surface, detail);
   addGlasses(merger, f, surface, detail);
   return merger.build();
@@ -563,7 +728,7 @@ const bandGeometries = new Map(); // shared by all heads
 
 /** Headband that fits around a hair style. */
 function bandGeometry(style) {
-  const k = { curly: 1.15, bob: 1.165 }[style] || 1.125;
+  const k = HAIR[style].band;
   let geometry = bandGeometries.get(k);
   if (!geometry) {
     const radius = (y) => Math.sqrt(1 - (y / (B * k)) ** 2) * k;
