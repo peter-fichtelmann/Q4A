@@ -42,7 +42,7 @@ from tutorial import setup_tutorial_room
 import player_switch
 from name_filter import check_name, clean_name, warm_up as warm_up_name_filter
 import logging
-logging.basicConfig(level=logging.INFO)
+logging.basicConfig(level=logging.WARNING)
 logger = logging.getLogger('quadball')
 
 @contextlib.asynccontextmanager
@@ -2169,7 +2169,7 @@ async def game_loop_manager():
     While the players of a room line up (GameRoom.startup), only the tutorial director, the startup and the state broadcast run.
     Per room and tick: tutorial director, game logic, referee calls, computer players (every
     COMPUTER_PLAYER_TICK_RATE ticks), logs, state broadcast. The logic and the computer players run in
-    the event loop, so slow ticks delay all rooms. Every 100 ticks the timings are printed: the averages
+    the event loop, so slow ticks delay all rooms. Every 100 ticks the timings are logged (level INFO): the averages
     are per loop tick over all rooms, also for the computer players that only move in some of the ticks.
     """
     clock_tick = 1.0 / Config.FPS
@@ -2209,9 +2209,9 @@ async def game_loop_manager():
             avg_cpu_player_time = sum(cpu_player_times) * 1000 / (100) if cpu_player_times else 0
             max_logic_update_time = max(logic_update_times) * 1000 if logic_update_times else 0
             max_cpu_player_time = max(cpu_player_times) * 1000 if cpu_player_times else 0
-            print(f"Tick {tick_counter} - Avg logic update time: {avg_logic_update_time:.1f}ms,  Max logic update time: {max_logic_update_time:.1f}ms")
+            logger.info(f"Tick {tick_counter} - Avg logic update time: {avg_logic_update_time:.1f}ms,  Max logic update time: {max_logic_update_time:.1f}ms")
             # print(f"logic update time list: {logic_update_times}")
-            print(f"Average CPU player time: {avg_cpu_player_time:.1f}ms, Max CPU player time: {max_cpu_player_time:.1f}ms")
+            logger.info(f"Average CPU player time: {avg_cpu_player_time:.1f}ms, Max CPU player time: {max_cpu_player_time:.1f}ms")
             # print(f"cpu player time list: {cpu_player_times}")
             logic_update_times.clear()
             cpu_player_times.clear()

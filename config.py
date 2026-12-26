@@ -11,7 +11,7 @@ class Config:
     """
     JSONL_LOGGING_ENABLED = True # write the room logs (RoomJsonlLogger)
     LOG_MAX_TOTAL_MB = 1000 # size of game_data/logs and game_data/replays together above which the oldest games are DELETED (room_cleanup.limit_logs), None: no limit
-    GAME_LOGIC_UPDATE_LOG_LEVEL = logging.DEBUG
+    GAME_LOGIC_UPDATE_LOG_LEVEL = logging.WARNING
     # Profiling, once per room: time the steps of GameLogic.update / of the computer player for the given number of
     # ticks / make_move calls from the start tick / move on, then log the TOP_N steps with the largest total time
     GAME_LOGIC_STEP_PROFILING_ENABLED = True
@@ -156,7 +156,7 @@ class Config:
     COMPUTER_PLAYER_MIN_DIR = 0
     COMPUTER_PLAYER_MIN_SPEED_REAL = 0
     COMPUTER_PLAYER_MIN_SPEED = COMPUTER_PLAYER_MIN_SPEED_REAL / GAME_TIME_TO_REAL_TIME_RATIO
-    COMPUTER_PLAYER_LOG_LEVEL = logging.DEBUG
+    COMPUTER_PLAYER_LOG_LEVEL = logging.WARNING # logging.INFO: the decisions of the computer players are written to *_computer_player.log
     COMPUTER_PLAYER_DEFAULT_SKILL = 'medium' # skill level of a team's computer players in a new room (a key of skill_kwargs['levels']), set per team in the room lobby
     COMPUTER_PLAYER_KWARGS = { # constructor arguments of the ComputerPlayerOrchestrator, which passes the nested dicts on to the named classes
         'skill_kwargs': { # TeamSkill: what differs between the skill levels of a team's computer players
