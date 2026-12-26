@@ -1,5 +1,7 @@
-// Crowd bed for the game page plus the cheer for a goal or a flag-runner catch, the
-// referee's voice (speak) and the mute button.
+// Background of the game page (music during the line-up, the crowd bed from "Sticks up!" on), the
+// cheer for a goal or a flag-runner catch, the referee's voice (speak) and the mute button.
+// setBackground() says what should play; while the browser blocks audio it starts with the next gesture.
+//
 // A beat makes the crowd swell: the bed jumps to 1.75x and fades back over 1s.
 //
 // One atmosphere track plays at half volume; 1.5s before it ends a different one
@@ -24,7 +26,13 @@ const EVENT_SOUNDS = [
   '/client/assets/sound_effects/event_sounds/score_goal-2.mp3',
 ];
 
+const LINE_UP_MUSIC = '/client/assets/music/battleThemeA.mp3';
+
 const ATMOSPHERE_VOLUME = 0.5;
+const MUSIC_VOLUME = 0.4;
+// Ends within the quiet phase before "Sticks down!" (Config.STARTUP_QUIET_TIME).
+const BACKGROUND_FADE_MS = 1200;
+const FADE_STEP_MS = 40;
 const EVENT_VOLUME = 1.0;
 const WHISTLE_VOLUME = 0.5;
 const WHISTLE_SECONDS = 0.55;
@@ -43,7 +51,14 @@ const UNLOCK_EVENTS = ['pointerdown', 'touchstart', 'keydown'];
 // Continues the fullscreen / player-switch button column.
 const MUTE_BUTTON_TOP = 154;
 
+// What should be heard in the background: 'music', 'crowd' or null.
+let background = null;
 let started = false;
+let music = null;
+// Elements on their way out. Kept so muting reaches them.
+const fadingElements = new Set();
+// Crowd track loaded ahead of the start of the game: { index, element }.
+let preparedTrack = null;
 let muted = false;
 // Player-chosen loudness (0..1) applied on top of every sound; kept across games.
 const VOLUME_STORAGE_KEY = 'q4a_master_volume';
@@ -113,7 +128,8 @@ export function swellAtmosphere() {
 
 /** Play one atmosphere track and chain the next one to its end. Resolves once it plays. */
 function playTrack(index) {
-  const element = new Audio(ATMOSPHERE_TRACKS[index]);
+  const element = preparedTrack && preparedTrack.index === index ? preparedTrack.element : new Audio(ATMOSPHERE_TRACKS[index]);
+  preparedTrack = null;
   element.volume = atmosphereVolume();
   element.muted = muted;
   element.preload = 'auto';
@@ -121,7 +137,8 @@ function playTrack(index) {
 
   let successorStarted = false;
   const startSuccessor = () => {
-    if (successorStarted) return;
+    // A track that is not live anymore was stopped or is fading out.
+    if (successorStarted || !liveTracks.has(element)) return;
     successorStarted = true;
     playTrack(pickOtherTrackIndex(index)).catch(() => {});
   };
@@ -139,42 +156,99 @@ function playTrack(index) {
   // so chain here instead of letting the bed die. The old element is otherwise
   // left alone — playing out its last 1.5s under the new one is the crossfade.
   element.addEventListener('ended', () => {
-    liveTracks.delete(element);
     startSuccessor();
+    liveTracks.delete(element);
   });
 
   return toPromise(element.play());
 }
 
-function stopAllTracks() {
-  for (const element of liveTracks) element.pause();
-  liveTracks.clear();
+/** Fade an element out and stop it. */
+function fadeOut(element) {
+  const startMs = performance.now();
+  const startVolume = element.volume;
+  fadingElements.add(element);
+  const timer = setInterval(() => {
+    const progress = (performance.now() - startMs) / BACKGROUND_FADE_MS;
+    if (progress < 1) {
+      element.volume = startVolume * (1 - progress);
+      return;
+    }
+    clearInterval(timer);
+    element.pause();
+    fadingElements.delete(element);
+  }, FADE_STEP_MS);
+}
+
+/** Start the music of the line-up. Idempotent; rejects while autoplay is still blocked. */
+function startMusic() {
+  if (music && !music.paused) return Promise.resolve();
+  if (!music) {
+    music = new Audio(LINE_UP_MUSIC);
+    music.loop = true;
+    music.volume = MUSIC_VOLUME * masterVolume;
+    music.muted = muted;
+  }
+  // A blocked element is kept for the next try: a second one for the same file may wait for the first.
+  return toPromise(music.play());
+}
+
+/** Play what setBackground() asked for, unless it plays already. Rejects while autoplay is still blocked. */
+function playBackground() {
+  if (background === 'music') return startMusic();
+  if (background === 'crowd') return startAtmosphere();
+  return Promise.resolve();
+}
+
+/** Change the background to 'music', 'crowd' or null (silence); what played before fades out. */
+export function setBackground(next) {
+  if (next === background) return;
+  background = next;
+  if (next !== 'music' && music) {
+    fadeOut(music);
+    music = null;
+  }
+  if (next !== 'crowd' && liveTracks.size > 0) {
+    const tracks = [...liveTracks];
+    liveTracks.clear();
+    started = false;
+    tracks.forEach(fadeOut);
+  }
+  playBackground().catch(() => {}); // the next gesture tries again
+}
+
+/** Load the crowd and wake up the whistle, so that both are heard without delay at "Sticks up!". */
+export function prepareGameStart() {
+  if (!preparedTrack && !started) {
+    const index = Math.floor(Math.random() * ATMOSPHERE_TRACKS.length);
+    const element = new Audio(ATMOSPHERE_TRACKS[index]);
+    element.preload = 'auto';
+    element.load();
+    preparedTrack = { index, element };
+  }
+  wakeWhistle();
 }
 
 /** Start the crowd bed. Idempotent; rejects while autoplay is still blocked. */
-export function startAtmosphere() {
+function startAtmosphere() {
   if (started) return Promise.resolve();
   started = true;
-  const index = Math.floor(Math.random() * ATMOSPHERE_TRACKS.length);
-  return playTrack(index).catch((err) => {
-    // Still blocked: forget the attempt so a later gesture can retry.
-    started = false;
-    stopAllTracks();
+  const index = preparedTrack ? preparedTrack.index : Math.floor(Math.random() * ATMOSPHERE_TRACKS.length);
+  const [blocked] = liveTracks; // from an earlier try
+  return (blocked ? toPromise(blocked.play()) : playTrack(index)).catch((err) => {
+    if (background === 'crowd') started = false; // still blocked, a later gesture tries again
     throw err;
   });
 }
 
-/** Wait for the first user gesture, then start the bed. */
-export function unlockOnFirstGesture() {
+/**
+ * Start the background with a user gesture if the browser blocked it before. Listens for as long as
+ * the page is open: some browsers block every new element, so also the crowd after the music.
+ */
+export function unlockOnGesture() {
   if (unlockRegistered) return;
   unlockRegistered = true;
-  const onGesture = () => {
-    startAtmosphere()
-      .then(() => {
-        for (const name of UNLOCK_EVENTS) window.removeEventListener(name, onGesture);
-      })
-      .catch(() => {});  // keep listening and retry on the next gesture
-  };
+  const onGesture = () => { playBackground().catch(() => {}); };
   for (const name of UNLOCK_EVENTS) window.addEventListener(name, onGesture);
 }
 
@@ -190,13 +264,20 @@ export function playScoreSound() {
 
 let whistleContext = null;
 
-/** One short blast of the referee's whistle, at the player's master volume. Synthesised, there is no recording. */
-export function playWhistle() {
+/** Get the audio context of the whistle running, which takes a moment. Returns null without Web Audio. */
+function wakeWhistle() {
   const ContextClass = window.AudioContext || window.webkitAudioContext;
-  if (muted || !ContextClass) return;
+  if (!ContextClass) return null;
   if (!whistleContext) whistleContext = new ContextClass();
   whistleContext.resume().catch(() => {});
-  const ctx = whistleContext;
+  return whistleContext;
+}
+
+/** One short blast of the referee's whistle, at the player's master volume. Synthesised, there is no recording. */
+export function playWhistle() {
+  if (muted) return;
+  const ctx = wakeWhistle();
+  if (!ctx) return;
   const start = ctx.currentTime + 0.02;
   const end = start + WHISTLE_SECONDS;
 
@@ -305,8 +386,10 @@ function spokenLanguage() {
 }
 
 /** A voice for `language` and the pitch to use for `gender`; `voice` is null without any. */
-function pickVoice(gender, language) {
-  const voices = voicesFor(language);
+function pickVoice(gender, language, preferInstalled) {
+  const all = voicesFor(language);
+  const installed = all.filter((voice) => voice.localService);
+  const voices = preferInstalled && installed.length > 0 ? installed : all;
   const hints = gender === 'female' ? FEMALE_VOICE_HINTS : MALE_VOICE_HINTS;
   // 'female' contains 'male', so whole words are compared and female names are excluded for men.
   const matching = voices.filter((voice) => nameMatches(voice.name, hints)
@@ -315,12 +398,34 @@ function pickVoice(gender, language) {
   return { voice: voices[0] || null, pitch: FALLBACK_PITCH[gender] };
 }
 
-/** A random male or female referee for speak(): { language, voice, pitch }, null without speech. */
-export function pickReferee() {
+/**
+ * A random male or female referee for speak(): { language, voice, pitch, onsetMs }, null without speech.
+ * preferInstalled: rather no online voice, which take longer and not always the same time to answer.
+ * onsetMs: how long the voice took from speak() to the first word the last time, null if not known.
+ */
+export function pickReferee({ preferInstalled = false } = {}) {
   if (typeof window === 'undefined' || !window.speechSynthesis) return null;
   const gender = Math.random() < 0.5 ? 'female' : 'male';
   const language = spokenLanguage();
-  return { language, ...pickVoice(gender, language) };
+  return { language, ...pickVoice(gender, language, preferInstalled), onsetMs: null };
+}
+
+// Referenced until the next one: Chrome drops the events of an utterance that was garbage collected.
+let lastUtterance = null;
+
+/** Measure referee.onsetMs with this utterance, which is about to be spoken. */
+function measureOnset(utterance, referee) {
+  if (window.speechSynthesis.speaking || window.speechSynthesis.pending) return; // it has to wait for others
+  const askedMs = performance.now();
+  let wordHeard = false;
+  utterance.onstart = () => { if (!wordHeard) referee.onsetMs = performance.now() - askedMs; };
+  // Voices begin with about 0.1 s of silence. The installed ones report the sentence at its start
+  // and the first word, also with index 0, when it is heard; online voices report neither.
+  utterance.onboundary = (event) => {
+    if (event.charIndex !== 0) return;
+    referee.onsetMs = performance.now() - askedMs;
+    wordHeard = true;
+  };
 }
 
 /**
@@ -334,7 +439,25 @@ export function speak(buildText, referee = pickReferee()) {
   if (voice) { utterance.voice = voice; utterance.lang = voice.lang; } else { utterance.lang = I18N.speechTag(language); }
   utterance.pitch = pitch;
   utterance.volume = masterVolume;
+  measureOnset(utterance, referee);
+  lastUtterance = utterance;
   window.speechSynthesis.speak(utterance);
+}
+
+/** Load the voice of `referee` with something nobody hears: the first words of a voice can take a second. */
+export function wakeReferee(referee) {
+  if (muted || !referee) return;
+  const utterance = new SpeechSynthesisUtterance('a');
+  if (referee.voice) { utterance.voice = referee.voice; utterance.lang = referee.voice.lang; }
+  utterance.volume = 0;
+  utterance.rate = 2;
+  window.speechSynthesis.speak(utterance);
+}
+
+/** Stop what is spoken or waits to be spoken, so that the next words are not late. */
+export function interruptSpeech() {
+  const synthesis = window.speechSynthesis;
+  if (synthesis && (synthesis.speaking || synthesis.pending)) synthesis.cancel();
 }
 
 // Some browsers load the voice list asynchronously; touching it early starts that load.
@@ -351,12 +474,14 @@ export function setMasterVolume(volume) {
   masterVolume = Math.min(1, Math.max(0, Number(volume) || 0));
   try { localStorage.setItem(VOLUME_STORAGE_KEY, String(masterVolume)); } catch (e) {}
   for (const element of liveTracks) element.volume = atmosphereVolume();
+  if (music) music.volume = MUSIC_VOLUME * masterVolume;
 }
 
 /** Mute or unmute every sound of this page; unlike the volume this is not remembered. */
 export function setMuted(nextMuted) {
   muted = !!nextMuted;
-  for (const element of liveTracks) element.muted = muted;
+  for (const element of [...liveTracks, ...fadingElements]) element.muted = muted;
+  if (music) music.muted = muted;
   updateMuteButton();
 }
 
@@ -383,7 +508,7 @@ export function ensureMuteButton() {
   onActivate(btn, () => {
     setMuted(!muted);
     // The tap is itself a gesture, so it can double as the autoplay unlock.
-    if (!muted) startAtmosphere().catch(() => {});
+    if (!muted) playBackground().catch(() => {});
   });
   document.body.appendChild(btn);
   muteButton = btn;

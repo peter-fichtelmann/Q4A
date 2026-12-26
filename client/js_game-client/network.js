@@ -195,7 +195,12 @@ export function handleMessage(message) {
     ensureViewButtons();
     if (message.paused) applyPauseState(message.paused);
     // after a reconnect the line-up may be over
-    if (message.startup) handleStartup(message.startup, { joining: true }); else State.startup = null;
+    if (message.startup) {
+      handleStartup(message.startup, { joining: true });
+    } else {
+      State.startup = null;
+      Audio.setBackground('crowd');
+    }
     // Baseline only, so joining a running game does not replay its goals.
     Audio.noteScore(State.gameState && State.gameState.score);
     Audio.noteKnockouts(State.gameState && State.gameState.players);

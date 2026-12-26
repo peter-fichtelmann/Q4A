@@ -27,6 +27,7 @@ class GameStartup:
         offensive:   the players starting in the opponents' half choose their position
         remaining:   all others except the runners choose their position
         ready_0/1:   the humans of team 0 / 1 confirm that they are ready
+        quiet:       a short silence before the calls, the clients fade out their music
         sticks_down: "Sticks down!" was called
         ready_call:  "Ready!" was called
         sticks_up:   "Sticks up!" was called, the game runs (is_active is False)
@@ -37,10 +38,11 @@ class GameStartup:
     REMAINING = 'remaining'
     READY_0 = 'ready_0'
     READY_1 = 'ready_1'
+    QUIET = 'quiet'
     STICKS_DOWN = 'sticks_down'
     READY_CALL = 'ready_call'
     STICKS_UP = 'sticks_up'
-    PHASES = [WAITING, OFFENSIVE, REMAINING, READY_0, READY_1, STICKS_DOWN, READY_CALL, STICKS_UP]
+    PHASES = [WAITING, OFFENSIVE, REMAINING, READY_0, READY_1, QUIET, STICKS_DOWN, READY_CALL, STICKS_UP]
 
     # Seen from team 0 (own hoops at low x): where players without a choice of their own like to start
     _PREFERRED_X_OFFENSIVE = 35.0
@@ -59,6 +61,7 @@ class GameStartup:
                  keeper_line_distance: float = 1.5,
                  opponent_distance: float = 1.0,
                  call_interval: float = 2.0,
+                 quiet_time: float = 1.5,
                  connect_time_limit: float = 10.0,
                  disconnect_grace: float = 3.0,
                  cpu_choice_time: float = 1.0,
@@ -78,6 +81,7 @@ class GameStartup:
             keeper_line_distance: Distance of a player in the opponents' half to the keeper zone line.
             opponent_distance: Shoulder to shoulder distance between opponents on the starting sideline.
             call_interval: Time between the calls of the referee.
+            quiet_time: Time between the last team being ready and the first call.
             connect_time_limit: Longest wait for humans who have not opened the game page yet.
             disconnect_grace: A human away for longer than this is not waited for anymore.
             cpu_choice_time: Computer players set their position this long after they may choose it.
@@ -95,6 +99,7 @@ class GameStartup:
         self.keeper_line_distance = keeper_line_distance
         self.opponent_distance = opponent_distance
         self.call_interval = call_interval
+        self.quiet_time = quiet_time
         self.connect_time_limit = connect_time_limit
         self.disconnect_grace = disconnect_grace
         self.cpu_choice_time = cpu_choice_time
@@ -253,7 +258,7 @@ class GameStartup:
         elif self.phase in (self.READY_0, self.READY_1):
             if (self.phase_time >= self.min_ready_time and not self._not_ready_ids()) or self._is_time_up():
                 self._next_phase()
-        elif self.phase_time >= self.call_interval - 1e-6:
+        elif self.phase_time >= (self.quiet_time if self.phase == self.QUIET else self.call_interval) - 1e-6:
             self._next_phase()
 
     def _is_time_up(self) -> bool:

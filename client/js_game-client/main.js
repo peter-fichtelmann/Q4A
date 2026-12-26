@@ -110,7 +110,7 @@ export function initializeCanvas() {
     });
   }
 
-  Audio.unlockOnFirstGesture();
+  Audio.unlockOnGesture();
   Network.connectGame();
   gameLoop();
   setInterval(Input.update, 50);

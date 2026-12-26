@@ -57,6 +57,15 @@ Sounds
   Files:   assets/sound_effects/gregor_quendel_-_free_crowd_cheering_sounds_-_mp3/
   Changes: none; the game does not play these files
 
+Music
+-----
+
+"Battle Theme A" by cynicmusic / The Cynic Project (cynicmusic.com, pixelsphere.org)
+  Source:  https://opengameart.org/content/battle-theme-a
+  License: CC0 1.0, https://creativecommons.org/publicdomain/zero/1.0/
+  Files:   client/assets/music/battleThemeA.mp3
+  Changes: none; the game fades it out before the start
+
 Word lists of the name filter
 -----------------------------
 

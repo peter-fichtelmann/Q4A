@@ -220,16 +220,16 @@ The message types are listed in the docstrings of the two WebSocket handlers in 
 		- `view.js`, `view_buttons.js` — switching and turning the camera
 		- `followed_player.js` — whose eyes the player view looks through
 		- `broadcast/` — the 3D views: broadcast camera and player's eyes (three.js)
-		- `audio.js` — crowd sounds, referee voice, volume
+		- `audio.js` — line-up music, crowd sounds, referee voice, volume
 		- `penalty_announcements.js`, `match_popups.js` — referee calls, flag catch and game over boxes
 		- `match_stats.js` — panel with the statistics
-		- `startup.js` — box, referee calls and whistle of the line-up before the game
+		- `startup.js` — box, music, referee calls and whistle of the line-up before the game
 		- `match_replay.js` — slow motion replays of a flag catch and of the goal that ends the overtime, in their boxes
 		- `claim.js`, `player_switch.js`, `settings.js`, `fullscreen.js` — buttons and the settings menu
 		- `config.js`, `palette.js`, `viewport.js`, `utils.js` — sizes, colors, canvas size, helpers
 	- `replay/` — the replay room: loading a recording, playing it, timeline with the events
 	- `tutorial/` — client side of the tutorial (Donatella, speech bubbles, steps)
-	- `assets/` — the sounds the game plays
+	- `assets/` — the sounds and the music the game plays
 	- `vendor/three/` — vendored three.js build
 - `assets/` — original sound recordings
 - `images/` — graphics for this README

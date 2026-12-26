@@ -164,7 +164,8 @@ async function start() {
   State.canvas.addEventListener('mousemove', (e) => { State.mousePos = { x: e.offsetX, y: e.offsetY }; });
   enableMouseTurning(State.canvas, [0, 2]);
   View.applySavedViewMode();
-  Audio.unlockOnFirstGesture();
+  Audio.unlockOnGesture();
+  Audio.setBackground('crowd');
   showStatus(null);
   playback.toggle(1);
   requestAnimationFrame(loop);

@@ -108,6 +108,7 @@ class Config:
     LOBBY_ABSENCE_TIME_LIMIT = 60 # until a player who left the room lobby is removed from the room
     ABSENT_PLAYER_TIME_LIMIT = 15 # after the start until the computer steers the player of a human who has not opened the game page
     STARTUP_CALL_INTERVAL = 2.0 # between "Sticks down!", "Ready!" and "Sticks up!"
+    STARTUP_QUIET_TIME = 1.5 # between the last team being ready and "Sticks down!"; the clients fade out their music (audio.js, BACKGROUND_FADE_MS)
     STARTUP_RUNNER_ZONE_X = 2.0 # the starting runner zone and the volleyball runner starting line reach this far from the midline to both sides
     STARTUP_RUNNER_MIDLINE_DISTANCE = 0.5 # inside shoulder of a designated runner to the midline
     STARTUP_KEEPER_LINE_DISTANCE = 1.5 # player starting in the opponents' half to the keeper zone line

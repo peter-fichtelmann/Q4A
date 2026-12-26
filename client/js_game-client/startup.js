@@ -1,5 +1,5 @@
 // The line-up before the game runs (GameStartup on the server): the white box that says what
-// happens and what this player has to do, the referee's calls and the whistle.
+// happens and what this player has to do, the music, the referee's calls and the whistle.
 //
 // The server sends a `startup` message whenever something changes; State.startup holds the latest
 // one until "Sticks up!". rendering.js and broadcast/ground_marks.js mark the allowed positions
@@ -9,7 +9,9 @@
 
 import { State } from './state.js';
 import { onActivate } from './utils.js';
-import { speak, pickReferee, playWhistle } from './audio.js';
+import {
+  speak, pickReferee, wakeReferee, interruptSpeech, playWhistle, setBackground, prepareGameStart,
+} from './audio.js';
 
 // Phase -> call of the referee, shown and spoken.
 const CALLS = {
@@ -31,6 +33,7 @@ const POSITION_TEXTS = {
 const WAITING_TEXTS = {
   offensive: 'The two players starting in the half of their opponents choose their positions.',
   remaining: 'All other players choose their positions in their own half.',
+  quiet: 'The game is about to start.',
 };
 const ROLE_TEXTS = {
   volleyball_runner: 'You are the volleyball runner: you start here and run for the volleyball.',
@@ -38,6 +41,9 @@ const ROLE_TEXTS = {
 };
 
 const STICKS_UP_BOX_MS = 1500;
+// Time from speak() to the first word while no call has been measured.
+const DEFAULT_ONSET_MS = 150;
+const MAX_ONSET_MS = 500; // more is a hiccup that the next call will not have
 
 // White like the match popups, but low on the screen: the starting sideline is at the top.
 const BOX_STYLE = 'position: fixed; left: 50%; bottom: 9vh; transform: translateX(-50%); '
@@ -56,6 +62,9 @@ const BUTTON_STYLE = 'margin-top: 8px; pointer-events: auto; cursor: pointer; pa
 let box = null;
 let shownText = null;
 let referee = null;           // one voice for the three calls
+let sticksDown = null;        // when "Sticks down!" arrived: { atMs, seq }, null if this client missed it
+let sticksUpTimer = null;
+let sticksUpSpoken = false;
 let sticksUpUntilMs = 0;      // the last call stays on screen for a moment while the game runs already
 
 /** This client's player may move along the starting sideline to choose a position. */
@@ -73,19 +82,77 @@ function sendReady() {
   if (socket && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'throw_start' }));
 }
 
+/** Music during the line-up, silence from shortly before "Sticks down!" on, the crowd while the game runs. */
+function updateBackground(phase) {
+  if (!phase || phase === 'sticks_up') setBackground('crowd');
+  else setBackground(phase === 'quiet' || CALLS[phase] ? null : 'music');
+}
+
+/** The referee speaks the call of a phase; it does not wait for the call before. */
+function callOut(phase) {
+  interruptSpeech();
+  speak((t) => t(CALLS[phase]), referee);
+}
+
+/**
+ * Voices need a moment before they are heard, so "Sticks up!" is spoken ahead of the message that
+ * starts the game: its S and the whistle then come together. Called when "Ready!" arrives; there are
+ * as many server ticks between all calls, and counting them follows a server with uneven ticks.
+ */
+function scheduleSticksUp() {
+  if (!sticksDown) return;
+  const readyMs = performance.now();
+  const readySeq = State.network.updateSeq;
+  const ticks = readySeq - sticksDown.seq;
+  if (ticks <= 0) return;
+  const tickMs = (readyMs - sticksDown.atMs) / ticks;
+  clearInterval(sticksUpTimer);
+  sticksUpTimer = setInterval(() => {
+    if (State.paused) return;
+    // The state of the tick of a call follows right after its message.
+    const ticksPassed = Math.max(0, State.network.updateSeq - readySeq - 1);
+    const lastTickMs = ticksPassed > 0 ? State.network.lastUpdateAtMs : readyMs;
+    const dueMs = lastTickMs + (ticks - ticksPassed) * tickMs;
+    const onsetMs = referee && referee.onsetMs !== null ? Math.min(referee.onsetMs, MAX_ONSET_MS) : DEFAULT_ONSET_MS;
+    if (performance.now() < dueMs - onsetMs) return;
+    clearInterval(sticksUpTimer);
+    if (!State.startup || State.startup.phase !== 'ready_call') return;
+    sticksUpSpoken = true;
+    callOut('sticks_up');
+  }, 10);
+}
+
 /** Handle a `startup` message. `joining`: it came with the initial state, so its call was made before. */
 export function handleStartup(message, { joining = false } = {}) {
   const phaseBefore = State.startup ? State.startup.phase : null;
   // phase null: called off (tutorial step left)
   State.startup = message.phase && message.phase !== 'sticks_up' ? message : null;
   sticksUpUntilMs = message.phase === 'sticks_up' ? performance.now() + STICKS_UP_BOX_MS : 0;
+  if (message.phase !== 'ready_call') clearInterval(sticksUpTimer);
+  const isNew = !joining && message.phase !== phaseBefore;
+  if (isNew && message.phase === 'sticks_up') playWhistle(); // first, it is the start of the game
+  updateBackground(message.phase);
+  if (message.phase === 'quiet' && isNew) {
+    prepareGameStart();
+    referee = pickReferee({ preferInstalled: true });
+    wakeReferee(referee);
+  }
   const call = CALLS[message.phase];
-  if (!call || joining || message.phase === phaseBefore) return;
-  if (message.phase === 'sticks_down' || !referee) referee = pickReferee();
-  speak((t) => t(call), referee);
+  if (!call || !isNew) {
+    if (joining || !call) sticksDown = null;
+    return;
+  }
+  if (!referee) referee = pickReferee({ preferInstalled: true });
+  if (message.phase === 'sticks_down') {
+    sticksDown = { atMs: performance.now(), seq: State.network.updateSeq };
+    sticksUpSpoken = false;
+  }
+  if (message.phase !== 'sticks_up' || !sticksUpSpoken) callOut(message.phase);
+  if (message.phase === 'ready_call') scheduleSticksUp();
   if (message.phase === 'sticks_up') {
-    playWhistle();
     referee = null;
+    sticksDown = null;
+    sticksUpSpoken = false;
   }
 }
 

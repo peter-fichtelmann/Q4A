@@ -455,6 +455,7 @@ class GameRoom:
             keeper_line_distance=Config.STARTUP_KEEPER_LINE_DISTANCE,
             opponent_distance=Config.STARTUP_OPPONENT_DISTANCE,
             call_interval=Config.STARTUP_CALL_INTERVAL,
+            quiet_time=Config.STARTUP_QUIET_TIME,
         )
 
     def count_stats(self) -> None:
