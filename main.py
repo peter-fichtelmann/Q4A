@@ -36,7 +36,8 @@ from config import Config
 from room_jsonl_logger import RoomJsonlLogger
 from state_broadcast import build_binary_state, client_config, live_extras, tick_time_seconds
 import game_replay
-from tutorial import setup_tutorial_room, mark_tutorial_room_abandoned, sweep_abandoned_tutorial_rooms
+from room_cleanup import limit_logs, mark_room_abandoned, sweep_abandoned_rooms
+from tutorial import setup_tutorial_room
 import player_switch
 from name_filter import check_name, clean_name, warm_up as warm_up_name_filter
 import logging
@@ -69,6 +70,7 @@ DEFAULT_TEAM_NAMES = ("Team A", "Team B")
 MAX_PLAYER_NAME_LENGTH = 32
 MAX_TEAM_NAME_LENGTH = 24
 MAX_APPEARANCE_ENTRIES = 60
+WS_CLOSE_ROOM_NOT_FOUND = 4404 # close code of the game WebSocket, see network.js
 LANGUAGE_POLICY_ERROR = "That name goes against our language policy: foul language, slurs and hate symbols are not allowed. Please choose another one."
 
 
@@ -277,6 +279,12 @@ class GameRoom:
         self.throw_assist_off_by: set = set()
         # Last human_names map broadcast, to send a new one only when it changes.
         self.last_human_names: Dict[str, str] = {}
+        # Players of the humans that have not opened the game page since the start, and when
+        # (time.monotonic()) their players go to the computer; None until the game loop sets it.
+        self.awaited_players: set = set()
+        self.awaited_until: Optional[float] = None
+        # time.monotonic() when the room lost its last connection, None while it has one (room_cleanup.py)
+        self.abandoned_at: Optional[float] = None
 
     @staticmethod
     def _slot_id(team_label: str, role: str, index: int) -> str:
@@ -414,6 +422,17 @@ class GameRoom:
             opponent_distance=Config.STARTUP_OPPONENT_DISTANCE,
             call_interval=Config.STARTUP_CALL_INTERVAL,
         )
+
+    def release_absent_players(self) -> None:
+        """Hand the players of humans who never came to the game page to the computer, some time after the start."""
+        if not self.awaited_players or self.is_tutorial:
+            return
+        if self.awaited_until is None:
+            self.awaited_until = time.monotonic() + Config.ABSENT_PLAYER_TIME_LIMIT
+        elif time.monotonic() >= self.awaited_until:
+            for player_id in self.awaited_players:
+                player_switch.release_to_connection_player(self, player_id)
+            self.awaited_players.clear()
 
     def is_starting_up(self) -> bool:
         """True while the players line up and the game does not run yet."""
@@ -1402,6 +1421,8 @@ async def websocket_lobby(websocket: WebSocket):
                         if pid in room.game_state.players
                     }
 
+                    room.awaited_players = set(room.controlled_player_by_player)
+
                     room.game_started = True
                     # reinitialize game logic system with all players and balls
                     room.game_logic = GameLogic(room.game_state, log_level=Config.GAME_LOGIC_UPDATE_LOG_LEVEL)
@@ -1474,7 +1495,7 @@ async def websocket_lobby(websocket: WebSocket):
                     except KeyError:
                         pass
 
-                mark_tutorial_room_abandoned(r)
+                mark_room_abandoned(r)
         except Exception:
             pass
 
@@ -1513,19 +1534,26 @@ async def websocket_game(websocket: WebSocket, room_id: str, player_id: str):
 
     room = lobby_manager.get_room(room_id)
     if not room:
-        await websocket.close(code=1000, reason="Room not found")
+        # the client stops reconnecting on this code
+        await websocket.close(code=WS_CLOSE_ROOM_NOT_FOUND, reason="Room not found")
         return
 
     client_id = str(uuid.uuid4())
     room.client_connections[client_id] = websocket
     room.game_client_player_ids[client_id] = player_id
-    home_id = room.home_entity_id(player_id)
+    room.abandoned_at = None
+    room.awaited_players.discard(player_id)
     is_spectator = room.players.get(player_id, {}).get("role") == "spectator"
-    if home_id in room.game_state.players and not is_spectator:
-        room.controlled_player_by_player.setdefault(player_id, home_id)
-        steered_player = room.game_state.players[room.controlled_player_by_player[player_id]]
-        player_switch.apply_human_tuning(steered_player)
-        steered_player.is_holding_tackle = False # the CPU may have steered it until now
+    if not is_spectator:
+        steered_id = player_switch.take_back(room, player_id)
+        if steered_id is not None:
+            steered_player = room.game_state.players[steered_id]
+            player_switch.apply_human_tuning(steered_player)
+            steered_player.is_holding_tackle = False # the CPU may have steered it until now
+    # A page that is loaded anew has no menu open, even if the old connection is not closed yet.
+    room.settings_open_by.discard(player_id)
+    if room.refresh_paused():
+        await broadcast_to_room(room, room.pause_state_message())
 
     try:
         # Send initial game state. This is the one broadcast carrying full player
@@ -1566,6 +1594,8 @@ async def websocket_game(websocket: WebSocket, room_id: str, player_id: str):
                 break
             except Exception as e:
                 logger.exception("Error receiving from websocket for room=%s player=%s: %s", room_id, player_id, e)
+                break
+            if raw.get('type') == 'websocket.disconnect':
                 break
             # Text messages remain JSON commands
             if raw.get('type') == 'websocket.receive' and 'text' in raw and raw['text'] is not None:
@@ -1696,18 +1726,18 @@ async def websocket_game(websocket: WebSocket, room_id: str, player_id: str):
         _drop_game_client(room, client_id)
         if room.refresh_paused():
             await broadcast_to_room(room, room.pause_state_message())
-        mark_tutorial_room_abandoned(room)
+        mark_room_abandoned(room)
 
 
 def _drop_game_client(room: GameRoom, client_id: str) -> None:
-    """Forget a game connection, its open settings menu and throw assist setting, and undo any player switch it made.
+    """Forget a game connection, its open settings menu and throw assist setting; its player goes to the computer.
 
-    A player the connection had taken over goes back to the CPU; the connection's
-    own player stays human-owned, so a reconnect lands where the URL points.
+    Nothing but the connection goes while the same human has another one: after a refresh or a
+    reconnect the old connection may close later than the new one opens.
     """
     room.client_connections.pop(client_id, None)
     connection_player_id = room.game_client_player_ids.pop(client_id, None)
-    if connection_player_id is not None:
+    if connection_player_id is not None and connection_player_id not in room.game_client_player_ids.values():
         room.settings_open_by.discard(connection_player_id)
         room.throw_assist_off_by.discard(connection_player_id)
         room.game_logic.process_action_logic.stop_holding_tackle(room.get_controlled_player_id(connection_player_id))
@@ -1817,10 +1847,16 @@ async def broadcast_human_names(room: GameRoom):
         await broadcast_to_room(room, {"type": "human_names", "human_names": human_names})
 
 
+def start_log_limit() -> None:
+    """Delete the oldest logs above Config.LOG_MAX_TOTAL_MB, off the event loop."""
+    asyncio.get_running_loop().run_in_executor(None, limit_logs, set(lobby_manager.rooms))
+
+
 @app.on_event("startup")
 async def startup_event():
     """Start the game loop shared by all rooms and load the name filter in the background"""
     asyncio.create_task(game_loop_manager())
+    start_log_limit()
     # Load the blacklist (and the profanity model when enabled, scikit-learn takes seconds) off the event loop,
     # so the first name change does not stall the games.
     asyncio.get_running_loop().run_in_executor(None, warm_up_name_filter)
@@ -1904,13 +1940,16 @@ async def game_loop_manager():
             # no rooms, sleep longer
             await asyncio.sleep(1.0)
             continue
-        # Remove tutorial rooms whose (single) human has been gone past the grace period.
+        # Remove rooms whose humans have all been gone past the grace period.
         try:
-            sweep_abandoned_tutorial_rooms(lobby_manager)
+            if sweep_abandoned_rooms(lobby_manager):
+                start_log_limit()
         except Exception:
-            logger.exception('Tutorial room sweep failed')
+            logger.exception('Room sweep failed')
         for room_id, room in list(lobby_manager.rooms.items()):
-            if room.game_started and not room.paused:
+            # a game that nobody is connected to stands still until somebody returns or the room is removed
+            if room.game_started and not room.paused and room.client_connections:
+                room.release_absent_players()
                 if Config.GAME_LOGIC_STEP_PROFILING_ENABLED and not room.step_profile_finished:
                     profile_start_tick = max(0, int(Config.GAME_LOGIC_STEP_PROFILE_START_TICK))
                     profile_num_ticks = max(0, int(Config.GAME_LOGIC_STEP_PROFILE_NUM_TICKS))

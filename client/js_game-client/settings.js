@@ -49,6 +49,11 @@ export function sendThrowAssist() {
   send('throw_assist', { enabled: throwAssist });
 }
 
+/** After a reconnect: the server took this menu for closed. */
+export function resendSettingsOpen() {
+  if (menuOpen) send('settings_open');
+}
+
 function setThrowAssist(enabled) {
   throwAssist = enabled;
   try { localStorage.setItem(THROW_ASSIST_STORAGE_KEY, enabled ? 'on' : 'off'); } catch (e) {}
@@ -158,7 +163,6 @@ function buildPanel() {
 
   const leaveBtn = el('button', BTN_CSS, t('Leave game'));
   leaveBtn.addEventListener('click', () => {
-    if (State.gameSocket) State.gameSocket.close();
     window.location.href = '/';
   });
   card.appendChild(leaveBtn);

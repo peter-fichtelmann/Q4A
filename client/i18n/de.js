@@ -225,6 +225,8 @@ window.I18N.register('de', {
         'Change game room (teams, positions & computer skill)': 'Spielraum ändern (Teams, Positionen & Computerstärke)',
         'Resume game': 'Weiterspielen',
         'Leave game': 'Spiel verlassen',
+        'Connection lost. Reconnecting …': 'Verbindung unterbrochen. Sie wird wiederhergestellt …',
+        'This game no longer exists.': 'Dieses Spiel gibt es nicht mehr.',
         '← Back to settings': '← Zurück zu den Einstellungen',
         'A player': 'Jemand',
         'Game paused – {who} is in the settings menu': 'Spiel pausiert – {who} ist in den Einstellungen',

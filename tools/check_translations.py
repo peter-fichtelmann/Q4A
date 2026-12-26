@@ -39,6 +39,7 @@ TABLES = {
     "js_game-client/startup.js": ["CALLS", "READY_QUESTIONS", "POSITION_TEXTS", "WAITING_TEXTS", "ROLE_TEXTS"],
     "js_game-client/settings.js": ["VIEW_NAMES"],
     "js_game-client/player_switch.js": ["REASON_MESSAGES"],
+    "js_game-client/connection_notice.js": ["NOTICE_TEXTS"],
     "js_game-client/penalty_announcements.js": ["RULE_LABELS"],
     "replay/replay_room.js": ["STATUS_TEXTS"],
     "tutorial/engine.js": ["SECTION_LABELS"],

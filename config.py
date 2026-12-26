@@ -10,6 +10,7 @@ class Config:
     GameRoom (main.py) copies the rule parameters to the GameState and the physics parameters to the players and balls.
     """
     JSONL_LOGGING_ENABLED = True # write the room logs (RoomJsonlLogger)
+    LOG_MAX_TOTAL_MB = 1000 # size of game_data/logs and game_data/replays together above which the oldest games are DELETED (room_cleanup.limit_logs), None: no limit
     GAME_LOGIC_UPDATE_LOG_LEVEL = logging.DEBUG
     # Profiling, once per room: time the steps of GameLogic.update / of the computer player for the given number of
     # ticks / make_move calls from the start tick / move on, then log the TOP_N steps with the largest total time
@@ -104,6 +105,7 @@ class Config:
     # Startup of a game (GameStartup), in real seconds and m
     STARTUP_TIME_LIMIT = 20 # to choose the starting position and to confirm being ready; default of a new room, None: no limit
     STARTUP_TIME_LIMIT_RANGE = (5, 120) # what the room creator can choose
+    ABSENT_PLAYER_TIME_LIMIT = 15 # after the start until the computer steers the player of a human who has not opened the game page
     STARTUP_CALL_INTERVAL = 2.0 # between "Sticks down!", "Ready!" and "Sticks up!"
     STARTUP_RUNNER_ZONE_X = 2.0 # the starting runner zone and the volleyball runner starting line reach this far from the midline to both sides
     STARTUP_RUNNER_MIDLINE_DISTANCE = 0.5 # inside shoulder of a designated runner to the midline

@@ -9,12 +9,21 @@ import { showPrompt } from './fullscreen.js';
 import { ensureButtons, showForbidden } from './player_switch.js';
 import { ensureClaimButton, updateClaimButton } from './claim.js';
 import * as Audio from './audio.js';
-import { ensureSettingsButton, applyPauseState, sendThrowAssist } from './settings.js';
+import { ensureSettingsButton, applyPauseState, sendThrowAssist, resendSettingsOpen } from './settings.js';
 import { handlePenaltyTurnover, handleInbounding, handleReset } from './penalty_announcements.js';
 import { applySavedViewMode } from './view.js';
 import { ensureViewButtons } from './view_buttons.js';
 import { recordState } from './match_replay.js';
 import { handleStartup } from './startup.js';
+import { showConnectionNotice } from './connection_notice.js';
+
+// Close code of the server for a room it does not have (WS_CLOSE_ROOM_NOT_FOUND in main.py).
+const ROOM_NOT_FOUND = 4404;
+// Waits before the attempts to reconnect; the last one repeats.
+const RECONNECT_DELAYS_MS = [1000, 2000, 4000, 5000];
+let failedAttempts = 0;
+// The player is on the way to another page: closing is no loss of the connection.
+let leaving = false;
 
 function getNowMs() {
   return (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
@@ -62,10 +71,35 @@ export function connectGame() {
   // Starts as our own player; the server tells us when a switch moves it.
   State.localPlayerId = State.connectionPlayerId;
   if (!State.roomId || !State.connectionPlayerId) { window.location.href = '/'; return; }
+  window.addEventListener('pagehide', () => { leaving = true; });
+  // back from the browser's page cache, where the socket was closed
+  window.addEventListener('pageshow', (event) => { if (event.persisted) window.location.reload(); });
+  openSocket();
+}
+
+/** Close the connection for good, before going to another page. */
+export function leaveGame() {
+  leaving = true;
+  if (State.gameSocket) State.gameSocket.close();
+}
+
+/** The connection is gone: try again until the server answers, unless it no longer has the room. */
+function handleClose(event) {
+  console.log('Game connection closed', event.code);
+  State.throwCharge.pressed = false; // the server ended the charge
+  if (leaving) return;
+  if (event.code === ROOM_NOT_FOUND) { showConnectionNotice('gone'); return; }
+  showConnectionNotice('reconnecting');
+  const delay = RECONNECT_DELAYS_MS[Math.min(failedAttempts, RECONNECT_DELAYS_MS.length - 1)];
+  failedAttempts += 1;
+  setTimeout(() => { if (!leaving) openSocket(); }, delay);
+}
+
+function openSocket() {
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   State.gameSocket = new WebSocket(`${protocol}//${window.location.host}/ws/game/${State.roomId}/${State.connectionPlayerId}`);
   State.gameSocket.binaryType = 'arraybuffer';
-  State.gameSocket.onopen = () => { sendThrowAssist(); };
+  State.gameSocket.onopen = () => { sendThrowAssist(); resendSettingsOpen(); };
   State.gameSocket.onmessage = (event) => {
     try {
       if (event.data instanceof ArrayBuffer) {
@@ -88,7 +122,7 @@ export function connectGame() {
     }
   };
   State.gameSocket.onerror = (error) => { console.error('Game WebSocket error:', error); };
-  State.gameSocket.onclose = () => { console.log('Game connection closed'); };
+  State.gameSocket.onclose = handleClose;
 }
 
 /** Take over the constants the server draws and plays with (`config` of its initial state). */
@@ -114,6 +148,10 @@ export function applyServerConfig(cfg) {
  */
 export function handleMessage(message) {
   if (message.type === 'initial_state') {
+    // The tutorial's steps listen to the socket they started with, so they start again on a new one.
+    if (failedAttempts > 0 && message.is_tutorial) { window.location.reload(); return; }
+    failedAttempts = 0;
+    showConnectionNotice(null);
     State.gameState = message.game_state;
     if (message.players_order) State.playersOrder = message.players_order;
     if (message.balls_order) State.ballsOrder = message.balls_order;
@@ -145,7 +183,8 @@ export function handleMessage(message) {
     ensureSettingsButton();
     ensureViewButtons();
     if (message.paused) applyPauseState(message.paused);
-    if (message.startup) handleStartup(message.startup, { joining: true });
+    // after a reconnect the line-up may be over
+    if (message.startup) handleStartup(message.startup, { joining: true }); else State.startup = null;
     // Baseline only, so joining a running game does not replay its goals.
     Audio.noteScore(State.gameState && State.gameState.score);
     Audio.noteKnockouts(State.gameState && State.gameState.players);
@@ -459,6 +498,6 @@ export function parseBinaryState(arrayBuffer) {
 }
 
 export function returnToLobby() {
-  if (State.gameSocket) State.gameSocket.close();
+  leaveGame();
   window.location.href = '/';
 }

@@ -24,7 +24,7 @@
 
 import { Config } from './config.js';
 import { State } from './state.js';
-import { returnToLobby } from './network.js';
+import { leaveGame, returnToLobby } from './network.js';
 import { onActivate } from './utils.js';
 import { speak } from './audio.js';
 import { runReplay, closeReplay, isReplayPlaying } from './match_replay.js';
@@ -66,7 +66,7 @@ const COUNTDOWN_NUMBER_STYLE = 'font-size: 64px; font-weight: 800; line-height: 
 
 /** Opens the replay room (client/replay/) for the game that just ended. */
 function watchReplay() {
-  if (State.gameSocket) State.gameSocket.close();
+  leaveGame();
   window.location.href = `/replay?room=${encodeURIComponent(State.roomId)}`;
 }
 

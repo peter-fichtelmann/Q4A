@@ -314,16 +314,48 @@ def claim(room, connection_player_id: str, player_id: str) -> None:
 
 
 def release_to_connection_player(room, connection_player_id: str) -> None:
-    """Undo any switches for this connection when it goes away.
+    """Hand the player of this connection to the CPU when it goes away; see take_back for its return.
 
-    The connection's own player stays human-owned (an unconnected human is a
-    statue today, and this keeps that behaviour), while a player it had taken
-    over is handed back to the CPU.
+    In the tutorial only a switch is undone: the trainee's own player stays where
+    the scripted scene has put it.
     """
     controlled: Dict[str, str] = room.controlled_player_by_player
     current_id = controlled.get(connection_player_id)
+    if not room.is_tutorial:
+        controlled.pop(connection_player_id, None)
+        player = room.game_state.get_player(current_id) if current_id is not None else None
+        if player is not None:
+            room.game_logic.process_action_logic.cancel_throw_charge(current_id)
+            apply_cpu_tuning(player)
+            stop(player)
+        return
     # After an in-game slot move the slot's entity is no longer the connection's own id.
     home_id = room.home_entity_id(connection_player_id)
     if current_id is None or current_id == home_id:
         return
     apply_switch(room, connection_player_id, current_id, home_id)
+
+
+def take_back(room, connection_player_id: str) -> Optional[str]:
+    """Give a connection that (re)joins a player to steer; returns its id, None if there is none.
+
+    Normally the player of its lobby slot. If somebody else steers that one meanwhile, it is a free
+    player of the same team, of the same position if possible.
+    """
+    current_id = room.controlled_player_by_player.get(connection_player_id)
+    state = room.game_state
+    if current_id is not None and state.get_player(current_id) is not None:
+        return current_id # the first connection after the start, or another tab
+    home = state.get_player(room.home_entity_id(connection_player_id))
+    if home is None:
+        return None
+    if home.id not in _controlled_ids(room):
+        player = home
+    else:
+        roles = [home.role] + [role for role in ROLE_CYCLE if role != home.role]
+        player = next((candidate for role in roles for candidate in _candidates(room, home.team, role)), None)
+        if player is None:
+            return None
+    claim(room, connection_player_id, player.id)
+    stop(player)
+    return player.id

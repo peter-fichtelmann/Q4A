@@ -439,14 +439,16 @@ class RoomJsonlLogger:
 
     def __init__(self, room):
         """
-        Open the log files of `room` in game_data/logs (relative to the working directory).
+        Prepare the log files of `room` in game_data/logs (relative to the working directory).
 
-        With Config.JSONL_LOGGING_ENABLED off, the files are opened as well, but only the text log of
-        the computer players is written. If opening fails, logging is turned off for the room.
+        They are created with their first record, so a room that never starts leaves none. With
+        Config.JSONL_LOGGING_ENABLED off only the text log of the computer players is written.
+        If opening them fails, logging is turned off for the room.
         """
         self.room_id = room.room_id
         self.enabled = bool(getattr(Config, 'JSONL_LOGGING_ENABLED', True))
         self.state_path: Optional[Path] = None
+        self.cpu_path: Optional[Path] = None
         self.state_file = None
         self.cpu_file = None
         self._header_written = False
@@ -470,8 +472,7 @@ class RoomJsonlLogger:
             cpu_path = logs_dir / f"{base_name}_cpu_moves.jsonl"
 
             self.state_path = state_path
-            self.state_file = state_path.open('a', encoding='utf-8', buffering=1024 * 1024)
-            self.cpu_file = cpu_path.open('a', encoding='utf-8', buffering=1024 * 1024)
+            self.cpu_path = cpu_path
 
             handler = logging.FileHandler(logs_dir / f"{base_name}_computer_player.log", encoding='utf-8', delay=True)
             handler.setLevel(logging.INFO)
@@ -681,6 +682,14 @@ class RoomJsonlLogger:
         attribute order of the lists in the records (the reader takes the GameState field order from it).
         """
         if self._header_written or not self.enabled:
+            return
+        try:
+            self.state_file = self.state_path.open('a', encoding='utf-8', buffering=1024 * 1024)
+            self.cpu_file = self.cpu_path.open('a', encoding='utf-8', buffering=1024 * 1024)
+        except OSError:
+            logger.exception('Failed to open the logs of room=%s', self.room_id)
+            self.enabled = False
+            self.close()
             return
 
         # Build snapshots and extract structures with type registry before writing metadata.
