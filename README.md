@@ -109,7 +109,7 @@ The settings menu has the language, the volume, the throw assist (turns your thr
 - **Computer players** fill every position without a human, with tactics for attack, defence, beaters and seekers. Each team can be set to low, medium or high skill.
 - **Rooms**: create a room and share its ID, drag your player to a team and position or to the spectators, and name your player and team. Names are checked for foul language.
 - **Interactive tutorial** with Donatella as your guide, from the first steps to the third-dodgeball rules.
-- **Appearance of the players** in the 3D views: the pen (`✎`) at each position in the room lobby opens a popup with a 3D preview, colours, hairstyles, glasses and a slider for every feature of the face. You can edit your own look and those of the computer players; everything else is random.
+- **Appearance of the players** in the 3D views: the pen (`✎`) at each position in the room lobby opens a popup with a 3D preview, colours, hairstyles, beards, glasses and a slider for every feature of the face. You can edit your own look and those of the computer players; everything else is random.
 - **Game room settings** (`⚙` on the left of the room lobby): your language, and the time limit for choosing a starting position and being ready (20 seconds; the room creator can change it or switch it off).
 - **English and German**, switched in the main lobby, the game room settings or the settings menu; each player has their own language. The referee speaks it too if the browser has a voice for it, otherwise English.
 - **Browser client** for PC and mobile, with a top-down view, an optional 3D broadcast camera and a 3D view through a player's eyes, crowd sounds and spoken referee calls.

@@ -7,7 +7,7 @@ import { FEATURES, CHOICES, HEAD_SCALE, createHead, createLook, lookSeed } from 
 
 const GROUP_LABELS = {
   head: 'Head', eyes: 'Eyes', brows: 'Eyebrows', nose: 'Nose', ears: 'Ears', mouth: 'Mouth',
-  glasses: 'Glasses',
+  beard: 'Beard', glasses: 'Glasses',
 };
 const FEATURE_LABELS = {
   faceWidth: 'Width', faceLength: 'Length', jaw: 'Jaw width', chin: 'Chin', cheeks: 'Cheeks',
@@ -17,18 +17,23 @@ const FEATURE_LABELS = {
   noseWidth: 'Width', noseLength: 'Length', noseDepth: 'Depth',
   earWidth: 'Width', earLength: 'Length', earOut: 'Sticking out',
   mouthWidth: 'Width', mouthY: 'Position', mouthRise: 'Smile', lips: 'Lip thickness',
-  glassesWidth: 'Width', glassesHeight: 'Height',
+  beardLength: 'Length', glassesWidth: 'Width', glassesHeight: 'Height',
 };
 const CHOICE_LABELS = {
   skin: 'Skin colour', style: 'Hairstyle', hair: 'Hair colour', brows: 'Eyebrow colour', iris: 'Eye colour',
-  glasses: 'Shape', frame: 'Frame colour',
+  beard: 'Beard', beardColour: 'Beard colour', glasses: 'Shape', frame: 'Frame colour',
 };
 const OPTION_LABELS = {
-  short: 'Short', curly: 'Curly', bob: 'Bob', bun: 'Bun',
+  short: 'Short', curly: 'Curly', bob: 'Bob', bun: 'Bun', bald: 'Bald', buzz: 'Buzz cut', pixie: 'Pixie',
+  ponytail: 'Ponytail', braid: 'French braid', pigtails: 'Pigtails',
+  shaven: 'Clean-shaven', full: 'Full beard', goatee: 'Goatee', moustache: 'Moustache', stubble: 'Stubble',
   none: 'None', round: 'Round', square: 'Square',
 };
 // Group whose sliders a choice stands above.
-const CHOICES_OF_GROUP = { head: ['skin', 'style', 'hair'], eyes: ['iris'], brows: ['brows'], glasses: ['glasses', 'frame'] };
+const CHOICES_OF_GROUP = {
+  head: ['skin', 'style', 'hair'], eyes: ['iris'], brows: ['brows'], beard: ['beard', 'beardColour'],
+  glasses: ['glasses', 'frame'],
+};
 
 const START_TURN = 0.35; // rad
 const TURN_PER_PIXEL = 0.012;
@@ -177,8 +182,8 @@ export function openAppearanceEditor({ player, colours, title, onSave }) {
       }
       button.addEventListener('click', () => {
         look[name] = value;
-        // Natural hair brings its brows along; they can still be changed afterwards.
-        if (name === 'hair' && CHOICES.brows.includes(value)) look.brows = value;
+        // Natural hair brings brows and beard along; they can still be changed afterwards.
+        if (name === 'hair' && CHOICES.brows.includes(value)) look.brows = look.beardColour = value;
         edited = true;
         update();
       });
