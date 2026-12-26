@@ -37,6 +37,14 @@ export const State = {
   paused: false,
   pausedAtMs: 0,
   isTutorial: false,
+  // The game can be watched in the replay room once it is over.
+  hasReplay: false,
+  // In the replay room (client/replay/), else null: what the picture needs to know of the recording that
+  // is played. dt: seconds of play since the last picture, >= 0; reversed: they ran backwards;
+  // leadIn: after a jump, the states of the ticks just before the one shown, else null.
+  playback: null,
+  // Pixels at the bottom of the window that the canvases leave free (controls of the replay room).
+  bottomInset: 0,
   // The latest `startup` message while the players line up before the game (startup.js), else null.
   startup: null,
   // Display names of team 0 and team 1, set in the room lobby.

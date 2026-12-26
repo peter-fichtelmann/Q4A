@@ -91,6 +91,22 @@ export function connectGame() {
   State.gameSocket.onclose = () => { console.log('Game connection closed'); };
 }
 
+/** Take over the constants the server draws and plays with (`config` of its initial state). */
+export function applyServerConfig(cfg) {
+  if (cfg.pitch_length !== undefined) Config.PITCH_LENGTH = cfg.pitch_length;
+  if (cfg.pitch_width !== undefined) Config.PITCH_WIDTH = cfg.pitch_width;
+  if (cfg.keeper_zone_x !== undefined) Config.KEEPER_ZONE_X = cfg.keeper_zone_x;
+  if (cfg.hoop_radius !== undefined) Config.HOOP_RADIUS = cfg.hoop_radius;
+  if (cfg.hoop_thickness !== undefined) Config.HOOP_THICKNESS = cfg.hoop_thickness;
+  if (cfg.player_radius !== undefined) Config.PLAYER_RADIUS = cfg.player_radius;
+  if (cfg.volleyball_radius !== undefined) Config.VOLLEYBALL_RADIUS = cfg.volleyball_radius;
+  if (cfg.dodgeball_radius !== undefined) Config.DODGEBALL_RADIUS = cfg.dodgeball_radius;
+  if (cfg.dodgeball_dead_velocity_threshold !== undefined) Config.DODGEBALL_DEAD_VELOCITY_THRESHOLD = cfg.dodgeball_dead_velocity_threshold;
+  if (cfg.ball_deacceleration_rate !== undefined) Config.BALL_DEACCELERATION_RATE = cfg.ball_deacceleration_rate;
+  if (cfg.flag_runner_radius !== undefined) Config.FLAG_RUNNER_RADIUS = cfg.flag_runner_radius;
+  if (cfg.game_time_to_real_time_ratio !== undefined) Config.GAME_TIME_TO_REAL_TIME_RATIO = cfg.game_time_to_real_time_ratio;
+}
+
 /**
  * Apply one server message. 'initial_state' brings the config and everything that stays the same
  * (roles, teams, id orders) and creates the buttons; 'state_update' (a decoded binary state) is
@@ -110,24 +126,11 @@ export function handleMessage(message) {
     } else {
       cacheBallVelocities(State.gameState);
     }
-    if (message.config) {
-      const cfg = message.config;
-      if (cfg.pitch_length !== undefined) Config.PITCH_LENGTH = cfg.pitch_length;
-      if (cfg.pitch_width !== undefined) Config.PITCH_WIDTH = cfg.pitch_width;
-      if (cfg.keeper_zone_x !== undefined) Config.KEEPER_ZONE_X = cfg.keeper_zone_x;
-      if (cfg.hoop_radius !== undefined) Config.HOOP_RADIUS = cfg.hoop_radius;
-      if (cfg.hoop_thickness !== undefined) Config.HOOP_THICKNESS = cfg.hoop_thickness;
-      if (cfg.player_radius !== undefined) Config.PLAYER_RADIUS = cfg.player_radius;
-      if (cfg.volleyball_radius !== undefined) Config.VOLLEYBALL_RADIUS = cfg.volleyball_radius;
-      if (cfg.dodgeball_radius !== undefined) Config.DODGEBALL_RADIUS = cfg.dodgeball_radius;
-      if (cfg.dodgeball_dead_velocity_threshold !== undefined) Config.DODGEBALL_DEAD_VELOCITY_THRESHOLD = cfg.dodgeball_dead_velocity_threshold;
-      if (cfg.ball_deacceleration_rate !== undefined) Config.BALL_DEACCELERATION_RATE = cfg.ball_deacceleration_rate;
-      if (cfg.flag_runner_radius !== undefined) Config.FLAG_RUNNER_RADIUS = cfg.flag_runner_radius;
-      if (cfg.game_time_to_real_time_ratio !== undefined) Config.GAME_TIME_TO_REAL_TIME_RATIO = cfg.game_time_to_real_time_ratio;
-    }
+    if (message.config) applyServerConfig(message.config);
     // Null for a spectator, who steers nobody.
     State.localPlayerId = message.controlled_player_id || null;
     State.isTutorial = !!message.is_tutorial;
+    State.hasReplay = !!message.has_replay;
     if (message.throw_charge_full_ticks) State.throwCharge.fullTicks = message.throw_charge_full_ticks;
     if (Array.isArray(message.team_names)) State.teamNames = message.team_names;
     State.humanNames = message.human_names || {};
@@ -308,7 +311,7 @@ export function sendThrowEnd() {
 }
 
 /**
- * Decode a binary state update (versions 1 to 9; written by broadcast_to_room in main.py, which
+ * Decode a binary state update (versions 1 to 9; written by state_broadcast.py, which
  * has to stay in step). Players and balls come in the order of State.playersOrder / ballsOrder.
  * A held ball only says that it is held (holder_id true), not by whom. Returns null when the
  * version is unknown or the data is too short.

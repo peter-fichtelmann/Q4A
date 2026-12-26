@@ -174,7 +174,7 @@ export function createCameraRig() {
       const keep = halfWidthAt(toward) * (zoomed ? ZOOMED_PLAYER_KEEP_INSIDE : PLAYER_KEEP_INSIDE);
       wantedX = keepWithin(wantedX, mePos.x, cos, -side * sin, -keep, keep);
     }
-    if (first) { pivotX = wantedX; pivotY = wantedY; }
+    if (first) { pivotX = wantedX; pivotY = wantedY; speedX = speedY = 0; }
     [pivotX, speedX] = follow(pivotX, speedX, wantedX, dt);
     [pivotY, speedY] = follow(pivotY, speedY, wantedY, dt);
 
@@ -217,5 +217,10 @@ export function createCameraRig() {
     yaw() { return yaw; },
   };
 
-  return { camera, update, projection };
+  /** Start afresh where the play is with the next update instead of gliding there. */
+  function reset() {
+    started = false;
+  }
+
+  return { camera, update, reset, projection };
 }

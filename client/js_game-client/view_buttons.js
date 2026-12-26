@@ -39,6 +39,29 @@ function makeButton(id, glyph, title, top) {
   return btn;
 }
 
+/**
+ * Turn the 3D camera by dragging anywhere on the canvas with one of these mouse buttons (as in
+ * MouseEvent.button). The pitch position under the cursor is kept in State.view.turning meanwhile.
+ */
+export function enableMouseTurning(canvas, mouseButtons = [2]) {
+  let drag = null;
+  canvas.addEventListener('contextmenu', (e) => { if (View.is3d()) e.preventDefault(); });
+  canvas.addEventListener('mousedown', (e) => {
+    if (drag || !mouseButtons.includes(e.button) || !View.is3d()) return;
+    e.preventDefault();
+    drag = { button: e.button, x: e.clientX, y: e.clientY };
+    if (State.mousePos) State.view.turning = View.screenToWorld(State.mousePos.x, State.mousePos.y);
+  });
+  window.addEventListener('mousemove', (e) => {
+    if (!drag) return;
+    View.turnCamera(e.clientX - drag.x, e.clientY - drag.y);
+    drag.x = e.clientX; drag.y = e.clientY;
+  });
+  const stop = () => { if (drag) { drag = null; View.endTurn(); } };
+  window.addEventListener('mouseup', (e) => { if (drag && e.button === drag.button) stop(); });
+  window.addEventListener('blur', stop);
+}
+
 /** Turn the camera by dragging on the button; pointer events, so it works beside a joystick finger. */
 function enableTurning(btn) {
   btn.style.touchAction = 'none';

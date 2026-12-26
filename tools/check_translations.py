@@ -40,6 +40,7 @@ TABLES = {
     "js_game-client/settings.js": ["VIEW_NAMES"],
     "js_game-client/player_switch.js": ["REASON_MESSAGES"],
     "js_game-client/penalty_announcements.js": ["RULE_LABELS"],
+    "replay/replay_room.js": ["STATUS_TEXTS"],
     "tutorial/engine.js": ["SECTION_LABELS"],
     "tutorial/donatella.js": ["QUIPS"],
 }
@@ -184,6 +185,8 @@ def texts_of_script(path: Path) -> set[str]:
     if relative == "js_game-client/view_buttons.js":
         for match in re.finditer(r"= makeButton\(", source):
             texts |= {text for text in shown_strings(balanced(source, match.end() - 1)) if " " in text}
+    if relative == "replay/controls.js":
+        texts.update(unquote(title) for title in re.findall(rf"iconButton\((?:{STRING}), ({STRING})", source))
     if relative == "tutorial/steps_game.js":
         for name in ("CAMERA_TEXTS",):
             texts |= shown_strings(balanced(source, re.search(rf"const {name} = ", source).end()))
@@ -237,7 +240,7 @@ def main() -> int:
     english = set(EXTRA) | texts_of_server()
     for path in CLIENT.glob("*.html"):
         english |= texts_of_page(path)
-    for path in [*CLIENT.glob("*.js"), *(CLIENT / "js_game-client").glob("*.js"), *(CLIENT / "tutorial").glob("*.js")]:
+    for path in [*CLIENT.glob("*.js"), *(CLIENT / "js_game-client").glob("*.js"), *(CLIENT / "tutorial").glob("*.js"), *(CLIENT / "replay").glob("*.js")]:
         english |= texts_of_script(path)
     english.update(["Language", "player {number}"])  # used by i18n.js itself
 

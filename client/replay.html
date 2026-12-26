@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title data-i18n>Quadball - Replay</title>
+    <link rel="stylesheet" href="/client/styles.css">
+    <link rel="stylesheet" href="/client/replay/replay.css">
+</head>
+<body>
+    <!-- The same picture as in game.html, drawn by the modules of the game page -->
+    <div class="game-container">
+        <canvas id="gameCanvas3d"></canvas>
+        <canvas id="gameCanvas" width="1280" height="720"></canvas>
+        <div class="game-ui">
+            <div class="scorebug">
+                <span class="time" id="gameTime">0:00</span>
+                <span>A <strong id="score0">0</strong> - <strong id="score1">0</strong> B</span>
+            </div>
+        </div>
+    </div>
+
+    <a href="/" id="replayExit" data-i18n>Return to lobby</a>
+    <div id="replayStatus" role="status"></div>
+    <!-- Filled by replay/controls.js once the recording is there -->
+    <div id="replayControls" hidden></div>
+
+    <script src="/client/i18n/i18n.js"></script>
+    <script src="/client/i18n/de.js"></script>
+    <script src="/client/client_palette.js"></script>
+    <script type="module" src="/client/replay/replay_room.js"></script>
+</body>
+</html>
