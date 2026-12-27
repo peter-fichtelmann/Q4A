@@ -23,11 +23,12 @@ class ThrowAssistOption:
     angle: float # degrees the human aimed off (passes and beats: off the target or off the correct lead, whichever is closer)
     time_margin: float # game seconds, the larger the safer
     tier: int
+    safe_margin: float = Config.THROW_ASSIST_SAFE_MARGIN # time margin from which on the option is safe
 
     @property
     def band(self) -> int:
         """0: safe, 1: risky."""
-        return 0 if self.time_margin >= Config.THROW_ASSIST_SAFE_MARGIN else 1
+        return 0 if self.time_margin >= self.safe_margin else 1
 
 
 class ThrowAssist:
@@ -173,10 +174,12 @@ class ThrowAssist:
         arrival_time = catch_tick * TICK_DT
         arrival_speed = speed * decay_table(ball.deacceleration_rate).q ** catch_tick
         is_alive = arrival_speed > ball.dead_velocity_threshold
+        safe_margin = Config.THROW_ASSIST_SAFE_MARGIN
         if kind == 'beat':
             if not is_alive:
                 return None
             time_margin = min(self.margin_cap, Config.THROW_ASSIST_BEAT_DODGE_TIME - arrival_time)
+            safe_margin = Config.THROW_ASSIST_BEAT_DODGE_TIME - Config.THROW_ASSIST_BEAT_SAFE_TIME
             tier = SHOT_BEAT_TIER
         else:
             if is_alive:
@@ -187,7 +190,7 @@ class ThrowAssist:
             tier = PASS_TIER
         if time_margin < 0:
             return None
-        return ThrowAssistOption(kind, target.id, direction, angle, time_margin, tier)
+        return ThrowAssistOption(kind, target.id, direction, angle, time_margin, tier, safe_margin)
 
     def _aim(self, player: Player, ball, target: Player, raw_unit: Vector2, speed: float):
         """(unit direction, degrees aimed off, throw velocity, catch tick) to meet the moving `target`, None if out of reach or not aimed at."""
