@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Dict, List, Optional, Tuple
 from config import Config
-from core.entities import Hoop, Player, PlayerRole, Vector2, VolleyBall
+from core.entities import BallType, Hoop, Player, PlayerRole, Vector2, VolleyBall
 from core.game_logic.utility_logic import UtilityLogic
 from core.game_logic.process_action_logic import ProcessActionLogic
 from computer_player.computer_player_utility.kinematics import TICK_DT, decay_table, first_throw_tick, player_position_at
@@ -26,9 +26,62 @@ class ChargedThrow:
 
     During the charge thrower, receiver and defenders keep moving, so (with MOTION_MODEL "analytic") the CPU aims
     from where the ball will be at the release, at where the receiver will be then, and moves the defenders on
-    during the charge as well (InterceptionCalculator.charge_unaware_ticks). The aim is fixed at the start of
-    the charge.
+    during the charge as well (InterceptionCalculator.charge_unaware_ticks). At the release the throw is aimed
+    again (`reaim`), as thrower and receiver may have changed their input during the charge.
     """
+    @staticmethod
+    def start(process_action_logic, thrower: Player, exact_direction: Vector2, aimed_direction: Vector2, strength_ratio: float = 1.0,
+              target_id: Optional[str] = None, target_position: Optional[Vector2] = None) -> bool:
+        """
+        Start the charged throw of `thrower` at the player `target_id` or the point `target_position`. The angle between
+        `exact_direction` and `aimed_direction` (TeamSkill.aim) is the aim error, kept when aiming again at the release.
+        """
+        aim_error = 0.0
+        if aimed_direction is not exact_direction:
+            aim_error = math.atan2(exact_direction.x * aimed_direction.y - exact_direction.y * aimed_direction.x,
+                                   exact_direction.x * aimed_direction.x + exact_direction.y * aimed_direction.y)
+        return process_action_logic.start_throw_charge(thrower.id, aimed_direction, strength_ratio, target_id=target_id,
+                                                       target_position=target_position, aim_error=aim_error)
+
+    @staticmethod
+    def reaim(state, thrower: Player, charge, strength_ratio: float) -> Optional[Vector2]:
+        """
+        ProcessActionLogic.throw_reaimer of the computer players: unit direction of a throw released now at its target, from
+        where the ball is and with the strength it has. None (throw as aimed at the start) with the legacy motion model,
+        if the target is knocked out or out of reach, or if a pass would go through an own hoop.
+        """
+        ball = state.get_ball(charge.ball_id)
+        if Config.MOTION_MODEL != "analytic" or ball is None:
+            return None
+        speed = ProcessActionLogic.effective_throw_velocity(thrower) * strength_ratio
+        if speed <= 0:
+            return None
+        if charge.target_position is not None:
+            aim = Vector2(charge.target_position.x - ball.position.x, charge.target_position.y - ball.position.y)
+        else:
+            target = state.players.get(charge.target_id)
+            if target is None or target.is_knocked_out:
+                return None
+            aim, _, _ = ThrowDirector.throw_analytic_with_tick(thrower, target, ball.position, throw_velocity=speed)
+        if aim is None:
+            return None
+        magnitude = math.hypot(aim.x, aim.y)
+        if magnitude == 0:
+            return None
+        exact = Vector2(aim.x / magnitude, aim.y / magnitude)
+        if not charge.aim_error:
+            candidates = [exact]
+        else:
+            cos, sin = math.cos(charge.aim_error), math.sin(charge.aim_error)
+            candidates = [Vector2(exact.x * cos - exact.y * sin, exact.x * sin + exact.y * cos), exact]
+        if charge.target_id is None or ball.ball_type != BallType.VOLLEYBALL:
+            return candidates[0]
+        own_hoops = [hoop for hoop in state.hoops.values() if hoop.team == thrower.team]
+        for direction in candidates:
+            if not InterceptionCalculator.throw_through_hoop(ball, Vector2(direction.x * speed, direction.y * speed), own_hoops):
+                return direction
+        return None
+
     @staticmethod
     def release_ticks(state) -> int:
         """Ticks until a full-strength throw started now leaves (0 with the legacy motion model, whose estimates ignore the charge)."""
@@ -233,7 +286,7 @@ class BeaterThrowDecider:
         throw_direction = ThrowDirector.get_throw_direction_moving_receiver(beater, target, origin, release_tick=release_tick)
         if self.teammate_block_margin is not None and self._teammate_in_the_way(beater, target, origin, throw_direction, held_ball):
             return False
-        if not process_action_logic.start_throw_charge(beater.id, self.skills[beater.team].aim(throw_direction)):
+        if not ChargedThrow.start(process_action_logic, beater, throw_direction, self.skills[beater.team].aim(throw_direction), target_id=target.id):
             return False
         self.pending_throws[target.id] = (dodgeball_id, beater.team)
         return True
@@ -254,7 +307,7 @@ class BeaterThrowDecider:
         margin = self.teammate_block_margin if self.teammate_block_margin is not None else 0.0
         if self._teammate_in_the_way(beater, receiver, origin, throw_direction, held_ball, margin):
             return False
-        return process_action_logic.start_throw_charge(beater.id, self.skills[beater.team].aim(throw_direction))
+        return ChargedThrow.start(process_action_logic, beater, throw_direction, self.skills[beater.team].aim(throw_direction), target_id=receiver.id)
 
     def throw_to_point(self, process_action_logic, beater: Player, point: Vector2) -> bool:
         """
@@ -280,7 +333,7 @@ class BeaterThrowDecider:
         table = decay_table(held_ball.deacceleration_rate)
         strength_ratio = 1.0 if table.c is None else distance / table.c / full_velocity
         strength_ratio = min(1.0, max(ProcessActionLogic.min_strength_ratio(beater), strength_ratio))
-        return process_action_logic.start_throw_charge(beater.id, Vector2(dx / distance, dy / distance), strength_ratio)
+        return process_action_logic.start_throw_charge(beater.id, Vector2(dx / distance, dy / distance), strength_ratio, target_position=point.copy())
 
     def _teammate_in_the_way(self, beater: Player, target: Player, origin: Vector2, throw_direction: Vector2, ball,
                              margin: Optional[float] = None) -> bool:
@@ -696,12 +749,13 @@ class ScoreAttempter:
         """Start a full-strength charged shot at `hoop`. Returns False if the throw is refused (e.g. right after receiving a turnover ball)."""
         # aim from the held ball at the release, which is offset from the holder's centre by about the player radius
         origin = self._release_origin(volleyball, volleyball_holder, hoop, ChargedThrow.release_ticks(self.process_action_logic.state))
-        throw_direction = self.skills[volleyball_holder.team].aim(Vector2(hoop.position.x - origin.x, hoop.position.y - origin.y))
+        throw_direction = Vector2(hoop.position.x - origin.x, hoop.position.y - origin.y)
+        aimed_direction = self.skills[volleyball_holder.team].aim(throw_direction)
         if self._stands_for(volleyball, hoop):
             # stop running for the charge (the orchestrator's hold_input_while_charging keeps it); a shooter running on
             # bumps into a hoop defender and releases short of the predicted point, straight into that defender
             volleyball_holder.direction = Vector2(0, 0)
-        if self.process_action_logic.start_throw_charge(volleyball_holder.id, throw_direction):
+        if ChargedThrow.start(self.process_action_logic, volleyball_holder, throw_direction, aimed_direction, target_position=hoop.position.copy()):
             self.logger.info("Scoring on hoop %s with interception score %s", hoop.id, score)
             return True
         return False
@@ -846,8 +900,9 @@ class PassEvaluator:
 
     def throw(self, process_action_logic, volleyball_holder: Player, pass_option: PassOption) -> bool:
         """Start the charged throw of `pass_option`. Returns False if refused (e.g. right after receiving a turnover ball, or already throwing)."""
-        return process_action_logic.start_throw_charge(
-            volleyball_holder.id, self._aimed_direction(volleyball_holder, pass_option), pass_option.strength_ratio)
+        return ChargedThrow.start(
+            process_action_logic, volleyball_holder, pass_option.throw_direction, self._aimed_direction(volleyball_holder, pass_option),
+            pass_option.strength_ratio, target_id=pass_option.receiver_id)
 
     def _aimed_direction(self, volleyball_holder: Player, pass_option: PassOption) -> Vector2:
         """The pass direction with the aim error of the passer's team; the exact direction if the error would send the ball through the own hoops."""

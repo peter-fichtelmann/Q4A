@@ -14,7 +14,8 @@ class ProcessActionLogic:
 
     Attributes:
         state: Shared GameState instance for player and ball updates.
-        throw_direction_provider: Optional callback for the direction of charged throws started without one.
+        throw_direction_provider: Optional callback for the direction of charged throws started without one (humans).
+        throw_reaimer: Optional callback that aims the charged throws with a target again (computer players).
     """
 
     def __init__(self, game_state: GameState, logger: logging.Logger | None = None):
@@ -28,9 +29,13 @@ class ProcessActionLogic:
         self.state = game_state
         self.logger = logger or BASE_LOGGER
         self.stats = None # MatchStats, see GameLogic.set_stats
-        # (player, strength ratio) -> direction of a charged throw started without one, fixed at the start of the charge,
-        # e.g. the throw assist of the human steering the player; None (or a None result): the player's direction
-        self.throw_direction_provider: Optional[Callable[[Player, float], Optional[Vector2]]] = None
+        # Both are called when a charged throw is released.
+        # (player, steered direction, strength ratio) -> direction of a charged throw started without one, e.g. the
+        # throw assist of the human steering the player; None (or a None result): the steered direction
+        self.throw_direction_provider: Optional[Callable[[Player, Vector2, float], Optional[Vector2]]] = None
+        # (state, player, charge, strength ratio) -> direction of a charged throw with a target; None (or a None
+        # result): the direction given at the start of the charge
+        self.throw_reaimer: Optional[Callable[[GameState, Player, ThrowCharge, float], Optional[Vector2]]] = None
 
     def can_throw(self, player: Optional[Player]) -> bool:
         """Whether `player` holds a ball it may throw right now."""
@@ -131,28 +136,33 @@ class ProcessActionLogic:
     def start_throw_charge(self,
                            player_id: str,
                            throw_direction: Optional[Vector2] = None,
-                           strength_ratio: float = 1.0) -> bool:
+                           strength_ratio: float = 1.0,
+                           target_id: Optional[str] = None,
+                           target_position: Optional[Vector2] = None,
+                           aim_error: float = 0.0) -> bool:
         """
         Start charging a throw: it fills one tick per update (process_throw_charges) and the ball leaves
         once the charge reaches `strength_ratio` (rounded up to whole ticks), or when a human lets go
         (release_throw_charge). A strength that needs no tick (charged_strength_ratio) is thrown at once.
 
-        The aim is fixed now: `throw_direction`, or else the throw_direction_provider's direction for a
-        full-strength throw, or else the player's current direction.
+        The direction is decided at the release (_release_direction). Without `throw_direction` it is the one the
+        player steers in by then, through the throw_direction_provider. With one (computer players), the throw_reaimer
+        aims again at the player `target_id` or the point `target_position`, off by `aim_error` radians;
+        `throw_direction` itself is thrown without a target or if that fails.
 
         Returns False if the player cannot throw or already charges a throw.
         """
         player = self.state.get_player(player_id)
         if player_id in self.state.throw_charges or not self.can_throw(player):
             return False
-        if throw_direction is None and self.throw_direction_provider is not None:
-            throw_direction = self.throw_direction_provider(player, 1.0)
-        if throw_direction is None:
-            throw_direction = player.direction.copy()
         charge = ThrowCharge(
             ball_id=player.has_ball,
             release_ticks=self.charge_ticks_for_strength(player, strength_ratio),
-            direction=throw_direction,
+            direction=throw_direction if throw_direction is not None else player.direction.copy(),
+            follows_player=throw_direction is None,
+            target_id=target_id,
+            target_position=target_position,
+            aim_error=aim_error,
         )
         if charge.release_ticks == 0:
             return self._throw_charged(player_id, charge)
@@ -183,18 +193,43 @@ class ProcessActionLogic:
             if player is None or player.has_ball != charge.ball_id or player.is_knocked_out:
                 del self.state.throw_charges[player_id]
                 continue
+            self._follow_player(player, charge)
             charge.ticks = min(charge.ticks + 1, self.state.throw_charge_full_ticks)
             if charge.ticks >= charge.release_ticks:
                 self._throw_charged(player_id, charge)
 
     def _throw_charged(self, player_id: str, charge: ThrowCharge) -> bool:
-        """Throw a charged ball with its charged strength in the direction fixed at the start of the charge."""
+        """Throw a charged ball with its charged strength in the direction of _release_direction."""
         player = self.state.get_player(player_id)
         if player is None:
             self.state.throw_charges.pop(player_id, None)
             return False
         strength_ratio = self.charged_strength_ratio(player, charge.ticks, self.state.throw_charge_full_ticks)
+        charge.direction = self._release_direction(player, charge, strength_ratio)
         return self.process_throw_action(player_id, charge.direction, strength_ratio)
+
+    @staticmethod
+    def _follow_player(player: Player, charge: ThrowCharge) -> None:
+        """
+        Take the player's steering as the direction of a human's throw. Steering within the dead zone (min_dir) does not
+        replace a direction beyond it: a stick springing back to its centre right before the release does not drop the ball.
+        """
+        if not charge.follows_player:
+            return
+        magnitude = UtilityLogic._magnitude(player.direction)
+        if magnitude >= player.min_dir or UtilityLogic._magnitude(charge.direction) < player.min_dir:
+            charge.direction = player.direction.copy()
+
+    def _release_direction(self, player: Player, charge: ThrowCharge, strength_ratio: float) -> Vector2:
+        """Direction of a charged throw released now with `strength_ratio` (see start_throw_charge)."""
+        direction = None
+        if charge.follows_player:
+            self._follow_player(player, charge)
+            if self.throw_direction_provider is not None:
+                direction = self.throw_direction_provider(player, charge.direction, strength_ratio)
+        elif self.throw_reaimer is not None and (charge.target_id is not None or charge.target_position is not None):
+            direction = self.throw_reaimer(self.state, player, charge, strength_ratio)
+        return direction if direction is not None else charge.direction
 
     @staticmethod
     def effective_throw_velocity(player: Player) -> float:

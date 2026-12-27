@@ -10,11 +10,18 @@ class ThrowCharge:
     ball_id: str
     release_ticks: int                          # ticks of charging until the throw is released
     ticks: int = 0                              # ticks charged so far (ProcessActionLogic.charged_strength_ratio)
-    direction: Optional[Vector2] = None         # throw direction, fixed when the charge starts
+    direction: Optional[Vector2] = None         # throw direction; follows_player: the last steering beyond the dead zone; set to the thrown direction at the release
+    follows_player: bool = False                # humans: thrown in the direction the player steers at the release
+    # computer players: what the throw is aimed at again at the release (ProcessActionLogic.throw_reaimer), `direction` if that fails
+    target_id: Optional[str] = None             # player to meet
+    target_position: Optional[Vector2] = None   # or a point (hoop, spot to put a dodgeball down)
+    aim_error: float = 0.0                      # radians the throw misses the exact aim by (skill level)
 
     def copy(self) -> 'ThrowCharge':
         return ThrowCharge(self.ball_id, self.release_ticks, self.ticks,
-                           self.direction.copy() if self.direction is not None else None)
+                           self.direction.copy() if self.direction is not None else None,
+                           self.follows_player, self.target_id,
+                           self.target_position.copy() if self.target_position is not None else None, self.aim_error)
 
 @dataclass
 class GameState:

@@ -36,7 +36,7 @@ from computer_player.moves.beater_unloaded_attack import BeaterUnloadedAttack
 from computer_player.computer_player_utility.move_around_hoop_blockage import MoveAroundHoopBlockage
 from computer_player.computer_player_utility.interception_calculator import InterceptionCalculator
 from computer_player.computer_player_utility.action_evaluator import ActionEvaluator
-from computer_player.computer_player_utility.computer_player_utility import BeaterThrowDecider, PassEvaluator, ScoreAttempter
+from computer_player.computer_player_utility.computer_player_utility import BeaterThrowDecider, ChargedThrow, PassEvaluator, ScoreAttempter
 from computer_player.skill import LevelSpec, TeamSkill, build_team_skills
 
 
@@ -106,7 +106,7 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
                  seeker_kwargs: Optional[Dict] = None,
                  beater_seeker_focus_kwargs: Optional[Dict] = None,
                  intercept_margin: Optional[float] = None, # game seconds, see `_steer_interceptors`; None: only the fastest player and the contester go for a loose volleyball
-                 hold_input_while_charging: bool = False, # a CPU player charging a throw keeps the stick input it had when the charge started (the aim assumes it)
+                 hold_input_while_charging: bool = False, # a CPU player charging a throw keeps the stick input it had when the charge started (the decision to throw assumes it)
                  charged_throw_kwargs: Optional[Dict] = None, # charged throws: 'unaware_ticks' (InterceptionCalculator.charge_unaware_ticks)
                  action_evaluator_kwargs: Optional[Dict] = None, # ActionEvaluator, decision_model 'rules' (default) or 'value'
                  moves: Optional[Dict[str, Dict]] = None, # name in MOVE_CLASSES -> 'start_probability_per_second', 'cooldown' and the parameters of the move; None: no moves
@@ -199,6 +199,7 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
         self.box_defence_probability = box_defence_probability
         self.intercept_margin = intercept_margin
         self.hold_input_while_charging = hold_input_while_charging
+        self.logic.process_action_logic.throw_reaimer = ChargedThrow.reaim # the charged throws of this class are aimed again at the release
         self._charge_directions: Dict[str, Vector2] = {} # player id -> stick input at the start of its throw charge
         self.defence_chaser_keeper_strategies: Dict[int, BaseStrategy] = {}
         self.seeker_director = SeekerDirector(state, **(seeker_kwargs or {}))
@@ -341,9 +342,9 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
 
     def _hold_charging_input(self) -> None:
         """
-        Keep the stick input of CPU players charging a throw. The throw is aimed when the charge starts, from where
-        the held ball will be at the release if the thrower keeps its input (ChargedThrow.release_origin); steering
-        the thrower elsewhere during the charge moves the release point and the throw misses, worst for close shots.
+        Keep the stick input of CPU players charging a throw. Whether to throw is decided when the charge starts, for
+        where the held ball will be at the release if the thrower keeps its input (ChargedThrow.release_origin); steering
+        the thrower elsewhere during the charge moves the release point (the throw is only aimed again from there).
         Runs after the strategies and moves, before dodging (dodging a dodgeball still wins).
         """
         if not self.hold_input_while_charging:

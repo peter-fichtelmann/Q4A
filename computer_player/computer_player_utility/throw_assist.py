@@ -1,4 +1,4 @@
-"""Throw assist for human players: rotates their throws by a few degrees. The computer players do not use it."""
+"""Throw assist for human players: rotates their throws onto the target they point at. The computer players do not use it."""
 import math
 from dataclasses import dataclass
 from typing import List, Optional
@@ -20,7 +20,7 @@ class ThrowAssistOption:
     kind: str # 'shot', 'beat' or 'pass'
     target_id: str # hoop or player id
     direction: Vector2 # unit throw direction
-    angle: float # absolute rotation from the human's throw in degrees
+    angle: float # degrees the human aimed off (passes and beats: off the target or off the correct lead, whichever is closer)
     time_margin: float # game seconds, the larger the safer
     tier: int
 
@@ -32,7 +32,11 @@ class ThrowAssistOption:
 
 class ThrowAssist:
     """
-    Aim help for human throws: rotates the throw by at most a few degrees onto the option the human most likely meant.
+    Aim help for human throws: rotates the throw onto the option the human most likely meant.
+
+    A throw counts as meant for a moving player if it points at most THROW_ASSIST_MAX_ANGLE_DEG off where the player is now
+    or off the direction that meets the player. It is then thrown in the latter, so the assist does the whole
+    lead, however large it is. Evaluated when the ball leaves, with the strength it leaves with.
 
     The throw speed is kept, only the direction changes. Options:
     - volleyball: shots through an attack hoop (at most THROW_ASSIST_SHOT_MAX_ANGLE_DEG, hoops do not move)
@@ -41,10 +45,8 @@ class ThrowAssist:
 
     Every option gets a time margin (game seconds): passes and shots the margin to the fastest interceptor,
     beats THROW_ASSIST_BEAT_DODGE_TIME - flight time, as a live dodgeball cannot be intercepted, only dodged.
-    Options with a negative margin are dropped. The chosen option has the lowest (safety band, tier, rotation):
+    Options with a negative margin are dropped. The chosen option has the lowest (safety band, tier, angle):
     a safe pass wins over a risky beat, shots and beats win over passes in the same band.
-
-    The estimates assume the ball leaves at once from where it is, without the time of the throw charge.
     """
     def __init__(self, state, interception_calculator: InterceptionCalculator):
         """Read the rotation limits and margins from the Config.THROW_ASSIST_* values."""
@@ -56,24 +58,23 @@ class ThrowAssist:
         self.shot_search_step = Config.THROW_ASSIST_SHOT_SEARCH_STEP_DEG
         self.margin_cap = Config.THROW_ASSIST_TIME_MARGIN_CAP
 
-    def assisted_direction(self, player: Player, strength_ratio: float = 1.0) -> Optional[Vector2]:
-        """Throw direction for `player`'s throw (charged to `strength_ratio`) with the magnitude of its stick input, or None to throw unchanged."""
-        option = self.best_option(player, strength_ratio)
-        if option is None or option.angle == 0:
+    def assisted_direction(self, player: Player, raw: Vector2, strength_ratio: float = 1.0) -> Optional[Vector2]:
+        """Throw direction for `player`'s throw in the direction `raw` (charged to `strength_ratio`) with the magnitude of `raw`, or None to throw unchanged."""
+        option = self.best_option(player, raw, strength_ratio)
+        if option is None:
             return None
-        raw = player.direction
         mag_raw = math.hypot(raw.x, raw.y)
         return Vector2(option.direction.x * mag_raw, option.direction.y * mag_raw)
 
-    def best_option(self, player: Player, strength_ratio: float = 1.0) -> Optional[ThrowAssistOption]:
-        """The chosen option of `player`'s current throw, None if no option is within reach."""
-        options = self.options(player, strength_ratio)
+    def best_option(self, player: Player, raw: Vector2, strength_ratio: float = 1.0) -> Optional[ThrowAssistOption]:
+        """The chosen option of `player`'s throw in the direction `raw`, None if no option is within reach."""
+        options = self.options(player, raw, strength_ratio)
         if not options:
             return None
         return min(options, key=lambda option: (option.band, option.tier, option.angle))
 
-    def options(self, player: Player, strength_ratio: float = 1.0) -> List[ThrowAssistOption]:
-        """Every option within the rotation limits (empty if the player cannot throw); `strength_ratio` of the charged throw."""
+    def options(self, player: Player, raw: Vector2, strength_ratio: float = 1.0) -> List[ThrowAssistOption]:
+        """Every option of a throw in the direction `raw` within the angle limits (empty if the player cannot throw); `strength_ratio` of the charged throw."""
         if not player.has_ball:
             return []
         ball = self.state.get_ball(player.has_ball)
@@ -83,7 +84,6 @@ class ThrowAssist:
             return []
         if self.state.game_time < self.state.throw_blocked_until.get(player.id, float('-inf')):
             return [] # the throw is refused anyway
-        raw = player.direction
         mag_raw = math.hypot(raw.x, raw.y)
         if mag_raw == 0:
             return []
@@ -142,7 +142,7 @@ class ThrowAssist:
 
     def _volleyball_pass_option(self, player: Player, ball, receiver: Player, raw_unit: Vector2, speed: float,
                                 own_hoops, interceptor_ids: List[str]) -> Optional[ThrowAssistOption]:
-        """Pass to `receiver` if within the rotation limit, not through own hoops and not intercepted first."""
+        """Pass to `receiver` if within the angle limit, not through own hoops and not intercepted first."""
         aim = self._aim(player, ball, receiver, raw_unit, speed)
         if aim is None:
             return None
@@ -158,7 +158,7 @@ class ThrowAssist:
     def _dodgeball_option(self, player: Player, ball, target: Player, raw_unit: Vector2, speed: float, kind: str,
                           dead_ball_interceptor_ids: List[str]) -> Optional[ThrowAssistOption]:
         """
-        Beat on or pass to `target` if within the rotation limit and no teammate reflects the dodgeball before.
+        Beat on or pass to `target` if within the angle limit and no teammate reflects the dodgeball before.
 
         A live dodgeball cannot be caught by opponents, so a beat has to arrive alive and its margin is the
         time the target has left to dodge. A pass arriving alive is safe; a dead one can be picked up by
@@ -190,12 +190,13 @@ class ThrowAssist:
         return ThrowAssistOption(kind, target.id, direction, angle, time_margin, tier)
 
     def _aim(self, player: Player, ball, target: Player, raw_unit: Vector2, speed: float):
-        """(unit direction, rotation in degrees, throw velocity, catch tick) to reach the moving `target`, None if out of reach."""
+        """(unit direction, degrees aimed off, throw velocity, catch tick) to meet the moving `target`, None if out of reach or not aimed at."""
         velocity, _, catch_tick = ThrowDirector.throw_analytic_with_tick(player, target, ball.position, throw_velocity=speed)
         if velocity is None:
             return None
         direction = Vector2(velocity.x / speed, velocity.y / speed)
-        angle = abs(self._angle(raw_unit, direction))
+        sight = Vector2(target.position.x - ball.position.x, target.position.y - ball.position.y)
+        angle = min(abs(self._angle(raw_unit, direction)), abs(self._angle(raw_unit, sight)))
         if angle > self.max_angle:
             return None
         return direction, angle, velocity, catch_tick

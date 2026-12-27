@@ -606,7 +606,7 @@ const sections = [
                     too_soft: { hint: 'Not full yet. Keep holding until the ball leaves by itself.' },
                 },
                 success: {
-                    text: ['Full power! Soft for near, hard for far.', 'You aim when you press, not on release.'],
+                    text: ['Full power! Soft for near, hard for far.', 'You aim when you let go, not when you press.'],
                     quip: QUIPS.meow,
                 },
             },
@@ -837,7 +837,7 @@ const sections = [
                     ? ['You are a beater now — black band, dodgeball!', 'Face the strolling chaser and tap to throw.']
                     : ['You are a beater now — black band, dodgeball!', 'Face the strolling chaser and click to throw.'],
                 interaction: 'server',
-                hint: { afterMs: 20000, text: 'Lead your target a little — they keep walking.' },
+                hint: { afterMs: 20000, text: 'Keep pointing at your target until the ball leaves.' },
                 progressUpdates: {
                     retry: { hint: 'Out of bounds! Try again.' },
                 },

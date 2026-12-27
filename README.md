@@ -94,9 +94,9 @@ A gamepad works as well: left stick to run, `A` to throw or tackle, `X` to claim
 
 Through a player's eyes the camera turns with your steering: run to the left and it turns left, run backwards (`S`) and it stays. Move the mouse cursor to the lower edge to stop; `↻` turns you to the volleyball. Spectators look through the player who was closest to the volleyball when they switched to this camera, and go on to others with `Q` / `⇆` (same position, both teams) and `E` / `⇅` (next position). In the tutorial this camera is only available while the cameras are explained.
 
-A throw reaches full strength after 0.4 seconds and then leaves by itself; releasing earlier gives a weaker throw. The aim is fixed when you start to charge.
+A throw reaches full strength after 0.35 seconds and then leaves by itself; releasing earlier gives a weaker throw. The ball goes where you aim when it leaves, so you can follow a target while charging.
 
-The settings menu has the language, the volume, the throw assist (turns your throws by a few degrees onto a pass, beat or shot), the names above human players, the camera, vibration on phones, the statistics of the game, a way back into the room lobby (teams, positions, computer skill) and leaving the game. It is not available in the tutorial.
+The settings menu has the language, the volume, the throw assist (turns your throws onto the pass, beat or shot you point at, with the lead for moving players), the names above human players, the camera, vibration on phones, the statistics of the game, a way back into the room lobby (teams, positions, computer skill) and leaving the game. It is not available in the tutorial.
 
 ## Features
 

@@ -23,7 +23,7 @@ let lobbyFrame = null;
 let pausedBanner = null;
 let menuOpen = false;
 
-// Throw assist (server rotates throws by a few degrees onto a pass, beat or shot); on by default, kept across games.
+// Throw assist (server turns throws onto the pass, beat or shot pointed at); on by default, kept across games.
 const THROW_ASSIST_STORAGE_KEY = 'q4a_throw_assist';
 let throwAssist = true;
 try {
@@ -128,7 +128,7 @@ function buildPanel() {
   assistBox.checked = throwAssist;
   assistBox.addEventListener('change', () => setThrowAssist(assistBox.checked));
   assistLabel.appendChild(assistBox);
-  assistLabel.appendChild(el('span', '', t('Throw assist (corrects passes, beats and shots by a few degrees)')));
+  assistLabel.appendChild(el('span', '', t('Throw assist (turns passes, beats and shots onto the target you point at)')));
   card.appendChild(assistLabel);
 
   const namesLabel = el('label', 'display: flex; align-items: center; gap: 8px; margin-top: 10px; cursor: pointer;');
