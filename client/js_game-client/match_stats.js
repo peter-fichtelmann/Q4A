@@ -106,16 +106,25 @@ function labelOf(key, style) {
   return label;
 }
 
-/** One half of a team row: the value outside, the bar growing away from the middle. */
-function teamHalf(team, value, share, format) {
-  const half = el('div', `display: flex; flex: 1; align-items: center; gap: 8px; flex-direction: ${team === 0 ? 'row' : 'row-reverse'};`);
-  half.appendChild(el('span', `width: 60px; flex: none; font-weight: bold; text-align: ${team === 0 ? 'right' : 'left'};`, valueText(value, format)));
-  const track = el('div', `flex: 1; height: 14px; display: flex; justify-content: ${team === 0 ? 'flex-end' : 'flex-start'}; background: rgba(255,255,255,0.1);`);
-  const bar = el('div', `width: ${share * 100}%; background: ${teamColor(team)};`);
-  bar.className = 'stats-bar';
-  track.appendChild(bar);
-  half.appendChild(track);
-  return half;
+/**
+ * The values of both teams at their sides and one bar between them. Each team's part starts at its own
+ * side and is as long as its share of the sum, so they meet nearer to the team with the lower value.
+ * Without any value the bar stays empty.
+ */
+function teamBars(values, format) {
+  const sum = values.reduce((total, value) => total + (value || 0), 0);
+  const row = el('div', 'display: flex; align-items: center; gap: 8px;');
+  const track = el('div', 'flex: 1; height: 14px; display: flex; gap: 2px; background: rgba(255,255,255,0.1);');
+  const [left, right] = values.map((value, team) => {
+    if (value > 0) {
+      const bar = el('div', `width: ${(value / sum) * 100}%; background: ${teamColor(team)};`);
+      bar.className = 'stats-bar';
+      track.appendChild(bar);
+    }
+    return el('span', `width: 60px; flex: none; font-weight: bold; text-align: ${team === 0 ? 'right' : 'left'};`, valueText(value, format));
+  });
+  row.append(left, track, right);
+  return row;
 }
 
 function teamsView() {
@@ -126,14 +135,10 @@ function teamsView() {
   for (const { key, format, only } of STATISTICS) {
     if (only === 'person') continue;
     const values = stats.teams.map((team) => team[key]);
-    // Percentages fill the bar at 100 %, everything else at the larger of the two values.
-    const full = format === 'percent' ? 1 : Math.max(...values, 0);
     const row = el('div', 'padding: 7px 0; border-top: 1px solid rgba(255,255,255,0.12);');
     row.dataset.stat = key;
     row.appendChild(labelOf(key, 'text-align: center; margin-bottom: 4px;'));
-    const halves = el('div', 'display: flex; gap: 4px;');
-    values.forEach((value, team) => halves.appendChild(teamHalf(team, value, full > 0 ? (value || 0) / full : 0, format)));
-    row.appendChild(halves);
+    row.appendChild(teamBars(values, format));
     view.appendChild(row);
   }
   return view;
