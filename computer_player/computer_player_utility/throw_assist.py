@@ -24,6 +24,7 @@ class ThrowAssistOption:
     time_margin: float # game seconds, the larger the safer
     tier: int
     safe_margin: float = Config.THROW_ASSIST_SAFE_MARGIN # time margin from which on the option is safe
+    distance: float = 0.0 # beats: m to the target now, less for priority targets; 0 for passes and shots, which are compared by their angle
 
     @property
     def band(self) -> int:
@@ -46,9 +47,9 @@ class ThrowAssist:
 
     Every option gets a time margin (game seconds): passes and shots the margin to the fastest interceptor,
     beats THROW_ASSIST_BEAT_DODGE_TIME - flight time, as a live dodgeball cannot be intercepted, only dodged.
-    Options with a negative margin are dropped. The chosen option has the lowest (safety band, tier, angle):
-    a safe pass wins over a risky beat, shots and beats win over passes in the same band. Beats on opponents
-    holding a ball and on seekers are rated as if they were THROW_ASSIST_BEAT_PRIORITY_BONUS closer.
+    Options with a negative margin are dropped. The chosen option has the lowest (safety band, tier, distance for beats, angle):
+    a safe pass wins over a risky beat, shots and beats win over passes in the same band. Of several beats
+    in the same band the nearest opponent wins; those holding a ball and seekers count as THROW_ASSIST_BEAT_PRIORITY_BONUS closer.
     """
     def __init__(self, state, interception_calculator: InterceptionCalculator):
         """Read the rotation limits and margins from the Config.THROW_ASSIST_* values."""
@@ -73,7 +74,7 @@ class ThrowAssist:
         options = self.options(player, raw, strength_ratio)
         if not options:
             return None
-        return min(options, key=lambda option: (option.band, option.tier, option.angle))
+        return min(options, key=lambda option: (option.band, option.tier, option.distance, option.angle))
 
     def options(self, player: Player, raw: Vector2, strength_ratio: float = 1.0) -> List[ThrowAssistOption]:
         """Every option of a throw in the direction `raw` within the angle limits (empty if the player cannot throw); `strength_ratio` of the charged throw."""
@@ -176,17 +177,15 @@ class ThrowAssist:
         arrival_speed = speed * decay_table(ball.deacceleration_rate).q ** catch_tick
         is_alive = arrival_speed > ball.dead_velocity_threshold
         safe_margin = Config.THROW_ASSIST_SAFE_MARGIN
+        distance = 0.0
         if kind == 'beat':
             if not is_alive:
                 return None
             time_margin = min(self.margin_cap, Config.THROW_ASSIST_BEAT_DODGE_TIME - arrival_time)
             safe_margin = Config.THROW_ASSIST_BEAT_DODGE_TIME - Config.THROW_ASSIST_BEAT_SAFE_TIME
+            distance = math.hypot(target.position.x - ball.position.x, target.position.y - ball.position.y)
             if target.has_ball or target.role == PlayerRole.SEEKER:
-                # rated by the flight time to a target THROW_ASSIST_BEAT_PRIORITY_BONUS closer
-                table = decay_table(ball.deacceleration_rate)
-                distance = speed * (arrival_time if table.c is None else table.c * (1 - table.q ** catch_tick))
-                closer_distance = max(0.0, distance - Config.THROW_ASSIST_BEAT_PRIORITY_BONUS)
-                safe_margin -= arrival_time - self.interception_calculator.arrival_time(ball, speed, closer_distance)
+                distance -= Config.THROW_ASSIST_BEAT_PRIORITY_BONUS
             tier = SHOT_BEAT_TIER
         else:
             if is_alive:
@@ -197,7 +196,7 @@ class ThrowAssist:
             tier = PASS_TIER
         if time_margin < 0:
             return None
-        return ThrowAssistOption(kind, target.id, direction, angle, time_margin, tier, safe_margin)
+        return ThrowAssistOption(kind, target.id, direction, angle, time_margin, tier, safe_margin, distance)
 
     def _aim(self, player: Player, ball, target: Player, raw_unit: Vector2, speed: float):
         """(unit direction, degrees aimed off, throw velocity, catch tick) to meet the moving `target`, None if out of reach or not aimed at."""
