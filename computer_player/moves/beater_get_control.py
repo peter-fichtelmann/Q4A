@@ -101,6 +101,10 @@ class BeaterGetControl(BeaterTactic):
         return cls(orchestrator, team, [loaded_beater.id, unloaded_beater.id], ctx.game_time, target_id=target.id,
                    max_target_distance=max_target_distance, **params)
 
+    def yields_to_pass_fetch(self) -> bool:
+        """Before the throw a sure free dodgeball gives control more easily."""
+        return self.thrown_ball_id is None
+
     def catch_spot(self) -> Vector2:
         """`catch_distance` behind the target on the loaded beater's throw line, kept inside the boundaries."""
         players = self.logic.state.players

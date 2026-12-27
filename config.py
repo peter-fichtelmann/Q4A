@@ -298,7 +298,10 @@ class Config:
             'carrier_distance_ratio': 0.5, # in defence the fetch distance is this times the passer's distance to the volleyball carrier (at most fetch_distance)
             'max_pass_distance': 12.0, # m, teammate at most this far from the passer
             'reach_margin': 0.5, # game s, the passer reaches the free dodgeball at least this much before its teammate and every opponent beater
-            'max_duration': 6.0, # game s, timeout
+            'max_duration': 6.0, # game s, timeout (longer for a fetch that takes longer)
+            'sure_reach_margin': 1.0, # game s, a free dodgeball the passer reaches this much before every opponent beater is fetched beyond fetch_distance too (None: off)
+            'max_fetch_time': 8.0, # game s, the passer reaches such a farther dodgeball within this time
+            'own_hoop_drop_offset': 2.0, # m in front of the own centre hoop, where the dodgeball is thrown for a knocked out teammate (None: only passes to teammates on pitch)
         },
         'beater_throw_threshold_volleyball_holder': 5, # distance in m for beater to throw at volleyball holder
         'beater_throw_threshold_loaded_beater': 4, # distance in m for beater to throw at loaded opponent beater

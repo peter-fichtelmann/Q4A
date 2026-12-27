@@ -1,7 +1,7 @@
 """Decides which beater fetches which free dodgeball and steers it there, before the beater strategies run."""
 import logging
 import math
-from typing import List, Optional, Set
+from typing import Dict, List, Optional, Set
 
 from config import Config
 from core.entities import BallType, PlayerRole, Vector2
@@ -35,12 +35,15 @@ class DodgeballAssigner:
         self.logger = logger or logging.getLogger("computer_player")
         self.beaters = [player for player in self.logic.state.players.values() if player.role == PlayerRole.BEATER]
 
-    def __call__(self, steerable_id_set: Set[str]) -> List[str]:
+    def __call__(self, steerable_id_set: Set[str], chased_dodgeball_ids: Optional[Dict[int, Set[str]]] = None) -> List[str]:
         """
         Determine if any beater should attempt to get a dodgeball. Return list of beater ids assigned to get a dodgeball, and set their direction towards the assigned dodgeball.
         Only beaters in `steerable_id_set` are steered. For the third dodgeball all beaters of its team are considered (the returned list
         can thus hold a beater that is not steered here); a free dodgeball goes to the fastest CPU steered beater without a dodgeball,
         while all beaters compete in the timing.
+
+        `chased_dodgeball_ids` (per team): dodgeballs a beater of the team already runs to outside of this class (a move or the
+        DodgeballPassFetch). No other beater of that team is assigned to them, so never two of a team run to the same dodgeball.
 
         We deal with different scenarios in the following order:
         1. If there is a third dodgeball team, assign the closest beater of that team not knocked out to get the dodgeball; a CPU steered one claims it. The other team is very likely in possesion of two dodgeballs.
@@ -54,6 +57,7 @@ class DodgeballAssigner:
         A loaded beater is never assigned here; passing its dodgeball on to fetch another one is up to the DodgeballPassFetch.
         """
         assigned_beater_ids = []
+        chased_dodgeball_ids = chased_dodgeball_ids or {}
         third_dodgeball_team = self.logic.state.third_dodgeball_team
         if third_dodgeball_team is not None:
             # TODO implement the rare case when control beater missed throw and wants to run to get thrown dodgeball back/oppenent tries to get this one
@@ -63,6 +67,8 @@ class DodgeballAssigner:
                 third_dodgeball_team,
             )
             third_dodgeball = self.logic.state.balls[self.logic.state.third_dodgeball]
+            if third_dodgeball.id in chased_dodgeball_ids.get(third_dodgeball_team, ()):
+                return assigned_beater_ids
             squared_distance_and_direction_to_dodgeball_dict = {}
             for beater in self.beaters:
                 if beater.team == third_dodgeball_team and not beater.is_knocked_out:
@@ -115,7 +121,8 @@ class DodgeballAssigner:
             for dodgeball_id in sorted_dodgeball_ids:
                 for beater_id, interception_time in sorted_interception_per_dodgeball_dict[dodgeball_id]:
                     # the fastest eligible beater gets the dodgeball; a faster human or loaded beater does not block it
-                    if beater_id not in assigned_beater_ids and self._is_eligible(beater_id, steerable_id_set):
+                    if beater_id not in assigned_beater_ids and self._is_eligible(beater_id, steerable_id_set) and (
+                            dodgeball_id not in chased_dodgeball_ids.get(self.logic.state.players[beater_id].team, ())):
                         beater = self.logic.state.players[beater_id]
                         dodgeball = self.logic.state.balls[dodgeball_id]
                         assigned_beater_ids.append(beater_id)
@@ -131,7 +138,7 @@ class DodgeballAssigner:
             unassigned_dodgeball_ids = [dodgeball_id for dodgeball_id in sorted_dodgeball_ids
                                         if dodgeball_id not in assigned_dodgeball_ids and dodgeball_id not in live_dodgeball_ids]
             if len(unassigned_dodgeball_ids) > 0:
-                assigned_beater_ids = self._distance_based_beater_assignment(unassigned_dodgeball_ids, assigned_beater_ids, steerable_id_set)
+                assigned_beater_ids = self._distance_based_beater_assignment(unassigned_dodgeball_ids, assigned_beater_ids, steerable_id_set, chased_dodgeball_ids)
         return assigned_beater_ids
 
     def _missed_throw(self, dodgeball) -> bool:
@@ -177,13 +184,16 @@ class DodgeballAssigner:
         """A free dodgeball goes to a CPU steered beater without a dodgeball (knocked out ones included)."""
         return beater_id in steerable_id_set and not self.logic.state.players[beater_id].has_ball
 
-    def _distance_based_beater_assignment(self, unassigned_dodgeball_ids: List[str], assigned_beater_ids: List[str], steerable_id_set: Set[str]):
+    def _distance_based_beater_assignment(self, unassigned_dodgeball_ids: List[str], assigned_beater_ids: List[str], steerable_id_set: Set[str],
+                                          chased_dodgeball_ids: Dict[int, Set[str]]):
         """Assign and steer the nearest eligible beaters to the remaining free dodgeballs. Extends and returns `assigned_beater_ids`."""
         # calculate distances to unassigned beaters for unassigned dodgeballs and assign closest beater to each unassigned dodgeball
         squared_distances_dict = {}
         for dodgeball_id in unassigned_dodgeball_ids:
             dodgeball = self.logic.state.balls[dodgeball_id]
             for beater in self.beaters:
+                if dodgeball_id in chased_dodgeball_ids.get(beater.team, ()):
+                    continue
                 if not beater.is_knocked_out and beater.id not in assigned_beater_ids and self._is_eligible(beater.id, steerable_id_set):
                     direction_to_dodgeball = Vector2(
                             dodgeball.position.x - beater.position.x,

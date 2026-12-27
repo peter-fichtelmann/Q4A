@@ -89,6 +89,14 @@ class Move(ABC):
         """Players the base strategies must not steer in this step."""
         pass
 
+    def chased_dodgeball_ids(self) -> Set[str]:
+        """Free dodgeballs a participant is running to. No other beater of the team is sent after them."""
+        return set()
+
+    def yields_to_pass_fetch(self) -> bool:
+        """Whether a participant may leave the move (which then ends) for a DodgeballPassFetch."""
+        return False
+
     @abstractmethod
     def step(self, ctx: StepContext) -> None:
         """Steer, pass and score for the controlled players. Runs after the base strategies."""

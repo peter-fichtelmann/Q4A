@@ -57,8 +57,9 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
         1. asks the VolleyballPossessionCalculator which team possesses the volleyball (attack) and derives
            events (goal, turnover) of the actual possession, which select hoop or box defence for the new defenders,
         2. ends moves whose stop criteria are met and samples new moves for the attack and defence team,
-        3. for all CPU players that no move controls: lets a loaded beater pass to its unloaded teammate and fetch
-           a free dodgeball close to it (DodgeballPassFetch), sends beaters to free dodgeballs (DodgeballAssigner),
+        3. for all CPU players that no move controls: lets a loaded beater pass to its unloaded teammate (or
+           back to the own hoops) and fetch a free dodgeball (DodgeballPassFetch, also from beater tactics before
+           their throw), sends beaters to free dodgeballs (DodgeballAssigner),
            runs the base strategies (chasers+keeper and beaters, for defence and attack; BeaterSeekerFocus for the
            beaters with a seeker focus), and sends the contester of a loose volleyball and the defenders that can
            intercept a pass or shot after it,
@@ -264,18 +265,30 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
         self._profile_call('orchestrator.update_moves', self._update_moves, ctx)
         self._profile_call('orchestrator.sample_moves', self._sample_moves, ctx)
 
-        move_controlled_ids = set()
+        steerable_ids = self._ids_without_move(ctx)
+        chased_dodgeball_ids = {0: set(), 1: set()} # per team, free dodgeballs a beater runs to outside of the DodgeballAssigner
         for move in self.active_moves:
-            move_controlled_ids |= move.controlled_player_ids(ctx)
-        steerable_ids = [player.id for player in self.cpu_players if player.id not in move_controlled_ids]
-        steerable_id_set = set(steerable_ids)
+            chased_dodgeball_ids[move.team] |= move.chased_dodgeball_ids()
         if self.dodgeball_pass_fetch is not None:
-            pass_fetch_ids = self._profile_call('orchestrator.dodgeball_pass_fetch', self.dodgeball_pass_fetch, ctx, steerable_id_set)
+            # a sure second dodgeball goes before a tactic that has not thrown yet
+            yielding_moves = [move for move in self.active_moves if move.yields_to_pass_fetch()]
+            startable_ids = set(steerable_ids).union(*(move.participant_ids for move in yielding_moves))
+            pass_fetch_ids = self._profile_call('orchestrator.dodgeball_pass_fetch', self.dodgeball_pass_fetch,
+                                                ctx, set(steerable_ids), startable_ids, chased_dodgeball_ids)
             if pass_fetch_ids:
+                left_moves = [move for move in yielding_moves if not pass_fetch_ids.isdisjoint(move.participant_ids)]
+                for move in left_moves:
+                    move.end(MoveStatus.ABORTED, "pass_and_fetch")
+                    self._finish_move(ctx, move)
+                if left_moves:
+                    self.active_moves = [move for move in self.active_moves if move not in left_moves]
+                    steerable_ids = self._ids_without_move(ctx)
                 steerable_ids = [player_id for player_id in steerable_ids if player_id not in pass_fetch_ids]
-                steerable_id_set -= pass_fetch_ids
+            for team, pass_fetch in self.dodgeball_pass_fetch.active.items():
+                chased_dodgeball_ids[team].add(pass_fetch.fetch_ball_id)
+        steerable_id_set = set(steerable_ids)
 
-        assigned_beater_ids = self._profile_call('orchestrator.dodgeball_assigner', self.dodgeball_assigner, steerable_id_set)
+        assigned_beater_ids = self._profile_call('orchestrator.dodgeball_assigner', self.dodgeball_assigner, steerable_id_set, chased_dodgeball_ids)
         # beaters with a seeker focus play the seeker game instead of the base beater strategies
         seeker_focus_ids = {team: [player_id for player_id in self.beater_seeker_focus.select(team) if player_id in steerable_id_set] for team in (0, 1)}
         if seeker_focus_ids[0] or seeker_focus_ids[1]:
@@ -301,6 +314,13 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
         self.seeker_director.update_seeker_direction(dt, self.cpu_seekers)
         self._hold_charging_input()
         self._profile_call('orchestrator.dodgeball_dodger', self.dodgeball_dodger, self.cpu_players + self.cpu_seekers)
+
+    def _ids_without_move(self, ctx: StepContext) -> List[str]:
+        """CPU players (without seekers) that no active move controls."""
+        move_controlled_ids = set()
+        for move in self.active_moves:
+            move_controlled_ids |= move.controlled_player_ids(ctx)
+        return [player.id for player in self.cpu_players if player.id not in move_controlled_ids]
 
     def _anticipate_volleyball(self, possession: VolleyballPossession) -> Tuple[Vector2, Optional[str]]:
         """
@@ -476,17 +496,20 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
         """Remove moves whose stop criteria are met and start their cooldown."""
         still_running = []
         for move in self.active_moves:
-            status = move.update_status(ctx)
-            if status == MoveStatus.RUNNING:
+            if move.update_status(ctx) == MoveStatus.RUNNING:
                 still_running.append(move)
-                continue
-            spec = next(spec for spec in self.move_specs if spec.move_class is type(move))
-            self._move_cooldown_until[(move.name, move.team)] = ctx.game_time + spec.cooldown
-            self.logger.info(
-                "Move ended: %s team=%s status=%s reason=%s duration=%.1f %s",
-                move.name, move.team, status.value, move.end_reason, ctx.game_time - move.start_time, move.describe(),
-            )
+            else:
+                self._finish_move(ctx, move)
         self.active_moves = still_running
+
+    def _finish_move(self, ctx: StepContext, move: Move) -> None:
+        """Start the cooldown of an ended move and log its end. The caller removes it from `active_moves`."""
+        spec = next(spec for spec in self.move_specs if spec.move_class is type(move))
+        self._move_cooldown_until[(move.name, move.team)] = ctx.game_time + spec.cooldown
+        self.logger.info(
+            "Move ended: %s team=%s status=%s reason=%s duration=%.1f %s",
+            move.name, move.team, move.status.value, move.end_reason, ctx.game_time - move.start_time, move.describe(),
+        )
 
     def _sample_moves(self, ctx: StepContext) -> None:
         """Roll each registered move for the attack and defence team, and start it if its start condition holds."""
@@ -511,6 +534,8 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
                 taken_ids = set()
                 for move in self.active_moves:
                     taken_ids |= set(move.participant_ids)
+                if self.dodgeball_pass_fetch is not None:
+                    taken_ids |= self.dodgeball_pass_fetch.participant_ids()
                 available_cpu_ids = {player.id for player in self.cpu_players if player.id not in taken_ids}
                 move = move_class.try_start(self, ctx, team, available_cpu_ids, logger=self.logger, **spec.params)
                 if move is not None:

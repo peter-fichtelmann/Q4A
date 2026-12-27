@@ -30,7 +30,10 @@ class BeaterCherryPickClaim(BeaterTactic):
     Rebound: for `rebound_duration` game seconds L runs to its thrown dodgeball, and claims the third
     dodgeball (immunity and free way) as soon as it is assigned to the team.
 
-    Success: L holds a dodgeball again after the throw, or its teammate holds the thrown one.
+    Only L runs to that dodgeball; once it is dead and the free teammate reaches it first, the tactic ends
+    and leaves both beaters to the DodgeballAssigner.
+
+    Success: L holds a dodgeball again after the throw, or its teammate holds the thrown one or gets there first.
     Failure: L knocked out or losing its dodgeball without a throw, the rebound picked up by an opponent
     (unless a third dodgeball is assigned to the team), rebound timeout, or timeout.
     Aborted: also when the team holds two dodgeballs before the throw.
@@ -88,6 +91,48 @@ class BeaterCherryPickClaim(BeaterTactic):
         if orchestrator.logic.process_action_logic.is_charging_throw(loaded[0].id):
             return None
         return cls(orchestrator, team, [loaded[0].id], ctx.game_time, **params)
+
+    def yields_to_pass_fetch(self) -> bool:
+        """Before the throw a sure second dodgeball is worth more than a cherry pick."""
+        return self.thrown_ball_id is None
+
+    def chased_dodgeball(self):
+        """The dodgeball L runs to after its throw: the team's third one, else the thrown one, else the closest free one. None if there is none."""
+        if self.rebound_start is None:
+            return None
+        state = self.logic.state
+        if state.third_dodgeball_team == self.team and state.third_dodgeball is not None:
+            return state.balls[state.third_dodgeball]
+        thrown_ball = state.balls[self.thrown_ball_id]
+        if thrown_ball.holder_id is None:
+            return thrown_ball
+        beater = state.players[self.beater_id]
+        return min(self.free_dodgeballs(), key=lambda ball: UtilityLogic._squared_distance(beater.position, ball.position), default=None)
+
+    def chased_dodgeball_ids(self) -> Set[str]:
+        """The dodgeball L runs to."""
+        dodgeball = self.chased_dodgeball()
+        return set() if dodgeball is None else {dodgeball.id}
+
+    def _teammate_first(self, ctx: StepContext) -> bool:
+        """Whether a free unloaded CPU teammate reaches the dead dodgeball L runs to before L, or claims it already."""
+        state = self.logic.state
+        beater = state.players[self.beater_id]
+        dodgeball = self.chased_dodgeball()
+        if dodgeball is None or dodgeball.possession_team is not None or beater.is_claiming:
+            return False
+        teammates = [state.players[player_id] for player_id in self.roster.beater_ids if player_id != self.beater_id and player_id in ctx.cpu_player_id_set]
+        teammates = [player for player in teammates if not player.is_knocked_out and not player.has_ball]
+        if not teammates:
+            return False
+        if any(player.is_claiming for player in teammates):
+            return True
+        _, _, times = self.orchestrator.interception_calculator.line_interception(
+            moving_entity=dodgeball,
+            intercepting_player_ids=[beater.id] + [player.id for player in teammates],
+        )
+        own_time = times.get(beater.id, float('inf'))
+        return any(times.get(player.id, float('inf')) < own_time for player in teammates)
 
     def in_band(self, position: Vector2) -> bool:
         """Whether `position` is in the band between the midline and the opponent keeper zone."""
@@ -161,6 +206,8 @@ class BeaterCherryPickClaim(BeaterTactic):
             self.end(MoveStatus.FAILURE, "rebound_lost")
         elif ctx.game_time - self.rebound_start > self.rebound_duration:
             self.end(MoveStatus.FAILURE, "rebound_timeout")
+        elif self._teammate_first(ctx):
+            self.end(MoveStatus.SUCCESS, "left_to_teammate")
 
     def step(self, ctx: StepContext) -> None:
         """Hold the backup spot and cherry-pick, then win the dodgeball back."""
@@ -176,15 +223,11 @@ class BeaterCherryPickClaim(BeaterTactic):
                 process_action_logic.process_claiming(beater.id) # no-op if already claiming; the claim steers to it
                 if beater.is_claiming:
                     return
-            thrown_ball = state.balls[self.thrown_ball_id]
-            if thrown_ball.holder_id is None:
-                self.chase_free_dodgeball(beater, thrown_ball)
+            dodgeball = self.chased_dodgeball()
+            if dodgeball is not None:
+                self.chase_free_dodgeball(beater, dodgeball)
             else:
-                candidates = self.free_dodgeballs()
-                if candidates:
-                    self.chase_free_dodgeball(beater, min(candidates, key=lambda ball: UtilityLogic._squared_distance(beater.position, ball.position)))
-                else:
-                    self.default_beater_move(ctx, beater)
+                self.default_beater_move(ctx, beater)
             return
         if process_action_logic.is_charging_throw(beater.id):
             return
