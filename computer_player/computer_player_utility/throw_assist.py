@@ -47,7 +47,8 @@ class ThrowAssist:
     Every option gets a time margin (game seconds): passes and shots the margin to the fastest interceptor,
     beats THROW_ASSIST_BEAT_DODGE_TIME - flight time, as a live dodgeball cannot be intercepted, only dodged.
     Options with a negative margin are dropped. The chosen option has the lowest (safety band, tier, angle):
-    a safe pass wins over a risky beat, shots and beats win over passes in the same band.
+    a safe pass wins over a risky beat, shots and beats win over passes in the same band. Beats on opponents
+    holding a ball and on seekers are rated as if they were THROW_ASSIST_BEAT_PRIORITY_BONUS closer.
     """
     def __init__(self, state, interception_calculator: InterceptionCalculator):
         """Read the rotation limits and margins from the Config.THROW_ASSIST_* values."""
@@ -180,6 +181,12 @@ class ThrowAssist:
                 return None
             time_margin = min(self.margin_cap, Config.THROW_ASSIST_BEAT_DODGE_TIME - arrival_time)
             safe_margin = Config.THROW_ASSIST_BEAT_DODGE_TIME - Config.THROW_ASSIST_BEAT_SAFE_TIME
+            if target.has_ball or target.role == PlayerRole.SEEKER:
+                # rated by the flight time to a target THROW_ASSIST_BEAT_PRIORITY_BONUS closer
+                table = decay_table(ball.deacceleration_rate)
+                distance = speed * (arrival_time if table.c is None else table.c * (1 - table.q ** catch_tick))
+                closer_distance = max(0.0, distance - Config.THROW_ASSIST_BEAT_PRIORITY_BONUS)
+                safe_margin -= arrival_time - self.interception_calculator.arrival_time(ball, speed, closer_distance)
             tier = SHOT_BEAT_TIER
         else:
             if is_alive:
