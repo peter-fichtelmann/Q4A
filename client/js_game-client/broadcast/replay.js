@@ -259,6 +259,7 @@ export function createReplay(canvas, clip, leadIn) {
       holders,
       hoops: hoops.list,
       held: balls.held,
+      scaleOf: players.scaleOf,
       ballHeight: balls.heightOf,
       chargeFraction: 0,
       grab: isGoal ? null : { playerId: seekerId, inSeconds: duration - t, side: armSide },

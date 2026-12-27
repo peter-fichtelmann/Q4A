@@ -4,6 +4,7 @@ import * as THREE from './three.js';
 import { Config } from '../config.js';
 import { isDodgeball, isHeld, dodgeballTeam } from '../palette.js';
 
+// Held balls: for a figure of size 1, others hold them higher or lower (frame.scaleOf).
 const HAND_HEIGHT = 1.15;
 const WINDUP_HEIGHT = 1.9; // local player's held ball at full charge
 const WINDUP_HEIGHT_OWN_EYES = 1.4; // the same seen by that player, clear of what they aim at
@@ -244,6 +245,8 @@ export function createBalls() {
               const top = frame.viewerId === frame.localPlayerId ? WINDUP_HEIGHT_OWN_EYES : WINDUP_HEIGHT;
               target = HAND_HEIGHT + (top - HAND_HEIGHT) * c;
             }
+            // In a player's own view the ball is at the same place whatever their height.
+            if (holderId !== undefined && holderId !== frame.viewerId) target *= frame.scaleOf(holderId);
           } else {
             target = r + (FLIGHT_HEIGHT - r) * smoothstep(REST_SPEED, FLIGHT_SPEED, speed);
           }

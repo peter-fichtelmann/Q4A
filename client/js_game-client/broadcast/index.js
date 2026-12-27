@@ -10,7 +10,7 @@ import { State } from '../state.js';
 import { getColors, isHeld } from '../palette.js';
 import { createScene } from './scene.js';
 import { createHoops } from './hoops.js';
-import { createPlayers, SHIELD_ICON_TOP } from './players.js';
+import { createPlayers } from './players.js';
 import { createBalls } from './balls.js';
 import { createGroundMarks } from './ground_marks.js';
 import { createCameraRig, defaultElevation } from './camera.js';
@@ -22,7 +22,6 @@ export { defaultElevation };
 
 const START_CALLS = { sticks_down: 1, ready_call: 2 }; // startup phase -> frame.startCall
 const LEAD_IN_SECONDS = 0.05; // s of play between two states of State.playback.leadIn: one tick
-const NAME_HEIGHT = 2.0; // m above the grass at which a name floats: over the head
 
 let world = null;
 
@@ -82,7 +81,7 @@ export function hoopShape(hoopId) {
 
 /** Height (m) of a player's name: over the head, or over the shield icon there. */
 export function nameHeight(player) {
-  return player.dodgeball_immunity ? SHIELD_ICON_TOP + 0.05 : NAME_HEIGHT;
+  return world ? world.players.nameHeight(player) : 0;
 }
 
 /** Height (m) at which a ball is drawn right now: the HUD puts the ball's labels there. */
@@ -112,6 +111,7 @@ function pose(gs, nowMs, dt, viewerId, { restart = false, smooth = null } = {}) 
     holders,
     hoops: hoops.list,
     held: balls.held,
+    scaleOf: players.scaleOf,
     ballHeight: balls.heightOf,
     chargeFraction: charge.fullTicks ? Math.min(1, charge.ticks / charge.fullTicks) : 0,
   };

@@ -978,6 +978,7 @@ body.ingame .room-container { padding-top: 8px; }
 .appearance-slider,
 .appearance-choice { display: flex; align-items: center; gap: 10px; min-height: 32px; }
 .appearance-slider input { flex: 1; min-width: 0; margin: 0; padding: 0; }
+.appearance-value { flex: 0 0 52px; font-size: 0.9rem; color: #33405f; text-align: right; }
 .appearance-options { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 0; }
 
 .appearance-swatch,

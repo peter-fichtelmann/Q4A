@@ -3,13 +3,14 @@
 // come from js_game-client/broadcast/faces.js, which also draws the heads in the game.
 // room_client.js loads this module (and three.js with it) when a popup is first opened.
 import * as THREE from './js_game-client/broadcast/three.js';
-import { FEATURES, CHOICES, HEAD_SCALE, createHead, createLook, lookSeed } from './js_game-client/broadcast/faces.js';
+import { FEATURES, CHOICES, HEAD_SCALE, HEIGHT, createHead, createLook, heightOf, lookSeed } from './js_game-client/broadcast/faces.js';
 
 const GROUP_LABELS = {
-  head: 'Head', eyes: 'Eyes', brows: 'Eyebrows', nose: 'Nose', ears: 'Ears', mouth: 'Mouth',
+  body: 'Body', head: 'Head', eyes: 'Eyes', brows: 'Eyebrows', nose: 'Nose', ears: 'Ears', mouth: 'Mouth',
   beard: 'Beard', glasses: 'Glasses',
 };
 const FEATURE_LABELS = {
+  height: 'Body height',
   faceWidth: 'Width', faceLength: 'Length', jaw: 'Jaw width', chin: 'Chin', cheeks: 'Cheeks',
   eyeX: 'Distance', eyeY: 'Position', eyeWidth: 'Width', eyeLength: 'Height', lid: 'Openness', eyeTilt: 'Tilt',
   browStart: 'Distance', browY: 'Position', browLength: 'Length', browThickness: 'Thickness',
@@ -38,6 +39,7 @@ const CHOICES_OF_GROUP = {
 const START_TURN = 0.35; // rad
 const TURN_PER_PIXEL = 0.012;
 const SLIDER_STEP = 0.01;
+const HEIGHT_STEP = 1 / HEIGHT.range; // 1 cm
 
 const t = (text) => window.I18N.t(text);
 
@@ -197,23 +199,37 @@ export function openAppearanceEditor({ player, colours, title, onSave }) {
     }));
   }
 
-  function addSlider(section, name) {
+  /** `valueText(look)`: shown beside the slider, if given. */
+  function addSlider(section, name, step = SLIDER_STEP, valueText = null) {
     const row = element('label', 'appearance-slider');
     const slider = element('input');
     slider.type = 'range';
     slider.min = -1;
     slider.max = 1;
-    slider.step = SLIDER_STEP;
+    slider.step = step;
     slider.dataset.feature = name;
     slider.addEventListener('input', () => {
       look[name] = Number(slider.value);
       edited = true;
+      showValue();
       refresh();
     });
     row.append(element('span', 'appearance-label', t(FEATURE_LABELS[name])), slider);
+    const value = element('span', 'appearance-value');
+    if (valueText) row.append(value);
+    function showValue() {
+      if (!valueText) return;
+      value.textContent = valueText(look);
+      slider.setAttribute('aria-valuetext', value.textContent);
+    }
     section.append(row);
-    updaters.push(() => { slider.value = look[name]; });
+    updaters.push(() => { slider.value = look[name]; showValue(); });
   }
+
+  const bodySection = element('section');
+  bodySection.append(element('h3', '', t(GROUP_LABELS.body)));
+  addSlider(bodySection, 'height', HEIGHT_STEP, (shown) => `${Math.round(heightOf(shown))} cm`);
+  controls.append(bodySection);
 
   for (const [group, features] of Object.entries(FEATURES)) {
     const section = element('section');

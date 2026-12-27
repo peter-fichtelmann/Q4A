@@ -3,11 +3,12 @@
 // createPlayers().update pools figures by id and works out who a figure interacts with
 // (tackle partner, flag runner and its closest seeker).
 // Lunges, jumps and leans move the body inside `root` only: root and the ground rings always
-// stay at the true 2D position.
+// stay at the true 2D position. Players differ in height: `body` is scaled as a whole, so lengths
+// inside it are those of a figure FIGURE_HEIGHT tall. This is for looks only, the game knows no heights.
 import * as THREE from './three.js';
 import { Config } from '../config.js';
 import { State } from '../state.js';
-import { createHead, createLook, lookSeed } from './faces.js';
+import { createHead, createLook, heightOf, lookSeed } from './faces.js';
 import { teamLetter, roleName, isDodgeball, isHeld } from '../palette.js';
 
 const FLAG_RUNNER_ID = '__flag_runner__';
@@ -26,6 +27,7 @@ const SHOULDER_X = 0.25;
 const UPPER_ARM_LEN = 0.29;
 const FOREARM_LEN = 0.28; // elbow to hand centre
 const HEAD_Y = 0.785; // above the hip pivot
+const FIGURE_HEIGHT = 1.87; // m, sole to crown, before it is scaled to the player's height
 const BALL_REACH_GAP = 0.13; // hand stops at the ball's surface, not its centre
 
 // The stick between the legs. Held in front with one hand while running; the thighs keep it when
@@ -149,9 +151,10 @@ const SHIELD_POP_TIME = 0.2;
 const SHIELD_PERIOD_MS = 2000; // same pulse as the 2D badge
 const SHIELD_ICON_WIDTH = 0.62;
 const SHIELD_ICON_HEIGHT = 0.73;
-const SHIELD_ICON_Y = 2.35;
-/** Top edge of the immunity icon above the grass (m): names go above it. */
-export const SHIELD_ICON_TOP = SHIELD_ICON_Y + SHIELD_ICON_HEIGHT / 2;
+const SHIELD_ICON_UP = 0.48; // m from the crown to the middle of the icon
+const SHIELD_NAME_UP = SHIELD_ICON_UP + SHIELD_ICON_HEIGHT / 2 + 0.05; // m from the crown to a name above it
+const NAME_UP = 0.13; // m from the crown to a name without the icon
+const DOME_Y = 0.98;
 
 const GHOST_OPACITY = 0.4;
 const RING_Y = 0.04;
@@ -416,12 +419,10 @@ export function createFigure() {
   root.add(selectRing);
   root.add(immuneRing);
   const dome = new THREE.Mesh(GEO.dome, domeMaterial);
-  dome.position.y = 0.98;
   dome.renderOrder = 3;
   dome.visible = false;
   root.add(dome);
   const icon = new THREE.Sprite(shieldIconMaterial());
-  icon.position.y = SHIELD_ICON_Y;
   icon.renderOrder = 4;
   icon.visible = false;
   root.add(icon);
@@ -431,7 +432,7 @@ export function createFigure() {
     flagPivot: flagPivot, stick: stick, arms: [armL, armR], legs: [legL, legR], slots: slots, casters: casters,
     selectRing: selectRing, immuneRing: immuneRing, dome: dome, icon: icon,
     // Look and animation state.
-    jerseyColour: '', shortsColour: '', bandColour: '', skinColour: '',
+    jerseyColour: '', shortsColour: '', bandColour: '', skinColour: '', scale: 1,
     ghost: null, isFlagRunner: false, styledId: null, seed: 1,
     yaw: 0, headingSet: false, headX: 0, headY: 0, gaitX: 0, gaitY: 0, phase: 0, running: false, runBlend: 0, idle: 0,
     near: 0, // smoothed closeness of the duel flag runner <-> seeker, 0..1
@@ -489,6 +490,10 @@ function applyLook(figure, player, frame, isFlagRunner) {
     figure.stickSide = h % 5 === 0 ? -1 : 1; // most throw with the right hand
     figure.face.setLook(look);
     figure.skinColour = look.skin;
+    figure.scale = heightOf(look) / 100 / FIGURE_HEIGHT;
+    figure.body.scale.setScalar(figure.scale);
+    figure.dome.position.y = DOME_Y * figure.scale;
+    figure.icon.position.y = FIGURE_HEIGHT * figure.scale + SHIELD_ICON_UP;
   }
   const ghostChanged = figure.ghost !== ghost;
   if (!ghostChanged && figure.styledId === id && figure.jerseyColour === jersey
@@ -976,7 +981,7 @@ function poseEvade(figure, seeker, dt) {
   pose.evadeSide = figure.evade > 0 ? -1 : 1;
 }
 
-// Spheres that stand for a body without its arms: [part, height in it (m), radius (m)].
+// Spheres that stand for a body without its arms: [part, height in it (m), radius (m)], before scaling.
 const BODY_SPHERES = [
   ['hips', 0, 0.17], ['torso', 0.17, 0.18], ['torso', 0.31, 0.19], ['torso', 0.45, 0.18], ['head', 0.04, 0.17],
   ['thigh', -0.22, 0.1], ['thigh', -0.4, 0.1], ['shin', -0.2, 0.08],
@@ -986,7 +991,7 @@ function createBodySpheres() {
   const spheres = [];
   for (const [part, y, radius] of BODY_SPHERES) {
     for (let i = 0; i < (part === 'thigh' || part === 'shin' ? 2 : 1); i++) {
-      spheres.push({ part: part, y: y, radius: radius, leg: i, at: new THREE.Vector3() });
+      spheres.push({ part: part, y: y, size: radius, radius: radius, leg: i, at: new THREE.Vector3() });
     }
   }
   return spheres;
@@ -1006,6 +1011,7 @@ function placeBodySpheres(figure, spheres) {
   for (const sphere of spheres) {
     const leg = figure.legs[sphere.leg];
     const node = sphere.part === 'thigh' ? leg.hip : (sphere.part === 'shin' ? leg.knee : figure[sphere.part]);
+    sphere.radius = sphere.size * figure.scale;
     sphere.at.set(0, sphere.y, 0).applyMatrix4(node.matrixWorld);
   }
 }
@@ -1375,7 +1381,7 @@ function updateMarkers(figure, player, frame, dt) {
   updateShieldLook(colors.immunityShield, frame.nowMs || 0);
   const pop = Math.max(0.01, ramp(0, 1, figure.shield));
   figure.immuneRing.scale.set(pop, pop, 1);
-  figure.dome.scale.set(0.8 * pop, 1.05 * pop, 0.8 * pop);
+  figure.dome.scale.set(0.8 * pop, 1.05 * pop * figure.scale, 0.8 * pop);
   figure.icon.scale.set(SHIELD_ICON_WIDTH * pop, SHIELD_ICON_HEIGHT * pop, 1);
 }
 
@@ -1490,7 +1496,7 @@ export function updateFigure(figure, player, frame, isFlagRunner, ctx) {
 
   figure.body.position.set(pose.offX, 0, pose.offZ);
   figure.body.rotation.y = figure.yaw;
-  const perCycle = poseLegs(figure, speed, moveF, moveS, squat);
+  const perCycle = figure.scale * poseLegs(figure, speed, moveF, moveS, squat);
   const cadence = perCycle > 1e-4 ? Math.min(speed / perCycle, MAX_CADENCE) : 0;
   // Played backwards (replay room), the steps run backwards too.
   figure.phase = (figure.phase + Math.PI * 2 * (frame.reversed ? 1 - cadence * dt % 1 : cadence * dt)) % (Math.PI * 2);
@@ -1517,9 +1523,11 @@ export function updateFigure(figure, player, frame, isFlagRunner, ctx) {
 }
 
 /**
- * All figures of the match: { group, update(gs, frame), headingOf(id), headShiftOf(id) }, update
- * once per drawn frame. headingOf: the way a player's figure faces (rad from +y toward +x).
- * headShiftOf: { forward, down } in m, where the start of the game takes the head of the figure.
+ * All figures of the match: { group, update(gs, frame), headingOf(id), headShiftOf(id), scaleOf(id),
+ * nameHeight(player) }, update once per drawn frame. headingOf: the way a player's figure faces (rad from +y toward +x).
+ * headShiftOf: { forward, down } in m, where the start of the game takes the head of the figure; the
+ * same for all heights, as nobody shall see more of the pitch for being tall.
+ * scaleOf: size of the figure, 1 is FIGURE_HEIGHT. nameHeight: m above the grass, over head or icon.
  */
 export function createPlayers() {
   const group = new THREE.Group();
@@ -1647,5 +1655,16 @@ export function createPlayers() {
     return { forward: figure ? figure.headForward : 0, down: figure ? figure.headDown : 0 };
   }
 
-  return { group: group, update: update, headingOf: headingOf, headShiftOf: headShiftOf };
+  function scaleOf(id) {
+    const figure = pool.get(id);
+    return figure ? figure.scale : 1;
+  }
+
+  function nameHeight(player) {
+    return FIGURE_HEIGHT * scaleOf(player.id) + (player.dodgeball_immunity ? SHIELD_NAME_UP : NAME_UP);
+  }
+
+  return {
+    group: group, update: update, headingOf: headingOf, headShiftOf: headShiftOf, scaleOf: scaleOf, nameHeight: nameHeight,
+  };
 }

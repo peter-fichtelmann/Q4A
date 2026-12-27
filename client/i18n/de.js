@@ -198,6 +198,8 @@ window.I18N.register('de', {
         'Lip thickness': 'Lippendicke',
         'Skin colour': 'Hautfarbe',
         'Hairstyle': 'Frisur',
+        'Body': 'Körper',
+        'Body height': 'Körpergröße',
         'Hair colour': 'Haarfarbe',
         'Eyebrow colour': 'Brauenfarbe',
         'Eye colour': 'Augenfarbe',

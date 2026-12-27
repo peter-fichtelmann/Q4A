@@ -1,4 +1,4 @@
-// Heads of the player figures: face, hair and headband. Everything that tells one from another is
+// Looks of the player figures: body height, and the head with face, hair and headband. Everything that tells one from another is
 // drawn from random distributions that are seeded with the hash of the room's and the player's id,
 // so every client and every 3D view shows the same head. Only what players set themselves in the
 // popup of the game room is sent (State.looks).
@@ -66,6 +66,9 @@ export const FEATURES = {
     glassesHeight: [0.215, 0.03],
   },
 };
+
+/** Body height (cm): normal distribution, cut off `range` from the mean (3 standard deviations). */
+export const HEIGHT = { mean: 170, deviation: 10, range: 30 };
 
 // [value, weight]
 const SKIN_TONES = [
@@ -223,10 +226,19 @@ export function createLook(seed, appearance = null) {
   const shape = pick(GLASSES);
   look.glasses = random() < GLASSES_SHARE ? shape : 'none';
   look.frame = pick(FRAME_COLOURS);
+  const normal = Math.sqrt(-2 * Math.log(1 - random())) * Math.cos(2 * Math.PI * random()); // Box-Muller
+  look.height = Math.min(1, Math.max(-1, normal * HEIGHT.deviation / HEIGHT.range));
+  const height = appearance && appearance.height;
+  if (typeof height === 'number' && Math.abs(height) <= 1) look.height = height;
   for (const [name, options] of Object.entries(CHOICES)) {
     if (appearance && options.includes(appearance[name])) look[name] = appearance[name];
   }
   return look;
+}
+
+/** Body height of a look in cm. */
+export function heightOf(look) {
+  return HEIGHT.mean + HEIGHT.range * look.height;
 }
 
 /** A look with its features in head units and rad. */
