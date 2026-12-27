@@ -74,7 +74,7 @@ class Config:
     THROW_ASSIST_SAFE_MARGIN = 0.5 # game seconds; passes and shots with at least this time margin are safe, the others risky
     THROW_ASSIST_TIME_MARGIN_CAP = 3.0 # game seconds, cap of the time margins
     THROW_ASSIST_BEAT_DODGE_TIME = 0.97 * GAME_TIME_TO_REAL_TIME_RATIO # game seconds a target needs to dodge, no beats with a longer flight (full throw: about 10 m); beat time margin = this - flight time
-    THROW_ASSIST_BEAT_SAFE_TIME = 0.63 * GAME_TIME_TO_REAL_TIME_RATIO # game seconds; beats with at most this flight time (full throw: about 7 m) are safe, longer ones risky
+    THROW_ASSIST_BEAT_SAFE_TIME = 0.48 * GAME_TIME_TO_REAL_TIME_RATIO # game seconds; beats with at most this flight time (full throw: standing target up to about 6 m away) are safe, longer ones risky
     THROW_ASSIST_TEAMMATE_BLOCK_MARGIN = 0.2 # m; a dodgeball option is dropped if a teammate this close to the throw line (+ radii) would reflect it
 
     # Not seconds: in the own half the timer grows by (velocity threshold - forward velocity) * game seconds, so it is the distance in m
