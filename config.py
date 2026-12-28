@@ -320,6 +320,7 @@ class Config:
             'unaware_ticks': None, # charge ticks the players keep their input before going for the ball in the throw estimates (None: the whole charge, nobody sees it; A/B: whole charge +1.48 vs 5 ticks, 5 ticks +1.27 vs 0)
         },
         'intercept_margin': 0.0, # game seconds; every defender that reaches a pass/shot in flight at most this much after the receiver (or the hoop) goes for it (None: only the fastest player and the contester)
+        'volleyball_boundary_margin': 0.05, # m; chasers/keepers holding or going for a live volleyball brake in time to stop this far in front of the boundary line (None: off, they may carry it out of bounds)
         'possession_kwargs': { # VolleyballPossessionCalculator, loose volleyball
             'possession_switch_margin': 0.0, # game seconds the other team has to be faster to take over the predicted possession
             'loose_ball_contest_margin': 0.45, # game seconds; the other team's fastest player also races for the volleyball if at most this much slower (None: off)

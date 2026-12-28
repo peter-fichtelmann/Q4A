@@ -7,7 +7,7 @@ import logging
 import random
 from typing import Dict, List, Optional, Tuple
 
-from core.entities import Vector2
+from core.entities import PlayerRole, Vector2
 from core.game_logic.game_logic import GameLogic
 from computer_player.computer_player import ComputerPlayer
 from computer_player.base_strategy import BaseStrategy, PossessionEvents, StepContext, TeamRoster
@@ -34,6 +34,7 @@ from computer_player.moves.beater_cherry_pick_claim import BeaterCherryPickClaim
 from computer_player.moves.beater_ready_go import BeaterReadyGo
 from computer_player.moves.beater_unloaded_attack import BeaterUnloadedAttack
 from computer_player.computer_player_utility.move_around_hoop_blockage import MoveAroundHoopBlockage
+from computer_player.computer_player_utility.boundary_brake import BoundaryBrake
 from computer_player.computer_player_utility.interception_calculator import InterceptionCalculator
 from computer_player.computer_player_utility.action_evaluator import ActionEvaluator
 from computer_player.computer_player_utility.computer_player_utility import BeaterThrowDecider, ChargedThrow, PassEvaluator, ScoreAttempter
@@ -65,7 +66,8 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
            intercept a pass or shot after it,
         4. runs the moves for their players, and the seeker director,
         5. keeps the input of players charging a throw (only with `hold_input_while_charging`),
-        6. lets CPU players about to be hit by a dodgeball sidestep it.
+        6. brakes chasers/keepers at the pitch boundary before they carry a live volleyball over it (BoundaryBrake),
+        7. lets CPU players about to be hit by a dodgeball sidestep it.
     A later part overwrites the direction an earlier one gave a player.
 
     Skill levels: each team has a TeamSkill (`skills`, from `skill_levels` and `skill_kwargs`) that the deciding
@@ -107,6 +109,7 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
                  seeker_kwargs: Optional[Dict] = None,
                  beater_seeker_focus_kwargs: Optional[Dict] = None,
                  intercept_margin: Optional[float] = None, # game seconds, see `_steer_interceptors`; None: only the fastest player and the contester go for a loose volleyball
+                 volleyball_boundary_margin: Optional[float] = None, # m to the boundary line, see `_brake_at_boundary`; None: no braking
                  hold_input_while_charging: bool = False, # a CPU player charging a throw keeps the stick input it had when the charge started (the decision to throw assumes it)
                  charged_throw_kwargs: Optional[Dict] = None, # charged throws: 'unaware_ticks' (InterceptionCalculator.charge_unaware_ticks)
                  action_evaluator_kwargs: Optional[Dict] = None, # ActionEvaluator, decision_model 'rules' (default) or 'value'
@@ -199,6 +202,7 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
         # the chaser/keeper defence strategy is chosen each time a team starts defending
         self.box_defence_probability = box_defence_probability
         self.intercept_margin = intercept_margin
+        self.boundary_brake = None if volleyball_boundary_margin is None else BoundaryBrake(state, volleyball_boundary_margin)
         self.hold_input_while_charging = hold_input_while_charging
         self.logic.process_action_logic.throw_reaimer = ChargedThrow.reaim # the charged throws of this class are aimed again at the release
         self._charge_directions: Dict[str, Vector2] = {} # player id -> stick input at the start of its throw charge
@@ -313,6 +317,7 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
             self._profile_call(f'orchestrator.move.{move.name}', move.step, ctx)
         self.seeker_director.update_seeker_direction(dt, self.cpu_seekers)
         self._hold_charging_input()
+        self._profile_call('orchestrator.boundary_brake', self._brake_at_boundary, dt)
         self._profile_call('orchestrator.dodgeball_dodger', self.dodgeball_dodger, self.cpu_players + self.cpu_seekers)
 
     def _ids_without_move(self, ctx: StepContext) -> List[str]:
@@ -382,6 +387,23 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
                 player.direction = Vector2(direction.x, direction.y)
             held[player.id] = direction
         self._charge_directions = held
+
+    def _brake_at_boundary(self, dt: float) -> None:
+        """
+        The holder of the volleyball, or while it is loose every chaser/keeper (whoever picks it up keeps its momentum),
+        slows down in time to stop in front of the boundary line. Carrying the volleyball over it is a turnover.
+
+        Not for a dead volleyball: the game logic steers its keeper, who is stopped at the line
+        (GameState.boundary_protected_until). Neither for an inbounder, also steered by the game logic.
+        """
+        volleyball = self.logic.state.volleyball
+        if self.boundary_brake is None or volleyball is None or volleyball.is_dead:
+            return
+        for player in self.cpu_players:
+            if player.role not in (PlayerRole.CHASER, PlayerRole.KEEPER) or player.is_knocked_out or player.inbounding is not None:
+                continue
+            if volleyball.holder_id is None or volleyball.holder_id == player.id:
+                self.boundary_brake(player, dt)
 
     def _steer_interceptors(self, possession: VolleyballPossession, steerable_id_set: set) -> None:
         """

@@ -143,7 +143,8 @@ Computer players decide every `Config.COMPUTER_PLAYER_TICK_RATE` frames (5 by de
 4. Run the **base strategies** for everybody else: hoop or box defence, diamond attack and the beater strategies.
 5. Send chasers and keepers to a loose volleyball or a pass they can intercept.
 6. Steer the players in moves, then the seekers.
-7. Let players sidestep dodgeballs thrown at them. This comes last and can override every other step.
+7. Brake chasers and keepers at the pitch boundary, so that they do not carry a live volleyball over the line.
+8. Let players sidestep dodgeballs thrown at them. This comes last and can override every other step.
 
 The skill level of a team adds decision noise and aim errors, and changes how often its players dodge and whether they anticipate passes.
 
@@ -195,7 +196,7 @@ The message types are listed in the docstrings of the two WebSocket handlers in 
 	- `seeker_director.py`, `beater_seeker_focus.py` — the game after the seekers have entered
 	- `volleyball_possession_calculator.py` — predicts who gets a loose volleyball
 	- `moves/` — rehearsed plays: shift, drive, crossing and block for the volleyball, and the beater tactics
-	- `computer_player_utility/` — motion prediction (also of the seekers circling the flag runner), interceptions, pass and shot decisions, the way around the own hoops, and the throw assist for humans
+	- `computer_player_utility/` — motion prediction (also of the seekers circling the flag runner), interceptions, pass and shot decisions, the way around the own hoops, braking at the pitch boundary, and the throw assist for humans
 - `tutorial/` — server side of the tutorial: rooms, the scenes of each step, scripted computer players
 - `name_filter/` — foul-language check for player and team names, with its word lists
 - `tools/` — scripts for development (see below)
