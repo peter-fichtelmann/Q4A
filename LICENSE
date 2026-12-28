@@ -42,14 +42,14 @@ Sounds
   License: CC0 1.0, https://creativecommons.org/publicdomain/zero/1.0/
   Files:   client/assets/sound_effects/pitch_atmosphere/itmightgetloud-1.mp3, -2, -3
            client/assets/sound_effects/event_sounds/score_goal.mp3, score_goal-2.mp3
-  Changes: cut from the recording and converted to MP3 (96 and 112 kbit/s)
+  Changes: cut from the recording and converted to MP3 (64 and 80 kbit/s)
 
 "Milan Derby (Milan vs Inter) at San Siro Stadium (48khz/24Bit)" by neilraouf
   Source:  https://freesound.org/s/424354/
   License: CC0 1.0, https://creativecommons.org/publicdomain/zero/1.0/
   Files:   assets/sound_effects/424354__neilraouf__*.wav (original)
            client/assets/sound_effects/pitch_atmosphere/neilraouf.mp3
-  Changes: the MP3 is cut from the original (96 kbit/s)
+  Changes: the MP3 is cut from the original (64 kbit/s)
 
 "Free Crowd Cheering Sounds" by Gregor Quendel (www.gregorquendel.com)
   Source:  https://gregor-quendel.itch.io/free-crowd-cheering-sounds
@@ -65,14 +65,14 @@ Music
   Source:  https://opengameart.org/content/battle-theme-a
   License: CC0 1.0, https://creativecommons.org/publicdomain/zero/1.0/
   Files:   client/assets/music/battleThemeA.mp3
-  Changes: encoded again at 128 kbit/s (original in assets/music/); the game fades it out before the start
+  Changes: encoded again at 96 kbit/s (original in assets/music/); the game fades it out before the start
 
 "Inspired"
 Kevin MacLeod (incompetech.com)
 Licensed under Creative Commons: By Attribution 4.0
 http://creativecommons.org/licenses/by/4.0/
   Files:   client/assets/music/Inspired.mp3
-  Changes: encoded again at 96 kbit/s (original in assets/music/)
+  Changes: encoded again at 64 kbit/s (original in assets/music/)
 
 Word lists of the name filter
 -----------------------------
