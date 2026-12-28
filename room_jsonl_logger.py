@@ -143,6 +143,7 @@ def _decode_player_full_payload(payload) -> Player:
         # older logs: an uncharged throw left at max speed
         min_throw_velocity=float(payload[25]) if len(payload) > 25 else float(payload[10]),
         is_tackled=bool(payload[26]) if len(payload) > 26 else False,
+        facing=_decode_vector2_payload(payload[27]) if len(payload) > 27 else Vector2(0.0, 0.0),
     )
 
 

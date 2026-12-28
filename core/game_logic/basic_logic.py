@@ -35,7 +35,7 @@ class BasicLogic:
 
         The method normalizes oversized direction vectors, zeroes those shorter than min_dir,
         applies acceleration and deceleration, caps top speed, and stops a player without
-        input who is slower than min_speed.
+        input who is slower than min_speed. While the player moves, `facing` follows the velocity.
         It also clears knockout state once a knocked-out player reaches the team's center hoop
         (their direction must be the vector to it, as set by update_player_velocities).
 
@@ -67,6 +67,10 @@ class BasicLogic:
         elif (speed < player.min_speed) and (mag_dir < player.min_dir):
             player.velocity.x = 0
             player.velocity.y = 0
+            speed = 0
+        if speed > 1e-6:
+            player.facing.x = player.velocity.x / min(speed, player.max_speed)
+            player.facing.y = player.velocity.y / min(speed, player.max_speed)
         # print('speed', (player.velocity.x**2 + player.velocity.y**2) ** 0.5)
 
     def update_player_velocities(self, dt: float) -> None:

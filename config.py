@@ -66,6 +66,13 @@ class Config:
 
     DODGEBALL_DEAD_VELOCITY_THRESHOLD_REAL = 4 # velocity m/s real when dodgeball becomes dead
     DODGEBALL_DEAD_VELOCITY_THRESHOLD = DODGEBALL_DEAD_VELOCITY_THRESHOLD_REAL / GAME_TIME_TO_REAL_TIME_RATIO
+    # A beater without a ball catches an opponent dodgeball instead of being beaten with the probability (DodgeballLogic.catch_probability)
+    # (1 - angle / max angle) * ((max velocity - v) / (max velocity - dead velocity)) ** exponent
+    # angle: between the way the beater runs (or ran last) and the incoming ball; v: ball velocity at the contact
+    DODGEBALL_CATCH_MAX_VELOCITY_REAL = PLAYER_THROW_VELOCITY_REAL # m per real second, a dodgeball this fast is never caught; 0: no catches at all
+    DODGEBALL_CATCH_MAX_VELOCITY = DODGEBALL_CATCH_MAX_VELOCITY_REAL / GAME_TIME_TO_REAL_TIME_RATIO
+    DODGEBALL_CATCH_MAX_ANGLE_DEG = 90 # from this angle on (from the side or the back) a dodgeball is never caught
+    DODGEBALL_CATCH_VELOCITY_EXPONENT = 2 # 1: linear in the ball velocity, larger: fast dodgeballs are caught less often
 
     SEEKER_DUEL_DISTANCE = 5.0 # m; beats (computer players and throw assist) expect a seeker this close to the flag runner to keep chasing it (circling, SeekerDuel), one farther away to run on straight; from about 4-5 m on both predictions hit equally often for a usual throw (0.6 s)
 
@@ -320,6 +327,7 @@ class Config:
         'dodge_kwargs': { # DodgeballDodger
             'dodge_horizon': 2.0, # game seconds; CPU players sidestep an opponent dodgeball that would hit them within this time (None: off)
             'dodge_buffer': 0.3, # m added to the hit distance (player radius + ball radius)
+            'catch_threshold': 0.35, # an unloaded beater that would dodge runs at the dodgeball instead if it then catches it with at least this probability (None: always dodge)
         },
         'cherry_pick_kwargs': { # CherryPicker, close beats of unprotected opponent chasers/keepers by loaded beaters
             'cherry_pick_distance': 1.5, # m, throw when the target is this close (None: off)

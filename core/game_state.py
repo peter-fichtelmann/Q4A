@@ -89,6 +89,9 @@ class GameState:
     flag_catched_team: Optional[int|str] = None               # Team that catched the flag
     flag_catch_continue_timer: float = 60                     # Game seconds left of the catch-resolution pause
     flag_catch_continue_timer_total: float = 60                # Length of that pause, so clients can stage their catch message on it
+    dodgeball_catch_max_velocity: float = 0.0                  # Meters per game second, an opponent dodgeball this fast is never caught by a beater; 0: no catches
+    dodgeball_catch_max_angle_deg: float = 90.0                # Same for a dodgeball coming from at least this angle to the way the beater faces
+    dodgeball_catch_velocity_exponent: float = 2.0             # Exponent of the velocity part of the catch probability (DodgeballLogic.catch_probability)
     
     def add_player(self, player: Player) -> None:
         """Add a player to the game state. A keeper also becomes the keeper of their team."""
@@ -278,7 +281,10 @@ class GameState:
             is_overtime=self.is_overtime,
             flag_catched_team=self.flag_catched_team,
             flag_catch_continue_timer=self.flag_catch_continue_timer,
-            flag_catch_continue_timer_total=self.flag_catch_continue_timer_total
+            flag_catch_continue_timer_total=self.flag_catch_continue_timer_total,
+            dodgeball_catch_max_velocity=self.dodgeball_catch_max_velocity,
+            dodgeball_catch_max_angle_deg=self.dodgeball_catch_max_angle_deg,
+            dodgeball_catch_velocity_exponent=self.dodgeball_catch_velocity_exponent
         )
 
     def __copy__(self) -> 'GameState':

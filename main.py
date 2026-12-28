@@ -296,6 +296,9 @@ class GameRoom:
         self.game_state.reset_drive_start_grace = Config.RESET_DRIVE_START_GRACE
         self.game_state.alive_keeper_boundary_protection_time = Config.ALIVE_KEEPER_BOUNDARY_PROTECTION_TIME
         self.game_state.beat_attempt_time_limit = Config.BEAT_ATTEMPT_TIME_LIMIT
+        self.game_state.dodgeball_catch_max_velocity = Config.DODGEBALL_CATCH_MAX_VELOCITY
+        self.game_state.dodgeball_catch_max_angle_deg = Config.DODGEBALL_CATCH_MAX_ANGLE_DEG
+        self.game_state.dodgeball_catch_velocity_exponent = Config.DODGEBALL_CATCH_VELOCITY_EXPONENT
         self.game_state.flag_catch_continue_timer = Config.FLAG_CATCH_CONTINUE_TIMER
         self.game_state.flag_catch_continue_timer_total = Config.FLAG_CATCH_CONTINUE_TIMER
         self.game_logic = GameLogic(self.game_state, log_level=Config.GAME_LOGIC_UPDATE_LOG_LEVEL)

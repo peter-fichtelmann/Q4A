@@ -104,7 +104,7 @@ The settings menu has the language, the volume, the throw assist (turns your thr
 - **Rules and physics**
 	- Movement with acceleration and deceleration, player collisions and tackles
 	- Volleyball: passing, charged throws, interceptions, goals and inbounding
-	- Dodgeballs: beats, keeper immunity, claiming the third dodgeball
+	- Dodgeballs: beats, catches by beaters without a dodgeball (the slower and the more head-on the throw, the likelier), keeper immunity, claiming the third dodgeball
 	- Seekers and a flag runner, who enter after 20 and 19 minutes of game time (10 or 5 minutes for a shorter game, set in the room); flag catches and overtime
 	- Delay of game, resets, stalled volleyball, protected keeper and third-dodgeball interference
 	- Pitch boundaries and hoop blockage against goaltending

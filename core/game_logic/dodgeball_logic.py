@@ -1,5 +1,7 @@
-"""Dodgeball rules of GameLogic: pickups, beats and the third dodgeball."""
+"""Dodgeball rules of GameLogic: pickups, beats, catches and the third dodgeball."""
 import logging
+import math
+import random
 from core.game_state import GameState
 from core.entities import Player, Ball, VolleyBall, DodgeBall, Vector2, PlayerRole, BallType
 from core.game_logic.process_action_logic import ProcessActionLogic
@@ -77,11 +79,12 @@ class DodgeballLogic:
 
         For each free dodgeball, processes interactions with the players touching it:
         - Dead dodgeballs (no possession team): Allow pickup by beaters
-        - Live dodgeballs (thrown): Allow pickup by beaters of the throwing team, otherwise check for beats
+        - Live dodgeballs (thrown): Allow pickup by beaters of the throwing team, otherwise check for catches
+          by opponent beaters without a ball, then for beats
         - Dodgeballs in turnover: Only the designated player interacts
 
         Collision detection uses precomputed distances sorted nearest-first
-        for efficiency. Stops checking a dodgeball once it is picked up; a beat does not
+        for efficiency. Stops checking a dodgeball once it is picked up or caught; a beat does not
         stop the check, so one throw can beat several players.
         """
         dodgeballs = self.state.dodgeballs
@@ -116,10 +119,68 @@ class DodgeballLogic:
                                 if self._check_dodgeball_possession_of_player(player, dodgeball):
                                     break
                             else: # beat checks
+                                if self._try_catch(player, dodgeball):
+                                    break
                                 self._check_beats(player, dodgeball, dodgeballs)
                                 # if self._check_beats(player, dodgeball):
                                     # break only one beat allowed?
 
+
+    def catch_probability(self, player: Player, facing: Vector2, ball_velocity: Vector2, dead_velocity: float) -> float:
+        """
+        Probability that a beater catches an opponent dodgeball touching them, the product of two parts:
+        - Angle between `facing` and the direction the ball comes from: 1 head-on, falling linearly to 0 at
+          state.dodgeball_catch_max_angle_deg (from the side or the back)
+        - Ball velocity v: ((max - v) / (max - dead_velocity)) ** state.dodgeball_catch_velocity_exponent with
+          max = state.dodgeball_catch_max_velocity, so 0 from the max velocity on and 1 for a dodgeball about to be dead
+
+        Args:
+            player: The beater; only the team is used, who faces the opponents' half without a `facing`.
+            facing: Unit vector the beater faces, (0, 0) if they have not run yet.
+            ball_velocity: Velocity of the dodgeball at the contact, in m per game second.
+            dead_velocity: Velocity below which the dodgeball is dead.
+        """
+        max_velocity = self.state.dodgeball_catch_max_velocity
+        speed = math.hypot(ball_velocity.x, ball_velocity.y)
+        if speed == 0 or speed >= max_velocity or dead_velocity >= max_velocity:
+            return 0.0
+        facing_x, facing_y = facing.x, facing.y
+        if facing_x == 0 and facing_y == 0:
+            facing_x = 1.0 if player.team == self.state.team_0 else -1.0
+        cos_angle = -(facing_x * ball_velocity.x + facing_y * ball_velocity.y) / speed
+        angle = math.degrees(math.acos(max(-1.0, min(1.0, cos_angle))))
+        angle_part = max(0.0, 1.0 - angle / self.state.dodgeball_catch_max_angle_deg)
+        velocity_part = min(1.0, (max_velocity - speed) / (max_velocity - dead_velocity))
+        return angle_part * velocity_part ** self.state.dodgeball_catch_velocity_exponent
+
+    def may_catch(self, player: Player, dodgeball: DodgeBall) -> bool:
+        """Whether `player` may catch this live opponent dodgeball at all: a beater without a ball. Ignores the catch cooldown."""
+        return (
+            player.role == PlayerRole.BEATER
+            and not player.has_ball
+            and not player.is_knocked_out
+            and not player.dodgeball_immunity # it bounces off
+            and dodgeball.holder_id is None
+            and dodgeball.turnover_to_player is None
+            and dodgeball.possession_team is not None
+            and dodgeball.possession_team != player.team
+            and not (self.state.third_dodgeball == dodgeball.id and self.state.third_dodgeball_team != player.team)
+        )
+
+    def _try_catch(self, player: Player, dodgeball: DodgeBall) -> bool:
+        """
+        Let a beater without a ball try to catch a live opponent dodgeball touching them, see catch_probability.
+
+        Returns:
+            True if caught: the beater holds the dodgeball now. Otherwise nothing has changed and the dodgeball beats them.
+        """
+        if player.catch_cooldown > 0.0 or not self.may_catch(player, dodgeball):
+            return False
+        probability = self.catch_probability(player, player.facing, dodgeball.velocity, dodgeball.dead_velocity_threshold)
+        if probability <= 0 or random.random() >= probability:
+            return False
+        self.logger.info("Player %s caught opponent dodgeball %s (probability %.2f)", player.id, dodgeball.id, probability)
+        return self._check_dodgeball_possession_of_player(player, dodgeball)
 
     def _check_beats(self, player: Player, dodgeball: Ball, dodgeballs: list) -> bool:
         """

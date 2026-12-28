@@ -103,7 +103,8 @@ class Player:
     is_claiming: bool = False  # only for beaters: True while claiming the third dodgeball (runs to it, immune, free way)
     is_holding_tackle: bool = False  # True while the player tries to tackle every frame (CPU: set on CPU moves, human: while the tackle action is held)
     min_throw_velocity: float = 2     # Meters per game second of an uncharged throw
-    is_tackled: bool = False  # True if the player holds a ball and was tackled in the last tick: throws at half velocity (new fields last: the room log reads the fields by their order)
+    is_tackled: bool = False  # True if the player holds a ball and was tackled in the last tick: throws at half velocity
+    facing: Vector2 = field(default_factory=lambda: Vector2(0, 0))  # Unit vector of the latest running direction, kept while standing; (0, 0) before the first run (new fields last: the room log reads the fields by their order)
 
     def serialize(self) -> dict:
         """Convert player to JSON-serializable dict for the clients (GameState.serialize_to_broadcast)."""
@@ -173,7 +174,8 @@ class Player:
             flag_runner_interaction_time=self.flag_runner_interaction_time,
             is_claiming=self.is_claiming,
             is_holding_tackle=self.is_holding_tackle,
-            is_tackled=self.is_tackled
+            is_tackled=self.is_tackled,
+            facing=self.facing.copy()
         )
 
     def __copy__(self) -> 'Player':
