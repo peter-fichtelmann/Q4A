@@ -40,13 +40,13 @@ function makeButton(id, glyph, title, top) {
 }
 
 /**
- * Turn the 3D camera by dragging anywhere on the canvas with one of these mouse buttons (as in
+ * Turn the 3D camera by dragging anywhere on `area` (the canvas or what is around it) with one of these mouse buttons (as in
  * MouseEvent.button). The pitch position under the cursor is kept in State.view.turning meanwhile.
  */
-export function enableMouseTurning(canvas, mouseButtons = [2]) {
+export function enableMouseTurning(area, mouseButtons = [2]) {
   let drag = null;
-  canvas.addEventListener('contextmenu', (e) => { if (View.is3d()) e.preventDefault(); });
-  canvas.addEventListener('mousedown', (e) => {
+  area.addEventListener('contextmenu', (e) => { if (View.is3d()) e.preventDefault(); });
+  area.addEventListener('mousedown', (e) => {
     if (drag || !mouseButtons.includes(e.button) || !View.is3d()) return;
     e.preventDefault();
     drag = { button: e.button, x: e.clientX, y: e.clientY };

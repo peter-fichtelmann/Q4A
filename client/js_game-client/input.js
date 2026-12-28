@@ -8,6 +8,8 @@ import { isChoosingPosition } from './startup.js';
 import { readGamepad } from './gamepad.js';
 import { screenToWorld, screenToPitchDirection, mouseEffort } from './view.js';
 
+const MAX_MOUSE_DISTANCE = 1000; // m
+
 // KeyboardEvent.key -> held down right now.
 export const keys = {};
 
@@ -111,6 +113,9 @@ export function update() {
         const length = Math.hypot(dx, dy) || 1;
         dx *= effort / length; dy *= effort / length;
       }
+      // A cursor above the horizon of the 3D view points too far away for the 16-bit floats that are sent.
+      const tooFar = Math.hypot(dx, dy) / MAX_MOUSE_DISTANCE;
+      if (tooFar > 1) { dx /= tooFar; dy /= tooFar; }
       sendPlayerInput(dx, dy);
       actualDirX = dx; actualDirY = dy;
     } catch (err) { if (State.debug.enabled) console.warn('mouse input compute error', err); }

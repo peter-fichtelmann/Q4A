@@ -53,20 +53,21 @@ export function initializeCanvas() {
   window.addEventListener('resize', () => { Viewport.resizeCanvasToFit(); });
 
   if (!State.isTouchDevice) {
-    State.canvas.addEventListener('mousemove', (e) => {
+    // The mouse steers and throws beside the pitch too: a ball near a boundary line is aimed from out there.
+    // Off the window the cursor counts as where it was last.
+    const surroundings = State.canvas.parentElement;
+    window.addEventListener('mousemove', (e) => {
       if (e.movementX || e.movementY) State.usesGamepad = false;
       const rect = State.canvas.getBoundingClientRect();
-      const px = e.clientX - rect.left; const py = e.clientY - rect.top;
-      State.mousePos = { x: Math.max(0, Math.min(px, State.canvas.width)), y: Math.max(0, Math.min(py, State.canvas.height)) };
+      State.mousePos = { x: e.clientX - rect.left, y: e.clientY - rect.top };
     });
-    State.canvas.addEventListener('mouseleave', () => { State.mousePos = null; });
     // hold the mouse button to charge the throw; let go anywhere to throw
-    State.canvas.addEventListener('mousedown', (e) => { if (e.button !== 0) return; e.preventDefault(); if (!State.paused) Network.sendThrowStart(); });
+    surroundings.addEventListener('mousedown', (e) => { if (e.button !== 0) return; e.preventDefault(); if (!State.paused) Network.sendThrowStart(); });
     window.addEventListener('mouseup', (e) => { if (e.button === 0) Network.sendThrowEnd(); });
     window.addEventListener('blur', () => Network.sendThrowEnd());
 
     // hold the right mouse button and drag to turn the 3D camera
-    enableMouseTurning(State.canvas);
+    enableMouseTurning(surroundings);
   }
 
   if (State.isTouchDevice) {

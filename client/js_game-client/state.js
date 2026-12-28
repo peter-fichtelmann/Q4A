@@ -57,7 +57,7 @@ export const State = {
   // broadcast/faces.js. `appearance` is what was set in the room lobby, or null.
   looks: {},
   showNames: true,
-  // Mouse position in canvas pixels; null while it is off the canvas.
+  // Mouse position in canvas pixels, beyond the canvas too (negative or larger than it); null until the mouse moves.
   mousePos: null,
   // Charged throw of the steered player: bars filled so far (one per server tick) out of fullTicks
   // (set by the server). endedTicks, endedAt: bars and time (performance.now() ms) of the last throw.
