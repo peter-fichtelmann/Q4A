@@ -6,7 +6,8 @@
 // Moves (middle icon, R, middle mouse button): the attack moves the computer teammates can be asked for, grey when
 // impossible right now. R and the middle button open them around the cursor. The player keeps following the mouse
 // while they are open, and a click or tap beside them only closes them, so a player with a ball does not lose it.
-// Seeker tactic (upper icon, G), only while the seekers are on pitch: whether the beaters help the seeker, one of them, or none.
+// Seeker tactic (upper icon, G), only while the seekers are on pitch: whether the beaters help the seeker always,
+// only while the team attacks, or never.
 //
 // The server sends `tactics` only to the team itself, and `defence_call` (drawn as a speech bubble above
 // the keeper) only to the defending team and the spectators.
@@ -20,7 +21,7 @@ import { followedPlayerId } from './followed_player.js';
 import * as View from './view.js';
 
 const DEFENCE_NAMES = { hoop: 'Hoop', box: 'Box', high_guard: 'High guard' };
-const SEEKER_NAMES = { seeker: 'Seeker focus', split: 'Split beaters', volleyball: 'Volleyball focus' };
+const SEEKER_NAMES = { seeker: 'Seeker focus', seeker_in_attack: 'Seeker in attack', volleyball: 'Volleyball focus' };
 const CALLS = { hoop: 'Hoop!', box: 'Box!', high_guard: 'High guard!' };
 // Server name -> label; the first row are the moves with the volleyball, the second those of the beaters.
 const MOVE_NAMES = {

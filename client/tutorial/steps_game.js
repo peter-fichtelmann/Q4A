@@ -1156,17 +1156,26 @@ const sections = [
                 hint: { afterMs: 1, text: 'Best chance for the flag, but no beater defends your hoops.' },
             },
             {
-                id: 'seeker_split',
-                scenario: 'seeker_split',
+                id: 'seeker_in_attack',
+                scenario: 'seeker_in_attack',
                 anchor: () => seekerTacticAnchor(),
                 quip: QUIPS.betting,
                 text: (ctx) => ctx.isTouch
-                    ? ['Now share the work:', 'tap 🚩 until it says "Split beaters"!']
-                    : ['Now share the work: choose "Split beaters"', 'with G or 🚩!'],
+                    ? ['The opponents attack, who protects the hoops?', 'Tap 🚩 until it says "Seeker in attack"!']
+                    : ['The opponents attack, who protects the hoops?', 'Choose "Seeker in attack" with G or 🚩!'],
                 interaction: 'server',
                 success: {
-                    text: ['Split beaters: one stays with the seeker,', 'the other plays around the volleyball.'],
+                    text: ['While you defend, both beaters now', 'help against the volleyball.'],
                 },
+            },
+            {
+                id: 'seeker_in_attack_shown',
+                scenario: 'seeker_in_attack_shown',
+                anchor: () => seekerTacticAnchor(),
+                extraHighlight: () => ownBeaterRects(),
+                text: ['Now your team has the volleyball. With the same', 'tactic, both beaters protect your seeker.'],
+                interaction: 'next',
+                hint: { afterMs: 1, text: 'They change over by themselves whenever the volleyball changes teams.' },
             },
             {
                 id: 'seeker_volleyball',

@@ -29,9 +29,11 @@ class BeaterSeekerFocus(BaseStrategy):
     knocked out, all beaters play the volleyball game. Each team decides once per seeker phase
     whether it plays with a seeker focus at all (probability `seeker_focus_probability`) or keeps
     all beaters on the volleyball game. `choices` holds the tactic the humans of a team chose instead, which can
-    also change during the seeker phase.
+    also change during the seeker phase: a seeker focus of both beaters ('seeker'), the same only while the
+    team attacks and the volleyball game while it defends ('seeker_in_attack'), or the volleyball game ('volleyball').
     """
-    FOCUS_BEATERS = {'seeker': 2, 'split': 1, 'volleyball': 0} # tactic -> number of seeker focus beaters
+    TACTICS = ('seeker', 'seeker_in_attack', 'volleyball')
+    CHOSEN_FOCUS_BEATERS = 2 # seeker focus beaters of a tactic chosen by humans, instead of `seeker_focus_beaters`
 
     def __init__(self,
                  logic: GameLogic,
@@ -54,7 +56,8 @@ class BeaterSeekerFocus(BaseStrategy):
         self.seeker_focus_probability = seeker_focus_probability
         self._focus_ids: Dict[int, List[str]] = {0: [], 1: []}
         self._uses_seeker_focus: Dict[int, Optional[bool]] = {0: None, 1: None} # None: not decided in this seeker phase
-        self.choices: Dict[int, Optional[str]] = {0: None, 1: None} # one of FOCUS_BEATERS chosen by the humans of a team, None: drawn
+        self.choices: Dict[int, Optional[str]] = {0: None, 1: None} # one of TACTICS chosen by the humans of a team, None: drawn
+        self.possession_team: Optional[int] = None # the attacking team, set by the orchestrator: the last actual possession, so it stays during passes and after a beat
 
     def _seeker(self, team: int) -> Optional[Player]:
         """The team's seeker on stick, if any."""
@@ -64,20 +67,23 @@ class BeaterSeekerFocus(BaseStrategy):
         return None
 
     def uses_seeker_focus(self, team: int) -> bool:
-        """Whether `team` plays the current seeker phase with seeker focus beaters, as decided by `select` (no draw here)."""
-        return bool(self._uses_seeker_focus[team]) and self.logic.state.seeker_on_pitch
+        """Whether `team` plays with seeker focus beaters right now, as chosen by its humans or drawn by `select` (no draw here)."""
+        if not self.logic.state.seeker_on_pitch:
+            return False
+        choice = self.choices[team]
+        if choice is None:
+            return bool(self._uses_seeker_focus[team])
+        return choice == 'seeker' or (choice == 'seeker_in_attack' and self.possession_team == team)
 
     def tactic(self, team: int) -> Optional[str]:
-        """What the team's beaters do in the seeker phase (one of FOCUS_BEATERS), None outside of it and before it is decided."""
+        """What the team's beaters do in the seeker phase (one of TACTICS), None outside of it and before it is decided."""
         if not self.logic.state.seeker_on_pitch:
             return None
         if self.choices[team] is not None:
             return self.choices[team]
         if self._uses_seeker_focus[team] is None:
             return None
-        if not self._uses_seeker_focus[team]:
-            return 'volleyball'
-        return 'split' if self.seeker_focus_beaters == 1 else 'seeker'
+        return 'seeker' if self._uses_seeker_focus[team] else 'volleyball'
 
     def focus_ids(self, team: int) -> List[str]:
         """The seeker focus beaters of `team` as last chosen by `select`."""
@@ -86,19 +92,17 @@ class BeaterSeekerFocus(BaseStrategy):
     def select(self, team: int) -> List[str]:
         """
         Ids of the team's seeker focus beaters in this step, human steered ones included. Empty before the seekers
-        enter, while the own seeker is knocked out, or if the team plays without a seeker focus (drawn here).
+        enter, while the own seeker is knocked out, or while the team plays without a seeker focus (drawn here).
         """
         state = self.logic.state
         seeker = self._seeker(team)
         choice = self.choices[team]
-        focus_beaters = self.seeker_focus_beaters if choice is None else self.FOCUS_BEATERS[choice]
+        focus_beaters = self.seeker_focus_beaters if choice is None else self.CHOSEN_FOCUS_BEATERS
         if not state.seeker_on_pitch or (choice is None and focus_beaters <= 0):
             self._focus_ids[team] = []
             self._uses_seeker_focus[team] = None
             return []
-        if choice is not None:
-            self._uses_seeker_focus[team] = focus_beaters > 0
-        elif self._uses_seeker_focus[team] is None:
+        if choice is None and self._uses_seeker_focus[team] is None:
             # no random draw for probability 0 or 1, so traces stay reproducible
             if self.seeker_focus_probability >= 1:
                 self._uses_seeker_focus[team] = True
@@ -107,7 +111,7 @@ class BeaterSeekerFocus(BaseStrategy):
             else:
                 self._uses_seeker_focus[team] = random.random() < self.seeker_focus_probability
             self.logger.info("Seeker phase: team=%s %s focus", team, "seeker" if self._uses_seeker_focus[team] else "volleyball")
-        if not self._uses_seeker_focus[team] or seeker is None:
+        if not self.uses_seeker_focus(team) or seeker is None:
             self._focus_ids[team] = []
             return []
         beaters = [player for player in state.players.values() if player.team == team and player.role == PlayerRole.BEATER]

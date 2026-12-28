@@ -315,8 +315,8 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
         return True
 
     def set_seeker_tactic(self, team: int, tactic: str) -> bool:
-        """Choose what the beaters of `team` do while the seekers are on pitch (one of BeaterSeekerFocus.FOCUS_BEATERS), from now on."""
-        if tactic not in tuple(BeaterSeekerFocus.FOCUS_BEATERS): # a tuple, as clients may send something unhashable
+        """Choose what the beaters of `team` do while the seekers are on pitch (one of BeaterSeekerFocus.TACTICS), from now on."""
+        if tactic not in BeaterSeekerFocus.TACTICS:
             return False
         self.beater_seeker_focus.choices[team] = tactic
         return True
@@ -710,6 +710,7 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
         self._previous_score = list(score)
         if possession_team is not None:
             self._previous_possession_team = possession_team
+            self.beater_seeker_focus.possession_team = possession_team
         return events
 
     def _select_defence_strategy(self, ctx: StepContext) -> None:

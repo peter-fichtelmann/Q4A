@@ -45,9 +45,10 @@ class DefenceScene:
 
 @dataclass(frozen=True)
 class SeekerScene:
-    """The seekers chase the flag runner while the opponents attack with the volleyball."""
+    """The seekers chase the flag runner while one team attacks with the volleyball."""
     tactic: str # of the beaters at the start
     asks_for: Optional[str] = None # as in DefenceScene
+    is_own_attack: bool = False # the trainee's team has the volleyball, otherwise the opponents
 
 
 # Opponents in most scenes of the volleyball moves: chasers in front of the outer hoops
@@ -125,10 +126,10 @@ DEFENCE_SCENES: Dict[str, DefenceScene] = {
 
 SEEKER_SCENES: Dict[str, SeekerScene] = {
     'seeker_intro': SeekerScene('seeker'),
-    'seeker_split': SeekerScene('seeker', asks_for='split'),
-    'seeker_split_shown': SeekerScene('split'),
-    'seeker_volleyball': SeekerScene('split', asks_for='volleyball'),
-    'seeker_volleyball_shown': SeekerScene('volleyball'),
+    'seeker_in_attack': SeekerScene('seeker', asks_for='seeker_in_attack'),
+    'seeker_in_attack_shown': SeekerScene('seeker_in_attack', is_own_attack=True),
+    # in an attack, as only there the beaters change their place
+    'seeker_volleyball': SeekerScene('seeker_in_attack', asks_for='volleyball', is_own_attack=True),
 }
 
 
@@ -204,7 +205,7 @@ class TacticsScenes:
             opponents=(Spot(CHASER, 23.5, 16.5, ball='volleyball', is_steered=False), Spot(CHASER, 25, 8, is_steered=False),
                        Spot(CHASER, 25, 25, is_steered=False)))
         # as if drawn by the computer: any tactic the trainee chooses then is a choice
-        self._start_defence(placed, box_defence_probability=float(scene.tactic == 'box'), waypoints=((23.5, 10), (23.5, 23)))
+        self._start_stroll(placed, box_defence_probability=float(scene.tactic == 'box'), waypoints=((23.5, 10), (23.5, 23)))
         return events
 
     def _check_defence_scene(self) -> List[dict]:
@@ -222,7 +223,7 @@ class TacticsScenes:
                  Spot(BEATER, 25, 13, ball='dodgeball'), Spot(BEATER, 25, 20, ball='dodgeball')),
             opponents=(Spot(CHASER, 40, 16.5, ball='volleyball', is_steered=False), Spot(CHASER, 35, 8, is_steered=False),
                        Spot(CHASER, 35, 25, is_steered=False)))
-        self._start_defence(placed, choice='hoop', waits_for_tactic='high_guard', waypoints=((40, 13), (40, 20)))
+        self._start_stroll(placed, choice='hoop', waits_for_tactic='high_guard', waypoints=((40, 13), (40, 20)))
         self._baseline['ticks'] = 0
         return events
 
@@ -243,20 +244,28 @@ class TacticsScenes:
     # ---- seeker phase ----
 
     def _setup_seeker_scene(self) -> List[dict]:
-        """Seekers and flag runner in the middle, a loaded opponent beater comes for the own seeker, the volleyball is in front of the own hoops."""
+        """Seekers and flag runner in the middle, a loaded opponent beater comes for the own seeker, the volleyball is in front of the hoops of the defending team."""
         scene = SEEKER_SCENES[self.scenario]
-        events, placed = self._place_spots(
-            Spot(CHASER, 21, 27),
-            own=(Spot(CHASER, 15, 13.75), Spot(CHASER, 15, 19.25), Spot(KEEPER, 18, 16.5),
-                 Spot(BEATER, 26, 13, ball='dodgeball'), Spot(BEATER, 26, 20, ball='dodgeball')),
-            opponents=(Spot(CHASER, 21.5, 9, ball='volleyball', is_steered=False), Spot(CHASER, 24, 6, is_steered=False),
-                       Spot(BEATER, 41, 19, ball='dodgeball')))
+        own_beaters = (Spot(BEATER, 26, 13, ball='dodgeball'), Spot(BEATER, 26, 20, ball='dodgeball'))
+        opponent_beater = Spot(BEATER, 41, 19, ball='dodgeball')
+        if scene.is_own_attack:
+            events, placed = self._place_spots(
+                Spot(CHASER, 33, 27),
+                own=(Spot(CHASER, 38.5, 9, ball='volleyball', is_steered=False), Spot(CHASER, 36, 6, is_steered=False), Spot(KEEPER, 22, 16.5), *own_beaters),
+                opponents=(*_HOOP_GUARDS, Spot(KEEPER, 42, 16.5), opponent_beater))
+            waypoints = ((38.5, 7), (38.5, 11))
+        else:
+            events, placed = self._place_spots(
+                Spot(CHASER, 21, 27),
+                own=(Spot(CHASER, 15, 13.75), Spot(CHASER, 15, 19.25), Spot(KEEPER, 18, 16.5), *own_beaters),
+                opponents=(Spot(CHASER, 21.5, 9, ball='volleyball', is_steered=False), Spot(CHASER, 24, 6, is_steered=False), opponent_beater))
+            waypoints = ((21.5, 7), (21.5, 11))
         for team, x in ((self.trainee.team, 29.0), (1 - self.trainee.team, 34.0)):
             seeker = self._seeker(team)
             if seeker is not None:
                 self._teleport(seeker, x if self.trainee.team == self.state.team_0 else self.state.boundaries_x[1] - x, 19)
                 placed.append((Spot(PlayerRole.SEEKER, x, 19), seeker))
-        self._start_defence(placed, seeker_choice=scene.tactic, waypoints=((21.5, 7), (21.5, 11)))
+        self._start_stroll(placed, seeker_choice=scene.tactic, waypoints=waypoints)
         return events
 
     def _check_seeker_scene(self) -> List[dict]:
@@ -266,8 +275,8 @@ class TacticsScenes:
             return self._success(stops_ai=False)
         return []
 
-    def _start_defence(self, placed: List[Tuple[Spot, Player]], waypoints: Tuple[Tuple[float, float], ...], **tactics) -> None:
-        """Let the normal computer player steer the defenders while the volleyball carrier strolls along the waypoints."""
+    def _start_stroll(self, placed: List[Tuple[Spot, Player]], waypoints: Tuple[Tuple[float, float], ...], **tactics) -> None:
+        """Let the normal computer player steer the others while the volleyball carrier strolls along the waypoints."""
         carrier_id = self.state.volleyball.holder_id
         self._baseline['carrier_id'] = carrier_id
         if self.trainee.team != self.state.team_0:
