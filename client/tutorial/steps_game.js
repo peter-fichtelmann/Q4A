@@ -518,7 +518,6 @@ const sections = [
                             : ['Face your teammate, hold click (or Space), let go to', 'throw. The longer you hold, the harder the throw!'],
                         hint: 'The blue bar at the bottom shows the power. Once it is full, the throw happens by itself.',
                     },
-                    retry: { hint: 'Out of bounds! Try again.' },
                     scored: { hint: "Nice goal trainee, but let's pass first." },
                     own_goal: { hint: 'Oops not in your own hoops. Pass to your team mate!' },
                 },
@@ -537,7 +536,7 @@ const sections = [
                     : ['This blue bar shows your throw strength.', 'Run, then click (or tap Space): a soft throw!'],
                 interaction: 'server',
                 progressUpdates: {
-                    retry: { hint: 'Out of bounds! Stay on the pitch and try again.' },
+                    retry: { hint: 'That was a hoop! Here we only throw, so stay away from the hoops.' },
                     dropped: { hint: 'Dropped! The ball flies where you run, so keep moving as you throw.' },
                     too_hard: { hint: 'That was a hard one. Let go sooner, before the bar is half full.' },
                     soft_done: {
@@ -561,7 +560,7 @@ const sections = [
                 interaction: 'server',
                 hint: { afterMs: 1500, text: 'Hold longer for a harder throw. A full blue bar throws by itself.' },
                 progressUpdates: {
-                    retry: { hint: 'Out of bounds! Try again.' },
+                    own_goal: { hint: 'Oops, that was our own hoop! Score on the other side.' },
                 },
                 success: {
                     text: ['GOOOAL! Ten points for us.'],
@@ -577,7 +576,7 @@ const sections = [
                 interaction: 'server',
                 hint: { afterMs: 20000, text: 'Hoops work both ways: just go through it again.' },
                 progressUpdates: {
-                    retry: { hint: 'Out of bounds! Try again.' },
+                    own_goal: { hint: 'Oops, that was our own hoop! Score on the other side.' },
                 },
                 success: {
                     text: ['Both sides count! Attack from wherever', 'the defenders are not looking.'],
@@ -729,7 +728,7 @@ const sections = [
                 interaction: 'server',
                 hint: { afterMs: 20000, text: 'Keep pointing at your target until the ball leaves.' },
                 progressUpdates: {
-                    retry: { hint: 'Out of bounds! Try again.' },
+                    retry: { hint: 'Missed! Here is the dodgeball again.' },
                 },
                 success: {
                     text: ['Bullseye! They are off stick — knocked out.'],

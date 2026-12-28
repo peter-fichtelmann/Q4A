@@ -8,6 +8,8 @@ from typing import List, Optional
 import player_switch
 from config import Config
 from core.entities import Player, Ball, DodgeBall, VolleyBall, VolleyballDrive, Vector2, PlayerRole
+from core.game_logic.penalty_logic import (
+    DELAY_OF_GAME, OUT_OF_BOUNDS, RESETS, STALLED_VOLLEYBALL, SWITCHABLE_RULES, THIRD_DODGEBALL)
 from core.game_logic.process_action_logic import ProcessActionLogic
 from tutorial.tactics_scenes import DEFENCE_SCENES, MOVE_SCENES, SEEKER_SCENES, TacticsScenes
 
@@ -15,6 +17,24 @@ logger = logging.getLogger('quadball.tutorial')
 
 # Scenarios in which the trainee may claim the third dodgeball.
 CLAIM_SCENARIOS = ('claim_practice', 'claim_rules_demo', 'free_play')
+
+# The switchable rules that apply in a scenario: the one it explains and those explained before it. A rule that comes
+# later would only confuse the trainee, so none applies in the scenarios not listed here (the beginner tutorial up to
+# the step about the boundary).
+SCENARIO_RULES = {
+    'oob_demo': {OUT_OF_BOUNDS},
+    'stalled_demo': {OUT_OF_BOUNDS, STALLED_VOLLEYBALL},
+    'delay_demo': {OUT_OF_BOUNDS, STALLED_VOLLEYBALL, DELAY_OF_GAME},
+    'reset_demo': {OUT_OF_BOUNDS, STALLED_VOLLEYBALL, RESETS},
+    'protected_keeper_demo': {OUT_OF_BOUNDS, STALLED_VOLLEYBALL, RESETS},
+    'claim_practice': SWITCHABLE_RULES - {DELAY_OF_GAME},
+    'third_dodgeball_demo': SWITCHABLE_RULES - {DELAY_OF_GAME},
+    'claim_rules_demo': SWITCHABLE_RULES - {DELAY_OF_GAME},
+    # without delay of game: the trainee reads while the volleyball waits
+    **{name: SWITCHABLE_RULES - {DELAY_OF_GAME}
+       for name in ('high_guard', *MOVE_SCENES, *DEFENCE_SCENES, *SEEKER_SCENES)},
+    'free_play': SWITCHABLE_RULES,
+}
 
 # Real seconds the trainee has to dodge in get_beaten until one more opponent beater joins the hunt.
 DODGE_WAVE_SECONDS_REAL = 8.0
@@ -51,9 +71,8 @@ class TutorialDirector(TacticsScenes):
         # original roles of the opponents turned into beaters, and ids of the extra dodgeballs.
         self._wave_roles = {}
         self._wave_dodgeball_ids: List[str] = []
-        # Zero the delay-of-game timer every tick (no penalty, no clock icon)
-        # except while the delay rule itself is being demonstrated / in free play.
-        self.suppress_delay_of_game = True
+        # Rules that do not apply right now, see SCENARIO_RULES
+        self.disabled_rules = SWITCHABLE_RULES
         # Forces flag_runner_on_pitch / seeker_on_pitch every tick:
         #   False -> keep them off (most of the tutorial)
         #   True  -> keep them on (the four-headband line-up, the flag catch intro and practice)
@@ -428,7 +447,7 @@ class TutorialDirector(TacticsScenes):
         self.scenario = name
         self._phase = 0
         self._baseline = {}
-        self.suppress_delay_of_game = name not in ('delay_demo', 'free_play')
+        self.disabled_rules = SWITCHABLE_RULES - SCENARIO_RULES.get(name, frozenset())
         # Switching is only for the step that teaches it and for free play; every
         # other step needs the trainee to stay on the player it staged.
         self.room.player_switch_enabled = name in ('player_switch_demo', 'free_play')
@@ -524,8 +543,8 @@ class TutorialDirector(TacticsScenes):
 
     def tick(self) -> List[dict]:
         """Evaluate the active scenario's success predicate. Runs before game_logic.update."""
-        if self.suppress_delay_of_game and self.state.volleyball is not None:
-            self.state.volleyball.delay_of_game_timer = 0.0
+        # Every tick, as the start of the game creates a new game logic.
+        self.room.game_logic.penalty_logic.disabled_rules = self.disabled_rules
         # Reapplied every tick: `update_game_time` would otherwise flip the phase on
         # once the tutorial room's clock passes the flag runner / seeker thresholds.
         self._apply_flag_seeker_phase()
@@ -673,7 +692,7 @@ class TutorialDirector(TacticsScenes):
     def _check_pass_practice(self):
         """
         Progress when the trainee has the volleyball in hand, success once the receiver holds it; retried
-        after a goal, an own goal or a ball out of play.
+        after a goal or an own goal. A ball that misses stops at the boundary, where anybody can fetch it.
         """
         receiver_id = self._baseline.get('receiver_id')
         volleyball = self.state.volleyball
@@ -682,14 +701,11 @@ class TutorialDirector(TacticsScenes):
         trainee = self.trainee
         baseline_score = self._baseline.get('score')
         if trainee is not None and baseline_score is not None:
-            # Scoring either way leaves the volleyball dead with a keeper, not
-            # merely out of bounds — each direction needs its own retry detail.
+            # Scoring either way leaves the volleyball dead with a keeper.
             if self.state.score[trainee.team] > baseline_score[trainee.team]:
                 return self._retry('scored')
             if self.state.score[1 - trainee.team] > baseline_score[1 - trainee.team]:
                 return self._retry('own_goal')
-        if self._volleyball_out_of_play():
-            return self._retry()
         if self._phase == 0 and trainee is not None and volleyball is not None and volleyball.holder_id == trainee.id:
             self._phase = 1
             return [self._progress('ball_in_hand')]
@@ -716,13 +732,13 @@ class TutorialDirector(TacticsScenes):
         volleyball = self.state.volleyball
         if trainee is None or volleyball is None:
             return []
-        if self._volleyball_out_of_play() or volleyball.is_dead:
-            # Out of bounds or through a hoop: back to the midline, still at the same kind of throw.
+        if volleyball.is_dead:
+            # Through a hoop: back to the midline, still at the same kind of throw.
             phase = self._phase
             already_judged = self._baseline.get('ticks_since_throw') is not None
             events = self._retry()
             self._phase = phase
-            # The hint about a throw that rolled out stays; only running out with the ball needs one.
+            # The hint about the throw stays; only running through a hoop with the ball needs one.
             return events[:-1] if already_judged else events
         if volleyball.holder_id == trainee.id:
             # The charge object keeps its final ticks after the throw removed it from the game state.
@@ -782,12 +798,12 @@ class TutorialDirector(TacticsScenes):
         return events
 
     def _check_scoring_practice(self):
-        """Success once the trainee's team has scored; retried when the volleyball goes out of play."""
+        """Success once the trainee's team has scored; retried after an own goal, which leaves the volleyball to the keeper."""
         trainee = self.trainee
         if trainee is not None and self.state.score[trainee.team] > self._baseline.get('score', 0):
             return self._success()
-        if self._volleyball_out_of_play():
-            return self._retry()
+        if self.state.volleyball is not None and self.state.volleyball.is_dead:
+            return self._retry('own_goal')
         return []
 
     def _check_scoring_behind_practice(self):
@@ -988,9 +1004,6 @@ class TutorialDirector(TacticsScenes):
         if trainee is None or 'hunter_ids' not in self._baseline:
             return []
         if self._phase == 0:
-            # The hunters may hold more than their two dodgeballs here and fetch any of them.
-            self.state.third_dodgeball = None
-            self.state.third_dodgeball_team = None
             if trainee.is_knocked_out:
                 self._phase = 1
                 self._set_ai('idle')

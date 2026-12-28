@@ -3,6 +3,7 @@ import logging
 import random
 from core.game_logic.utility_logic import UtilityLogic
 from core.game_state import GameState
+from core.game_logic.penalty_logic import OUT_OF_BOUNDS
 from core.entities import Player, Ball, VolleyBall, DodgeBall, Vector2, PlayerRole, BallType
 from typing import Optional
 
@@ -107,10 +108,13 @@ class BoundaryLogic:
         - Special handling for held volleyball: Drops ball and triggers inbounding
         - A keeper who just made the volleyball alive is stopped at the boundary and keeps it
           (GameState.boundary_protected_until)
+        - With the rule OUT_OF_BOUNDS switched off (PenaltyLogic.disabled_rules) this goes for every
+          volleyball carrier, and a loose volleyball just stops at the boundary
         
         This is called after all position updates to ensure physics doesn't
         push entities out of the play area.
         """        
+        is_out_of_bounds_off = self.penalty_logic is not None and OUT_OF_BOUNDS in self.penalty_logic.disabled_rules
         # Check all entities
         for moving_entity in list(list(self.state.players.values()) + list(self.state.balls.values())):
             new_position_x = min(max(self.state.boundaries_x[0] + moving_entity.radius, moving_entity.position.x), self.state.boundaries_x[1] - moving_entity.radius)
@@ -124,14 +128,15 @@ class BoundaryLogic:
                     moving_entity.velocity.x = 0
                     moving_entity.velocity.y = 0
                     if moving_entity.ball_type == BallType.VOLLEYBALL:
-                        if moving_entity.holder_id is None:
+                        if moving_entity.holder_id is None and not is_out_of_bounds_off:
                             # volleyball going out of bounds only if not hold
                             self._start_inbounding_procedure()
                 if hasattr(moving_entity, "has_ball"):
                     # player
                     if moving_entity.has_ball:
                         ball = self.state.get_ball(moving_entity.has_ball)
-                        if ball.ball_type == BallType.VOLLEYBALL and self.state.game_time < self.state.boundary_protected_until.get(moving_entity.id, float('-inf')):
+                        if ball.ball_type == BallType.VOLLEYBALL and (
+                                is_out_of_bounds_off or self.state.game_time < self.state.boundary_protected_until.get(moving_entity.id, float('-inf'))):
                             # stop at the boundary like at a wall and take the held volleyball along
                             ball.position.x += new_position_x - moving_entity.position.x
                             ball.position.y += new_position_y - moving_entity.position.y

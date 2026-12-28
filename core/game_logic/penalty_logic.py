@@ -6,6 +6,15 @@ from core.entities import Player, Ball, VolleyBall, DodgeBall, Vector2, PlayerRo
 
 BASE_LOGGER = logging.getLogger('quadball.game_logic')
 
+# Rules that can be switched off (PenaltyLogic.disabled_rules)
+OUT_OF_BOUNDS = 'out_of_bounds' # off: the volleyball and its carrier stop at the boundary like at a wall, nobody inbounds
+STALLED_VOLLEYBALL = 'stalled_volleyball'
+DELAY_OF_GAME = 'delay_of_game'
+RESETS = 'resets'
+THIRD_DODGEBALL = 'third_dodgeball' # off: no dodgeball is assigned to a team, so no interference either
+SWITCHABLE_RULES = frozenset((OUT_OF_BOUNDS, STALLED_VOLLEYBALL, DELAY_OF_GAME, RESETS, THIRD_DODGEBALL))
+
+
 class PenaltyLogic:
     """
     Enforces penalties, turnovers, resets, and delay-of-game rules, and queues the referee calls for the clients.
@@ -13,6 +22,8 @@ class PenaltyLogic:
     Attributes:
         state: Shared GameState instance for rule evaluation and updates.
         announcements: Queued referee calls, see pop_announcements.
+        disabled_rules: Those of SWITCHABLE_RULES that do not apply (scenes of the tutorial). Empty in a game;
+            not part of the game state, so copies of the game logic apply all rules.
     """
 
     def __init__(self, game_state: GameState, logger: logging.Logger | None = None):
@@ -27,6 +38,7 @@ class PenaltyLogic:
         self.logger = logger or BASE_LOGGER
         # Referee calls since the last pop (penalty turnovers, inbounding), broadcast to clients by the game loop
         self.announcements: list[dict] = []
+        self.disabled_rules: frozenset[str] = frozenset()
 
     def announce_turnover(self, rule: str, position: Vector2, balls: list[Ball], back_to_hoops: list[Player] | None = None) -> None:
         """
@@ -90,6 +102,10 @@ class PenaltyLogic:
             dt: Delta game time since last frame in seconds
         """
         volleyball = self.state.volleyball
+        if DELAY_OF_GAME in self.disabled_rules:
+            if volleyball is not None:
+                volleyball.delay_of_game_timer = 0.0
+            return
 
         def _check_delay_velocity(volleyball: VolleyBall) -> bool|float:
             """
@@ -199,6 +215,8 @@ class PenaltyLogic:
             return # no possession yet
         counts = not (volleyball.is_dead or volleyball.inbounder is not None or volleyball.turnover_to_player is not None)
         holder = self.state.players.get(volleyball.holder_id) if volleyball.holder_id is not None else None
+        if RESETS in self.disabled_rules:
+            counts = False
         if holder is None and drive.is_loose_exempt:
             counts = False
         if drive.possessions <= 1 and self.state.game_time - drive.start_time <= self.state.reset_drive_start_grace:

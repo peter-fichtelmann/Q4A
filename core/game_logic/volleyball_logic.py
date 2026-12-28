@@ -2,6 +2,7 @@
 import logging
 import math
 from core.game_state import GameState
+from core.game_logic.penalty_logic import STALLED_VOLLEYBALL
 from core.entities import Player, Ball, VolleyBall, VolleyballDrive, DodgeBall, Vector2, PlayerRole, BallType
 
 BASE_LOGGER = logging.getLogger('quadball.game_logic')
@@ -51,6 +52,9 @@ class VolleyballLogic:
         if volleyball.turnover_to_player is None:
             self.state.is_stalled_turnover_pending = False # turnover picked up or cancelled
         holder = self.state.players.get(volleyball.holder_id) if volleyball.holder_id is not None else None
+        if self.penalty_logic is not None and STALLED_VOLLEYBALL in self.penalty_logic.disabled_rules:
+            self._reset_stalled_volleyball(volleyball)
+            return
         # any release (pass, shot, beat, turnover) ends the stall; dead and inbounded volleyballs never stall
         if holder is None or volleyball.is_dead or volleyball.inbounder is not None:
             self._reset_stalled_volleyball(volleyball)

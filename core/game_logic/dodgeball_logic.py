@@ -3,6 +3,7 @@ import logging
 import math
 import random
 from core.game_state import GameState
+from core.game_logic.penalty_logic import THIRD_DODGEBALL
 from core.entities import Player, Ball, VolleyBall, DodgeBall, Vector2, PlayerRole, BallType
 from core.game_logic.process_action_logic import ProcessActionLogic
 
@@ -345,6 +346,14 @@ class DodgeballLogic:
             return True
 
         dodgeballs = self.state.dodgeballs
+        if self.penalty_logic is not None and THIRD_DODGEBALL in self.penalty_logic.disabled_rules:
+            # end a situation from before the rule was switched off
+            self.state.third_dodgeball = None
+            self.state.third_dodgeball_team = None
+            self.state.potential_third_dodgeball_interference_kwargs = {'player_id': None, 'dodgeball_id': None}
+            for dodgeball in dodgeballs:
+                dodgeball.beat_attempt_time = 0.0
+            return
         # if len(dodgeballs) == 0:
         #     return # no dodgeball exist
         if len(dodgeballs) == 3:
