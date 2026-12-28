@@ -46,6 +46,11 @@ class VolleyballBlock(Move):
     (`block_too_late`), the defender back at the target hoop (`defender_at_hoop`), the carrier tackled,
     losing the ball, or missing a shot, a participant knocked out.
     Aborted: human takeover of the carrier/blocker, or a restart (inbounding, turnover ball).
+
+    Requested by a human: any teammate screens the first opponent in the carrier's way to a hoop (the fastest
+    screen the start condition allows, if there is one), wherever they are. The block goes on although the
+    carrier reaches the defender first or the defender stands at the hoop, and succeeds as well once a
+    CPU carrier reaches the screened defender. The carrier may be a human, then only the blocker is steered.
     """
     name = "volleyball_block"
     side = "attack"
@@ -188,27 +193,36 @@ class VolleyballBlock(Move):
                   ctx: StepContext,
                   team: int,
                   available_cpu_ids: Set[str],
+                  forced: bool = False,
                   **params) -> Optional['VolleyballBlock']:
         """Start if a defender threatens a drive at a hoop and a CPU teammate can screen it in time."""
         state = orchestrator.logic.state
         volleyball = state.volleyball
-        if ctx.attack_team != team or volleyball is None:
+        if forced:
+            if cls.request_problem(orchestrator, team, available_cpu_ids) is not None:
+                return None
+        elif ctx.attack_team != team or volleyball is None:
             return None
         if volleyball.holder_id is None or volleyball.is_dead or volleyball.inbounder is not None or volleyball.turnover_to_player is not None:
             return None
         roster = ctx.rosters[team]
         carrier = state.players[volleyball.holder_id]
-        if carrier.id not in roster.chaser_keeper_ids or carrier.id not in available_cpu_ids or carrier.is_knocked_out:
+        if carrier.id not in roster.chaser_keeper_ids or (carrier.id not in available_cpu_ids and not forced) or carrier.is_knocked_out:
             return None
-        if not VolleyballDrive.in_opponent_half(state, team, carrier):
+        if not forced and not VolleyballDrive.in_opponent_half(state, team, carrier):
             return None
         move = cls(orchestrator, team, [carrier.id], ctx.game_time, **params)
-        if volleyball.time_since_carrier_tackled <= move.tackle_window:
+        move.forced = forced
+        if forced:
+            move.max_duration *= orchestrator.move_request_duration_factor
+        if not forced and volleyball.time_since_carrier_tackled <= move.tackle_window:
             return None
         threats = []
         for hoop in roster.opponent_hoops:
             interceptors = move.interceptors(carrier, hoop, roster)
             if not interceptors:
+                if forced:
+                    continue
                 return None # a free drive needs no block
             if len(interceptors) >= 2 and interceptors[1][0] - interceptors[0][0] < move.second_interceptor_margin:
                 continue
@@ -246,11 +260,52 @@ class VolleyballBlock(Move):
                     continue
                 if best is None or setup_time < best[0]:
                     best = (setup_time, hoop.id, blocker_id, defender.id, side)
+        if best is None and forced:
+            best = move._any_screen(carrier, roster, available_cpu_ids)
         if best is None:
             return None
         _, move.target_hoop_id, move.blocker_id, move.defender_id, move.screen_side = best
         move.participant_ids = [carrier.id, move.blocker_id]
         return move
+
+    @classmethod
+    def request_problem(cls, orchestrator: 'ComputerPlayerOrchestrator', team: int, cpu_ids: Set[str]) -> Optional[str]:
+        """A carrier (human or CPU), a CPU teammate as blocker and an opponent to screen are needed."""
+        problem = cls.volleyball_problem(orchestrator, team, cpu_ids, cpu_carrier=False)
+        if problem is None and not cls.free_teammates(orchestrator, team, cpu_ids):
+            return "no_teammate"
+        if problem is None and not cls.opponents_on_stick(orchestrator, team):
+            return "no_opponent"
+        return problem
+
+    def _any_screen(self, carrier: Player, roster: TeamRoster, available_cpu_ids: Set[str]) -> Optional[Tuple[float, str, str, str, int]]:
+        """
+        (setup time, hoop, blocker, defender, side) of a requested block without the start conditions, None without a blocker or
+        opponent: the run goes at the closest hoop, the defender is the first one that intercepts it, else the closest one ahead of the
+        carrier, else the closest one, and the blocker the one with the fastest screen.
+        """
+        players = self.logic.state.players
+        hoop = min(roster.opponent_hoops, key=lambda hoop: UtilityLogic._squared_distance(carrier.position, hoop.position))
+        interceptors = self.interceptors(carrier, hoop, roster)
+        opponents = [players[player_id] for player_id in self.opponents_on_stick(self.orchestrator, self.team)]
+        if not opponents:
+            return None
+        if interceptors:
+            defender = interceptors[0][1]
+        else:
+            ahead = [opponent for opponent in opponents if not self._behind_carrier(carrier, opponent, hoop)]
+            defender = min(ahead or opponents, key=lambda opponent: UtilityLogic._squared_distance(carrier.position, opponent.position))
+        normal = self._side_normal(carrier, defender)
+        best = None
+        for blocker_id in self.free_teammates(self.orchestrator, self.team, available_cpu_ids):
+            blocker = players[blocker_id]
+            side = 1 if ((blocker.position.x - defender.position.x) * normal.x
+                         + (blocker.position.y - defender.position.y) * normal.y) >= 0 else -1
+            spot, _ = self.screen_points(carrier, defender, side)
+            setup_time = UtilityLogic._distance(blocker.position, spot) / terminal_speed(blocker)
+            if best is None or setup_time < best[0]:
+                best = (setup_time, hoop.id, blocker_id, defender.id, side)
+        return best
 
     def _update_status(self, ctx: StepContext) -> None:
         """Check the success and failure criteria of the block."""
@@ -266,7 +321,7 @@ class VolleyballBlock(Move):
             self.end(MoveStatus.ABORTED, "restart")
             return
         for player_id in (self.carrier_id, self.blocker_id):
-            if player_id not in ctx.cpu_player_id_set:
+            if player_id not in ctx.cpu_player_id_set and not (self.forced and player_id == self.carrier_id):
                 self.end(MoveStatus.ABORTED, "human_takeover")
                 return
             if state.players[player_id].is_knocked_out:
@@ -289,7 +344,11 @@ class VolleyballBlock(Move):
         if holder_id != self.carrier_id:
             self.end(MoveStatus.FAILURE, "carrier_lost_ball")
             return
-        if volleyball.time_since_carrier_tackled <= self.tackle_window:
+        tackled = volleyball.time_since_carrier_tackled <= self.tackle_window
+        if tackled and self.forced:
+            # a tackle from before the request does not count, and a human decides on their own what to do about one
+            tackled = volleyball.time_since_carrier_tackled < ctx.game_time - self.start_time and self.carrier_id in ctx.cpu_player_id_set
+        if tackled:
             self.end(MoveStatus.FAILURE, "tackled")
             return
         defender = state.players[self.defender_id]
@@ -298,6 +357,13 @@ class VolleyballBlock(Move):
             return
         carrier = state.players[self.carrier_id]
         hoop = state.hoops[self.target_hoop_id]
+        if self.forced:
+            # a CPU carrier drives as soon as it gets to the screened defender; for a human the block stands until they are past
+            at_screen = (self.block_set_time is not None and self.carrier_id in ctx.cpu_player_id_set
+                         and UtilityLogic._distance(carrier.position, defender.position) < self.block_offset + self.screen_clearance + 0.5)
+            if at_screen or self._behind_carrier(carrier, defender, hoop):
+                self.end(MoveStatus.SUCCESS, "defender_passed")
+            return
         run_velocity, run_time = self.run_velocity(carrier, hoop)
         if self._behind_carrier(carrier, defender, hoop) or self.interception_time(carrier, run_velocity, defender) > run_time:
             self.end(MoveStatus.SUCCESS, "defender_passed")
@@ -321,7 +387,8 @@ class VolleyballBlock(Move):
     def step(self, ctx: StepContext) -> None:
         """Shoot like the base attack, otherwise move the blocker beside the defender and the carrier to the lane beyond the screen."""
         controlled_ids = self.controlled_player_ids(ctx)
-        if self.carrier_id not in controlled_ids or self.blocker_id not in controlled_ids:
+        steers_carrier = self.carrier_id in controlled_ids
+        if self.blocker_id not in controlled_ids or not (steers_carrier or self.forced):
             return
         state = self.logic.state
         volleyball = state.volleyball
@@ -332,7 +399,7 @@ class VolleyballBlock(Move):
         hoop = state.hoops[self.target_hoop_id]
         if self.logic.process_action_logic.is_charging_throw(carrier.id):
             return # winding up the shot, keep the input it was aimed with
-        if self.orchestrator.try_score(volleyball, carrier, roster):
+        if steers_carrier and self.orchestrator.try_score(volleyball, carrier, roster):
             self.shot_taken = True
             return
         spot, lane = self.screen_points(carrier, defender, self.screen_side)
@@ -343,6 +410,8 @@ class VolleyballBlock(Move):
         if self.block_set_time is None and UtilityLogic._distance(blocker.position, spot) <= self.block_set_width:
             self.block_set_time = ctx.game_time
             self.logger.info("VolleyballBlock set by player %s against player %s for carrier %s", blocker.id, defender.id, carrier.id)
+        if not steers_carrier:
+            return
         carrier_stick = 1.0
         if self.block_set_time is None and blocker_time > 0:
             # reach the lane when the screen stands

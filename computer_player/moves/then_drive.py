@@ -57,13 +57,23 @@ class ThenDrive(Move):
                   available_cpu_ids: Set[str],
                   drive: Optional[Dict] = None,
                   logger=None,
+                  forced: bool = False,
                   **params) -> Optional['ThenDrive']:
         """Start if the first move can start (its config is the `first_phase_key` entry of `params`)."""
         first_params = params.get(cls.first_phase_key) or {}
-        first_move = cls.first_phase_class.try_start(orchestrator, ctx, team, available_cpu_ids, logger=logger, **first_params)
+        first_move = cls.first_phase_class.try_start(orchestrator, ctx, team, available_cpu_ids, logger=logger, forced=forced, **first_params)
         if first_move is None:
             return None
-        return cls(orchestrator, team, first_move, dict(drive or {}), logger=logger)
+        move = cls(orchestrator, team, first_move, dict(drive or {}), logger=logger)
+        move.forced = forced
+        if forced:
+            move.max_duration = first_move.max_duration + (move.max_duration - first_move.max_duration) * orchestrator.move_request_duration_factor
+        return move
+
+    @classmethod
+    def request_problem(cls, orchestrator: 'ComputerPlayerOrchestrator', team: int, cpu_ids: Set[str]) -> Optional[str]:
+        """That of the first move; with a human carrier no drive follows it."""
+        return cls.first_phase_class.request_problem(orchestrator, team, cpu_ids)
 
     def _start_drive(self, ctx: StepContext) -> bool:
         """Start the drive for the current carrier. Returns False if its start condition does not hold."""
@@ -72,7 +82,8 @@ class ThenDrive(Move):
             if move is not self:
                 taken_ids |= set(move.participant_ids)
         available_cpu_ids = {player_id for player_id in ctx.cpu_player_id_set if player_id not in taken_ids}
-        self.drive = VolleyballDrive.try_start(self.orchestrator, ctx, self.team, available_cpu_ids, logger=self.logger, **self.drive_params)
+        self.drive = VolleyballDrive.try_start(self.orchestrator, ctx, self.team, available_cpu_ids, logger=self.logger,
+                                               forced=self.forced, **self.drive_params)
         if self.drive is None:
             return False
         self.participant_ids = list(self.drive.participant_ids)

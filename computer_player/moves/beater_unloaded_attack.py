@@ -71,9 +71,13 @@ class BeaterUnloadedAttack(BeaterTactic):
                   team: int,
                   available_cpu_ids: Set[str],
                   keeper_line_trigger_distance: float = 6.0,
+                  forced: bool = False,
                   **params) -> Optional['BeaterUnloadedAttack']:
         """Start if both free CPU beaters are loaded, just before the opponent keeper zone, with all opponent beaters deeper than them."""
-        if not cls.team_can_start(orchestrator, ctx, team):
+        if forced:
+            if cls.request_problem(orchestrator, team, available_cpu_ids) is not None:
+                return None
+        elif not cls.team_can_start(orchestrator, ctx, team):
             return None
         state = orchestrator.logic.state
         roster = orchestrator.rosters[team]
@@ -86,19 +90,29 @@ class BeaterUnloadedAttack(BeaterTactic):
         lead = max(direction * beater.position.x for beater in beaters)
         trail = min(direction * beater.position.x for beater in beaters)
         keeper_line = direction * (state.keeper_zone_x_1 if team == 0 else state.keeper_zone_x_0)
-        if not keeper_line - keeper_line_trigger_distance <= lead <= keeper_line:
+        if not forced and not keeper_line - keeper_line_trigger_distance <= lead <= keeper_line:
             return None
         opponents = [state.players[player_id] for player_id in roster.opponent_beater_ids if not state.players[player_id].is_knocked_out]
-        if not opponents or any(direction * opponent.position.x <= lead for opponent in opponents):
+        if not opponents or (not forced and any(direction * opponent.position.x <= lead for opponent in opponents)):
             return None # an opponent beater is not deeper than both own beaters
         loaded_opponents = [opponent for opponent in opponents if opponent.has_ball]
-        if not loaded_opponents or trail <= state.midline_x * direction:
+        if not loaded_opponents or (not forced and trail <= state.midline_x * direction):
             return None # nothing to tackle, or a beater behind the midline would throw forward
         target = min(loaded_opponents, key=lambda opponent: min(UtilityLogic._squared_distance(opponent.position, beater.position) for beater in beaters))
         tackler = min(beaters, key=lambda beater: UtilityLogic._squared_distance(beater.position, target.position))
         guard = beaters[1] if beaters[0] is tackler else beaters[0]
-        return cls(orchestrator, team, [tackler.id, guard.id], ctx.game_time, target_id=target.id,
+        move = cls(orchestrator, team, [tackler.id, guard.id], ctx.game_time, target_id=target.id,
                    keeper_line_trigger_distance=keeper_line_trigger_distance, **params)
+        move.forced = forced
+        return move
+
+    @classmethod
+    def request_problem(cls, orchestrator: 'ComputerPlayerOrchestrator', team: int, cpu_ids: Set[str]) -> Optional[str]:
+        """Both beaters with a dodgeball and a loaded opponent beater to tackle are needed."""
+        problem = cls.beater_problem(orchestrator, team, cpu_ids, loaded=2)
+        if problem is None and not cls.possible_targets(orchestrator, team, loaded_only=True):
+            return "no_target"
+        return problem
 
     def drop_point(self) -> Vector2:
         """`drop_offset` before the midline at the guard's y, inside the boundaries."""

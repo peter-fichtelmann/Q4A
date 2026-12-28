@@ -363,6 +363,11 @@ class Config:
             'opponent_seeker_threat_distance': 4.0, # m, the opponent seeker is beaten when this close to the flag runner
             'seeker_focus_probability': 2 / 3, # chance that a team plays the seeker phase with seeker focus beaters (otherwise all beaters keep the volleyball focus), drawn when the seekers enter
         },
+        'move_request_kwargs': { # attack moves requested by a human teammate (game seconds)
+            'timeout': 4.0, # a request that cannot start within this time is dropped
+            'duration_factor': 2.0, # requested volleyball moves may start far from the opponent hoops and get this many times their max_duration
+            'pass_patience': 3.0, # the carrier of a requested shift waits this long for a good pass, then plays the least risky one
+        },
         'moves': { # sampled by the ComputerPlayerOrchestrator; times in game seconds; each pass_interception_threshold is for the 'beam' model only ('time_margin' uses pass_time_margin)
             'volleyball_shift': {
                 'start_probability_per_second': 0.2, # probability that the move is tried within one game second

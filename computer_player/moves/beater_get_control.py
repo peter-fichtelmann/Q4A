@@ -73,9 +73,13 @@ class BeaterGetControl(BeaterTactic):
                   team: int,
                   available_cpu_ids: Set[str],
                   max_target_distance: float = 15.0,
+                  forced: bool = False,
                   **params) -> Optional['BeaterGetControl']:
         """Start if the team's free beaters hold exactly one dodgeball and a loaded opponent beater is in reach."""
-        if not cls.team_can_start(orchestrator, ctx, team):
+        if forced:
+            if cls.request_problem(orchestrator, team, available_cpu_ids) is not None:
+                return None
+        elif not cls.team_can_start(orchestrator, ctx, team):
             return None
         state = orchestrator.logic.state
         if state.third_dodgeball_team == team:
@@ -88,7 +92,7 @@ class BeaterGetControl(BeaterTactic):
             return None
         loaded_beater = loaded[0]
         unloaded_beater = beaters[1] if beaters[0] is loaded_beater else beaters[0]
-        target, best = None, max_target_distance ** 2
+        target, best = None, float('inf') if forced else max_target_distance ** 2
         for opponent_id in orchestrator.rosters[team].opponent_beater_ids:
             opponent = state.players[opponent_id]
             if opponent.is_knocked_out or not opponent.has_ball or opponent.dodgeball_immunity or opponent.is_claiming:
@@ -98,12 +102,24 @@ class BeaterGetControl(BeaterTactic):
                 target, best = opponent, squared_distance
         if target is None:
             return None
-        return cls(orchestrator, team, [loaded_beater.id, unloaded_beater.id], ctx.game_time, target_id=target.id,
+        move = cls(orchestrator, team, [loaded_beater.id, unloaded_beater.id], ctx.game_time, target_id=target.id,
                    max_target_distance=max_target_distance, **params)
+        move.forced = forced
+        return move
+
+    @classmethod
+    def request_problem(cls, orchestrator: 'ComputerPlayerOrchestrator', team: int, cpu_ids: Set[str]) -> Optional[str]:
+        """One dodgeball, both beaters and a loaded opponent beater are needed, and no third dodgeball to claim."""
+        if orchestrator.logic.state.third_dodgeball_team == team:
+            return "claiming"
+        problem = cls.beater_problem(orchestrator, team, cpu_ids, loaded=1)
+        if problem is None and not cls.possible_targets(orchestrator, team, loaded_only=True):
+            return "no_target"
+        return problem
 
     def yields_to_pass_fetch(self) -> bool:
         """Before the throw a sure free dodgeball gives control more easily."""
-        return self.thrown_ball_id is None
+        return self.thrown_ball_id is None and not self.forced
 
     def catch_spot(self) -> Vector2:
         """`catch_distance` behind the target on the loaded beater's throw line, kept inside the boundaries."""

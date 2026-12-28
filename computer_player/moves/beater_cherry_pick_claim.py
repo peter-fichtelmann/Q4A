@@ -79,9 +79,13 @@ class BeaterCherryPickClaim(BeaterTactic):
                   ctx: StepContext,
                   team: int,
                   available_cpu_ids: Set[str],
+                  forced: bool = False,
                   **params) -> Optional['BeaterCherryPickClaim']:
         """Start if the team holds exactly one dodgeball, by a free CPU beater."""
-        if not cls.team_can_start(orchestrator, ctx, team):
+        if forced:
+            if cls.request_problem(orchestrator, team, available_cpu_ids) is not None:
+                return None
+        elif not cls.team_can_start(orchestrator, ctx, team):
             return None
         state = orchestrator.logic.state
         beater_ids = orchestrator.rosters[team].beater_ids
@@ -90,11 +94,18 @@ class BeaterCherryPickClaim(BeaterTactic):
             return None
         if orchestrator.logic.process_action_logic.is_charging_throw(loaded[0].id):
             return None
-        return cls(orchestrator, team, [loaded[0].id], ctx.game_time, **params)
+        move = cls(orchestrator, team, [loaded[0].id], ctx.game_time, **params)
+        move.forced = forced
+        return move
+
+    @classmethod
+    def request_problem(cls, orchestrator: 'ComputerPlayerOrchestrator', team: int, cpu_ids: Set[str]) -> Optional[str]:
+        """One dodgeball, held by a CPU beater, is needed."""
+        return cls.beater_problem(orchestrator, team, cpu_ids, loaded=1, both=False)
 
     def yields_to_pass_fetch(self) -> bool:
         """Before the throw a sure second dodgeball is worth more than a cherry pick."""
-        return self.thrown_ball_id is None
+        return self.thrown_ball_id is None and not self.forced
 
     def chased_dodgeball(self):
         """The dodgeball L runs to after its throw: the team's third one, else the thrown one, else the closest free one. None if there is none."""

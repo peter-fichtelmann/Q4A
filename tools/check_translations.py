@@ -42,6 +42,7 @@ TABLES = {
     "js_game-client/connection_notice.js": ["NOTICE_TEXTS"],
     "js_game-client/match_stats.js": ["TAB_LABELS", "STATISTIC_LABELS", "STATISTIC_NOTES"],
     "js_game-client/penalty_announcements.js": ["RULE_LABELS"],
+    "js_game-client/tactics.js": ["TACTIC_NAMES", "CALLS", "MOVE_NAMES", "ICON_TITLES"],
     "replay/replay_room.js": ["STATUS_TEXTS"],
     "tutorial/engine.js": ["SECTION_LABELS"],
     "tutorial/donatella.js": ["QUIPS"],

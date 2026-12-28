@@ -8,6 +8,7 @@ import { resizeCanvasToFit } from './viewport.js';
 import { showPrompt } from './fullscreen.js';
 import { ensureButtons, showForbidden } from './player_switch.js';
 import { ensureClaimButton, updateClaimButton } from './claim.js';
+import { ensureTacticsButtons, updateTacticsButtons, handleTactics, handleDefenceCall } from './tactics.js';
 import * as Audio from './audio.js';
 import { ensureSettingsButton, applyPauseState, sendThrowAssist, resendSettingsOpen } from './settings.js';
 import { handlePenaltyTurnover, handleInbounding, handleReset, handleDelayWarning } from './penalty_announcements.js';
@@ -182,6 +183,8 @@ export function handleMessage(message) {
     showPrompt();
     ensureButtons();
     ensureClaimButton();
+    ensureTacticsButtons();
+    updateTacticsButtons();
     Audio.ensureMuteButton();
     ensureSettingsButton();
     ensureViewButtons();
@@ -223,6 +226,11 @@ export function handleMessage(message) {
     State.humanNames = message.human_names || {};
   } else if (message.type === 'controlled_player') {
     State.localPlayerId = message.controlled_player_id || null;
+    updateTacticsButtons();
+  } else if (message.type === 'tactics') {
+    handleTactics(message);
+  } else if (message.type === 'defence_call') {
+    handleDefenceCall(message);
   } else if (message.type === 'switch_player_failed') {
     showForbidden(message.mode, message.reason);
   } else if (message.type === 'state_update') {
@@ -321,6 +329,7 @@ export function handleMessage(message) {
     // A smaller one for a beater catching an opponent dodgeball.
     Audio.noteDodgeballCatches(State.gameState && State.gameState.balls);
     updateClaimButton();
+    updateTacticsButtons();
     noteState(State.gameState, State.localPlayerId);
   }
 }

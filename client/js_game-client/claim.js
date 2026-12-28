@@ -3,7 +3,7 @@
 // to, not knocked out, not holding a ball, and nobody else is claiming yet.
 // The server re-checks all of this (process_claiming), so the button is a hint.
 //
-// Works for every input: tap on touch (bottom right, thumb zone, away from the
+// Works for every input: tap on touch (bottom right, above and beside the icons of tactics.js, thumb zone, away from the
 // joystick on the left third), click with the mouse, or the C key.
 //
 // Imports only state.js and utils.js on purpose, same as player_switch.js:
@@ -81,5 +81,10 @@ export function updateClaimButton() {
   if (!claimButton) return;
   // inline display (not the hidden attribute): the inline style would override it
   const display = canClaim() ? 'flex' : 'none';
+  if (display === 'flex') {
+    // out of the way of the tactics icons and what opens beside them; the tutorial has none
+    claimButton.style.right = State.tactics ? '72px' : '24px';
+    claimButton.style.bottom = `calc(${State.tactics ? 156 : 24}px + env(safe-area-inset-bottom, 0px))`;
+  }
   if (claimButton.style.display !== display) claimButton.style.display = display;
 }

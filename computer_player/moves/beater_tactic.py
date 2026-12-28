@@ -22,6 +22,8 @@ class BeaterTactic(Move):
     Aborted (common to all tactics): human takeover of a participant, a change of the actual volleyball
     possession (goal or turnover), or the team starting its seeker focus. Subclasses add their own
     criteria in `_check_status`.
+
+    Requested by a human, a tactic starts with the right number of dodgeballs and a target, wherever the beaters are.
     """
     side = "attack"
     exclusive_group = "beater_tactic"
@@ -45,6 +47,33 @@ class BeaterTactic(Move):
     def team_can_start(orchestrator: 'ComputerPlayerOrchestrator', ctx: StepContext, team: int) -> bool:
         """The team attacks and plays no seeker focus."""
         return ctx.attack_team == team and not orchestrator.beater_seeker_focus.uses_seeker_focus(team)
+
+    @classmethod
+    def beater_problem(cls, orchestrator: 'ComputerPlayerOrchestrator', team: int, cpu_ids: Set[str], loaded: int, both: bool = True) -> Optional[str]:
+        """
+        `request_problem` of the tactics: the team plays no seeker focus and its beaters hold `loaded` dodgeballs, all of
+        them (`both`) or just the loaded one being free CPU players that are not throwing.
+        """
+        if orchestrator.beater_seeker_focus.uses_seeker_focus(team):
+            return "seeker_focus"
+        players = orchestrator.logic.state.players
+        beaters = [players[player_id] for player_id in orchestrator.rosters[team].beater_ids]
+        if sum(1 for beater in beaters if beater.has_ball) != loaded:
+            return "dodgeballs"
+        needed = beaters if both else [beater for beater in beaters if beater.has_ball]
+        if (both and len(beaters) != 2) or not all(cls.steerable(beater, cpu_ids) for beater in needed):
+            return "beater_unavailable"
+        if any(orchestrator.logic.process_action_logic.is_charging_throw(beater.id) for beater in needed):
+            return "throwing"
+        return None
+
+    @staticmethod
+    def possible_targets(orchestrator: 'ComputerPlayerOrchestrator', team: int, loaded_only: bool) -> List[Player]:
+        """Opponent beaters on pitch that can be beaten, only loaded ones if `loaded_only`."""
+        players = orchestrator.logic.state.players
+        opponents = [players[player_id] for player_id in orchestrator.rosters[team].opponent_beater_ids]
+        return [player for player in opponents if not player.is_knocked_out and not player.dodgeball_immunity
+                and not player.is_claiming and (player.has_ball or not loaded_only)]
 
     @staticmethod
     def steerable(player: Player, available_cpu_ids: Set[str]) -> bool:

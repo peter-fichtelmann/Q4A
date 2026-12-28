@@ -234,6 +234,9 @@ class GameRoom:
         # client_id -> the two bytes of its own it got last, with an entry once it has the full state.
         self.state_encoder = StateEncoder()
         self.client_state_bytes: Dict[str, bytes] = {}
+        # client_id -> the tactics message it got last and the number of the last defence call it got or missed (broadcast_tactics)
+        self.client_tactics: Dict[str, Optional[dict]] = {}
+        self.client_defence_calls: Dict[str, Optional[int]] = {}
         # Ticks since the clients got a state, see broadcast_state
         self.ticks_without_state: int = 0
         # player id -> index in `players_order`, built once on game start.
@@ -1293,6 +1296,7 @@ async def websocket_lobby(websocket: WebSocket):
                                 await game_ws.send_json({"type": "controlled_player", "controlled_player_id": controlled_id})
                             except Exception:
                                 pass
+                    await broadcast_tactics(room) # maybe those of the other team
 
             elif message_type == "update_player":
                 # Rename a player. Team and role only change with set_room_slot, which checks them.
@@ -1692,12 +1696,12 @@ async def websocket_game(websocket: WebSocket, room_id: str, player_id: str):
 
     Client messages: binary frames with the steering direction (two little-endian float16, x and y),
     and JSON with `type` player_input (the same direction), throw_start, throw_end, claim,
-    switch_player, throw_assist, get_match_stats, rematch (after the game), settings_open, settings_close or tutorial_step (tutorial rooms only).
+    switch_player, set_defence_tactic, request_move, throw_assist, get_match_stats, rematch (after the game), settings_open, settings_close or tutorial_step (tutorial rooms only).
 
     Server messages: initial_state once, then a binary state update per game tick (layout in
     StateEncoder, state_broadcast.py). JSON in between: game_paused, human_names, team_names, controlled_player,
     switch_player_failed, match_stats (GameRoom.stats_message, only to who asked), rematch (the room to go to), rematch_available, startup (GameStartup.message, while the players line up), the referee calls
-    penalty_turnover, inbounding and reset, and tutorial_event. During the startup, throw_start
+    penalty_turnover, inbounding and reset, tactics and defence_call (not to everybody, see broadcast_tactics), and tutorial_event. During the startup, throw_start
     confirms the starting position or being ready.
     """
     await websocket.accept()
@@ -1828,7 +1832,7 @@ async def websocket_game(websocket: WebSocket, room_id: str, player_id: str):
                     # also while paused, so a tackle let go during the pause does not stay held
                     room.game_logic.process_action_logic.stop_holding_tackle(controlled_player_id)
 
-                if room.paused and message_type in ("player_input", "throw_start", "throw_end", "claim", "switch_player"):
+                if room.paused and message_type in ("player_input", "throw_start", "throw_end", "claim", "switch_player", "set_defence_tactic", "request_move"):
                     continue
 
                 if room.is_starting_up() and message_type in ("throw_start", "claim"):
@@ -1882,6 +1886,18 @@ async def websocket_game(websocket: WebSocket, room_id: str, player_id: str):
                             "reason": failure_reason,
                         })
 
+                elif message_type in ("set_defence_tactic", "request_move"):
+                    # for the team of the steered player; spectators have none
+                    player = room.game_state.players.get(room.controlled_player_by_player.get(player_id))
+                    if player is None or room.computer_player is None or room.game_state.is_game_over:
+                        continue
+                    if message_type == "set_defence_tactic":
+                        accepted = room.computer_player.set_defence_tactic(player.team, message.get("tactic"))
+                    else:
+                        accepted = room.computer_player.request_move(player.team, message.get("move"))
+                    if accepted:
+                        await broadcast_tactics(room)
+
                 elif message_type == "tutorial_step":
                     # Only tutorial rooms accept scenario requests
                     if getattr(room, 'is_tutorial', False) and room.tutorial_director is not None:
@@ -1925,6 +1941,8 @@ def _drop_game_client(room: GameRoom, client_id: str) -> None:
     """
     room.client_connections.pop(client_id, None)
     room.client_state_bytes.pop(client_id, None)
+    room.client_tactics.pop(client_id, None)
+    room.client_defence_calls.pop(client_id, None)
     connection_player_id = room.game_client_player_ids.pop(client_id, None)
     if connection_player_id is not None and connection_player_id not in room.game_client_player_ids.values():
         room.settings_open_by.discard(connection_player_id)
@@ -2003,6 +2021,40 @@ async def broadcast_state(room: GameRoom):
     if payloads:
         room._broadcast_count += 1
         await _send_to_clients(room, payloads)
+
+async def broadcast_tactics(room: GameRoom):
+    """
+    Tell the humans of a team its tactics (`tactics`, see ComputerPlayerOrchestrator.tactics_state) when they changed, and the
+    defending team and the spectators the defence tactic when it is announced (`defence_call`).
+    The other team must not learn either, so nothing is sent to it: hiding it in the client would not be enough.
+    """
+    if room.computer_player is None:
+        return
+    call = room.computer_player.defence_call
+    call_number = call.number if call is not None else None
+    states = {}
+    tactics_payloads = {}
+    call_payloads = {}
+    for client_id in room.client_connections:
+        player = room.game_state.players.get(room.controlled_player_by_player.get(room.game_client_player_ids.get(client_id)))
+        team = player.team if player is not None else None
+        if team is not None and team not in states:
+            state = room.computer_player.tactics_state(team)
+            states[team] = {"type": "tactics", "team": team, **state} if state is not None else None
+        message = states.get(team)
+        if message != room.client_tactics.get(client_id):
+            room.client_tactics[client_id] = message
+            if message is not None:
+                tactics_payloads[client_id] = json.dumps(message, separators=(',', ':'))
+        # a client that has just connected is not told of a call from before
+        is_new = client_id in room.client_defence_calls and room.client_defence_calls[client_id] != call_number
+        room.client_defence_calls[client_id] = call_number
+        if is_new and call is not None and team in (None, call.team):
+            call_payloads[client_id] = json.dumps({"type": "defence_call", "team": call.team, "tactic": call.tactic}, separators=(',', ':'))
+    for payloads in (tactics_payloads, call_payloads):
+        if payloads:
+            await _send_to_clients(room, payloads)
+
 
 async def broadcast_human_names(room: GameRoom):
     """Tell the clients who steers whom, if that changed since the last call."""
@@ -2118,6 +2170,7 @@ async def tick_room(room: GameRoom, tick_counter: int, clock_tick: float, clock_
         if startup_message is not None:
             await broadcast_to_room(room, startup_message)
         await broadcast_human_names(room)
+        await broadcast_tactics(room)
         await broadcast_state(room)
         return
 
@@ -2170,6 +2223,7 @@ async def tick_room(room: GameRoom, tick_counter: int, clock_tick: float, clock_
         logger.exception('Failed to log game_state snapshot for room=%s', room.room_id)
 
     await broadcast_human_names(room)
+    await broadcast_tactics(room)
 
     await broadcast_state(room)
 

@@ -46,6 +46,12 @@ class VolleyballCrossing(Move):
     out, the receiver too far away for the pass (`out_of_sync`), a participant knocked out, the
     carrier losing the ball without passing, a missed shot, or a pass back / to a third teammate.
     Aborted: human takeover of the carrier/receiver, or a restart (inbounding, turnover ball).
+
+    Requested by a human: without a pair that meets the start condition, the closest teammate and the closest
+    opponent ahead of both runners are taken; with nobody ahead the runners cross right in front of
+    themselves. Opponents near the paths do not end the crossing, and a receiver that is too far away for the pass makes it a dummy.
+    A human carrier runs and passes on their own: the receiver runs behind their back to the other
+    side and along its exit line (`human_exit_done`); the move ends when they let go of the volleyball.
     """
     name = "volleyball_crossing"
     side = "attack"
@@ -100,6 +106,7 @@ class VolleyballCrossing(Move):
         self.defender_id: Optional[str] = None
         self.lateral_sign = 1 # y direction from the carrier to the receiver at the start
         self.crossing: Optional[Vector2] = None
+        self.fixed_crossing: Optional[Vector2] = None # requested crossing without a defender to cross in front of
         self.phase = "approach" # 'approach', then 'exit'
         self.decision: Optional[str] = None # 'pass' or 'dummy'
         self.decision_reason: Optional[str] = None
@@ -113,20 +120,27 @@ class VolleyballCrossing(Move):
                   ctx: StepContext,
                   team: int,
                   available_cpu_ids: Set[str],
+                  forced: bool = False,
                   **params) -> Optional['VolleyballCrossing']:
         """Start if a free CPU carrier, a CPU teammate and a defender in front of them allow a crossing with free paths."""
         state = orchestrator.logic.state
         volleyball = state.volleyball
-        if ctx.attack_team != team or volleyball is None:
+        if forced:
+            if cls.request_problem(orchestrator, team, available_cpu_ids) is not None:
+                return None
+        elif ctx.attack_team != team or volleyball is None:
             return None
         if volleyball.holder_id is None or volleyball.is_dead or volleyball.inbounder is not None or volleyball.turnover_to_player is not None:
             return None
         roster = ctx.rosters[team]
         carrier = state.players[volleyball.holder_id]
-        if carrier.id not in roster.chaser_keeper_ids or carrier.id not in available_cpu_ids or carrier.is_knocked_out:
+        if carrier.id not in roster.chaser_keeper_ids or (carrier.id not in available_cpu_ids and not forced) or carrier.is_knocked_out:
             return None
         move = cls(orchestrator, team, [carrier.id], ctx.game_time, **params)
-        if volleyball.time_since_carrier_tackled <= move.tackle_window:
+        move.forced = forced
+        if forced:
+            move.max_duration *= orchestrator.move_request_duration_factor
+        if not forced and volleyball.time_since_carrier_tackled <= move.tackle_window:
             return None
         squared_teammate_max_distance = move.teammate_max_distance**2
         squared_opponent_max_distance = move.opponent_max_distance**2
@@ -162,6 +176,8 @@ class VolleyballCrossing(Move):
                         + UtilityLogic._distance(receiver.position, receiver_crossing))
                 if best is None or cost < best[0]:
                     best = (cost, receiver_id, defender_id)
+        if best is None and forced:
+            best = move._any_pair(carrier, roster, available_cpu_ids)
         if best is None:
             return None
         _, move.receiver_id, move.defender_id = best
@@ -169,6 +185,53 @@ class VolleyballCrossing(Move):
         move.lateral_sign = 1 if state.players[move.receiver_id].position.y > carrier.position.y else -1
         move.crossing = move.crossing_position(state.players[move.defender_id], roster)
         return move
+
+    @classmethod
+    def request_problem(cls, orchestrator: 'ComputerPlayerOrchestrator', team: int, cpu_ids: Set[str]) -> Optional[str]:
+        """A carrier (human or CPU), a CPU teammate as receiver and an opponent are needed."""
+        problem = cls.volleyball_problem(orchestrator, team, cpu_ids, cpu_carrier=False)
+        if problem is None and not cls.free_teammates(orchestrator, team, cpu_ids):
+            return "no_teammate"
+        if problem is None and not cls.opponents_on_stick(orchestrator, team):
+            return "no_opponent"
+        return problem
+
+    def _any_pair(self, carrier: Player, roster: TeamRoster, available_cpu_ids: Set[str]) -> Optional[Tuple[float, str, str]]:
+        """
+        (0, receiver, defender) of a requested crossing without the start conditions, None without a teammate or opponent.
+        Fixes the crossing point just ahead of the runners if no opponent is ahead of both.
+        """
+        players = self.logic.state.players
+
+        def carrier_distance(player_id: str) -> float:
+            return UtilityLogic._squared_distance(carrier.position, players[player_id].position)
+        receiver_ids = self.free_teammates(self.orchestrator, self.team, available_cpu_ids)
+        opponent_ids = self.opponents_on_stick(self.orchestrator, self.team)
+        if not receiver_ids or not opponent_ids:
+            return None
+        receiver = players[min(receiver_ids, key=carrier_distance)]
+        ahead_ids = []
+        for opponent_id in opponent_ids:
+            crossing = self.crossing_position(players[opponent_id], roster)
+            if (self._ahead(crossing, carrier.position) >= self.min_approach_distance
+                    and self._ahead(self.receiver_crossing_position(crossing), receiver.position) >= self.min_approach_distance):
+                ahead_ids.append(opponent_id)
+        if not ahead_ids:
+            lead = max(carrier.position.x * self.attack_sign, receiver.position.x * self.attack_sign) + self.min_approach_distance
+            hoop_limit = roster.opponent_hoops[0].position.x * self.attack_sign - self.hoop_clearance
+            self.fixed_crossing = Vector2(min(lead, hoop_limit) * self.attack_sign, (carrier.position.y + receiver.position.y) / 2)
+        return 0.0, receiver.id, min(ahead_ids or opponent_ids, key=carrier_distance)
+
+    def _carrier_is_human(self, ctx: StepContext) -> bool:
+        """Whether a human steers the carrier, which only a requested crossing goes on with."""
+        return self.forced and self.carrier_id not in ctx.cpu_player_id_set
+
+    def _carrier_tackled(self, ctx: StepContext) -> bool:
+        """Whether the carrier was tackled just now; for a requested move not by a tackle from before the request."""
+        time_since_tackle = self.logic.state.volleyball.time_since_carrier_tackled
+        if self.forced and time_since_tackle >= ctx.game_time - self.start_time:
+            return False
+        return time_since_tackle <= self.tackle_window
 
     def _ahead(self, position: Vector2, other_position: Vector2) -> float:
         """How far `position` is ahead of `other_position` in the attack direction."""
@@ -180,6 +243,8 @@ class VolleyballCrossing(Move):
         and 1 m inside the side lines. Once set, it never moves further ahead, so a retreating defender
         cannot drag it away from the runners.
         """
+        if self.fixed_crossing is not None:
+            return self.fixed_crossing
         state = self.logic.state
         hoop_x = roster.opponent_hoops[0].position.x
         x = defender.position.x - self.attack_sign * self.crossing_distance
@@ -275,6 +340,9 @@ class VolleyballCrossing(Move):
         if volleyball.is_dead or volleyball.inbounder is not None or volleyball.turnover_to_player is not None:
             self.end(MoveStatus.ABORTED, "restart")
             return
+        if self._carrier_is_human(ctx):
+            self._update_status_human_carrier(ctx)
+            return
         steered_ids = [self.carrier_id, self.receiver_id] if self.phase == "approach" else [self._exit_holder_id()]
         for player_id in steered_ids:
             if player_id not in ctx.cpu_player_id_set:
@@ -306,10 +374,15 @@ class VolleyballCrossing(Move):
             return
         if self.phase == "approach":
             defender = state.players[self.defender_id]
-            if defender.is_knocked_out:
+            if defender.is_knocked_out and not self.forced:
                 self.end(MoveStatus.FAILURE, "opponent_gone")
                 return
             roster = ctx.rosters[self.team]
+            if self.forced:
+                if defender.is_knocked_out:
+                    self.fixed_crossing = self.crossing # the defender runs back to the hoops, cross where it was
+                self.crossing = self.crossing_position(defender, roster)
+                return
             self.crossing = self.crossing_position(defender, roster)
             problem = self.path_problem(roster, state.players[self.carrier_id], state.players[self.receiver_id], defender, self.crossing)
             if problem is not None:
@@ -318,8 +391,19 @@ class VolleyballCrossing(Move):
         if self.exit_start_time is None:
             self.exit_start_time = ctx.game_time # the receiver caught the pass
         if (ctx.game_time - self.exit_start_time >= self.exit_duration
-                or volleyball.time_since_carrier_tackled <= self.tackle_window):
+                or self._carrier_tackled(ctx)):
             self.end(MoveStatus.SUCCESS, f"{self.decision}_exit_done")
+
+    def _update_status_human_carrier(self, ctx: StepContext) -> None:
+        """The criteria of a requested crossing around a human carrier."""
+        if self.receiver_id not in ctx.cpu_player_id_set:
+            self.end(MoveStatus.ABORTED, "human_takeover")
+        elif self.logic.state.players[self.receiver_id].is_knocked_out:
+            self.end(MoveStatus.FAILURE, "knocked_out")
+        elif self.logic.state.volleyball.holder_id != self.carrier_id:
+            self.end(MoveStatus.SUCCESS, "human_released")
+        elif self.phase == "exit" and ctx.game_time - self.exit_start_time >= self.exit_duration:
+            self.end(MoveStatus.SUCCESS, "human_exit_done")
 
     def controlled_player_ids(self, ctx: StepContext) -> Set[str]:
         """Carrier and receiver during the approach, then only the exit runner."""
@@ -327,6 +411,8 @@ class VolleyballCrossing(Move):
             return set()
         if self.phase == "approach":
             return {player_id for player_id in (self.carrier_id, self.receiver_id) if player_id in ctx.cpu_player_id_set}
+        if self._carrier_is_human(ctx):
+            return {self.receiver_id} & ctx.cpu_player_id_set
         holder_id = self._exit_holder_id()
         return {holder_id} if holder_id in ctx.cpu_player_id_set else set()
 
@@ -339,6 +425,9 @@ class VolleyballCrossing(Move):
         roster = ctx.rosters[self.team]
         if volleyball.holder_id is not None and self.logic.process_action_logic.is_charging_throw(volleyball.holder_id):
             return # winding up the shot or pass, keep the input it was aimed with
+        if self._carrier_is_human(ctx):
+            self._cross_behind_human(ctx, state.players[self.carrier_id], state.players[self.receiver_id])
+            return
         if self.phase == "exit":
             holder = state.players[self._exit_holder_id()]
             exit_direction = self.exit_direction(-self.lateral_sign if self.released_by_pass else self.lateral_sign)
@@ -359,7 +448,7 @@ class VolleyballCrossing(Move):
         # decide within half a computer player step of the crossing point, or when level with it or tackled
         if (carrier_distance <= 0.5 * carrier_speed * ctx.dt
                 or self._ahead(crossing, carrier.position) <= 0
-                or volleyball.time_since_carrier_tackled <= self.tackle_window):
+                or self._carrier_tackled(ctx)):
             self._cross(ctx, carrier, receiver, roster)
             return
         receiver_crossing = self.receiver_crossing_position(crossing)
@@ -374,6 +463,21 @@ class VolleyballCrossing(Move):
             receiver_stick = 0.0 # yield
         self._steer(carrier, crossing, max(carrier_stick, self._min_stick(carrier)))
         self._steer(receiver, receiver_crossing, max(receiver_stick, self._min_stick(receiver)))
+
+    def _cross_behind_human(self, ctx: StepContext, carrier: Player, receiver: Player) -> None:
+        """Run behind the back of the human carrier to the other side, then along the exit line."""
+        speed = terminal_speed(receiver)
+        if self.phase == "approach":
+            time = min(self.opponent_prediction_time, UtilityLogic._distance(receiver.position, carrier.position) / speed)
+            spot = self.receiver_crossing_position(Vector2(carrier.position.x + carrier.velocity.x * time, carrier.position.y + carrier.velocity.y * time))
+            # not yet behind the carrier before the next computer player step, nor on the other side
+            if (receiver.position.y - carrier.position.y) * self.lateral_sign > 0.5 * speed * ctx.dt:
+                self._steer(receiver, spot, 1.0)
+                return
+            self.phase = "exit"
+            self.decision = "dummy" # what a CPU player taking over the carrier goes on with
+            self.exit_start_time = ctx.game_time
+        self._run_exit(receiver, self.exit_direction(-self.lateral_sign))
 
     def _cross(self, ctx: StepContext, carrier: Player, receiver: Player, roster: TeamRoster) -> None:
         """Turn both runners to their exit lines and pass or keep the volleyball depending on the defender."""
@@ -397,11 +501,14 @@ class VolleyballCrossing(Move):
             receiver.position.x + receiver_exit.x * receiver_step - defender_x, receiver.position.y + receiver_exit.y * receiver_step - defender_y)
         if defender_carrier <= defender_receiver:
             pass_distance = UtilityLogic._distance(carrier.position, receiver.position)
-            if pass_distance > self.max_pass_distance:
+            in_sync = pass_distance <= self.max_pass_distance
+            if not in_sync and not self.forced:
                 self.end(MoveStatus.FAILURE, "out_of_sync")
                 return
             pass_evaluator = self.orchestrator.pass_evaluator
-            pass_option = pass_evaluator.evaluate(volleyball, carrier, receiver, roster.own_hoops, roster.opponent_chaser_keeper_ids)
+            pass_option = None
+            if in_sync:
+                pass_option = pass_evaluator.evaluate(volleyball, carrier, receiver, roster.own_hoops, roster.opponent_chaser_keeper_ids)
             if pass_option is not None and self.orchestrator.pass_is_good(volleyball, carrier, pass_option, roster, self.pass_interception_threshold):
                 if pass_evaluator.throw(self.logic.process_action_logic, carrier, pass_option):
                     self.decision = "pass"
@@ -413,7 +520,7 @@ class VolleyballCrossing(Move):
                     return
                 self.decision_reason = "pass_refused"
             else:
-                self.decision_reason = "pass_unsafe"
+                self.decision_reason = "pass_unsafe" if in_sync else "out_of_sync"
         self.decision = "dummy"
         self.exit_start_time = ctx.game_time
         self.logger.info(

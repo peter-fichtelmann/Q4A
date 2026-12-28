@@ -29,6 +29,8 @@ class VolleyballDrive(Move):
     Failure: turnover, timeout, the carrier losing the ball without passing (e.g. beaten),
     a missed shot, or the pass coming back to the carrier.
     Aborted: human takeover of the carrier/receiver, or a restart (inbounding, turnover ball).
+
+    Requested by a human: any CPU carrier on stick drives, wherever it is.
     """
     name = "volleyball_drive"
     side = "attack"
@@ -74,10 +76,18 @@ class VolleyballDrive(Move):
                   team: int,
                   available_cpu_ids: Set[str],
                   min_chaser_keepers: int = 3,
+                  forced: bool = False,
                   **params) -> Optional['VolleyballDrive']:
         """Start if a free CPU carrier holds the volleyball in the opponent's half with enough chasers/keepers on stick."""
         state = orchestrator.logic.state
         volleyball = state.volleyball
+        if forced:
+            if cls.request_problem(orchestrator, team, available_cpu_ids) is not None:
+                return None
+            move = cls(orchestrator, team, [volleyball.holder_id], ctx.game_time, min_chaser_keepers=min_chaser_keepers, **params)
+            move.forced = True
+            move.max_duration *= orchestrator.move_request_duration_factor
+            return move
         if ctx.attack_team != team or volleyball is None:
             return None
         if volleyball.holder_id is None or volleyball.is_dead or volleyball.inbounder is not None or volleyball.turnover_to_player is not None:
@@ -95,6 +105,11 @@ class VolleyballDrive(Move):
         if move.pass_trigger(carrier) is not None:
             return None
         return move
+
+    @classmethod
+    def request_problem(cls, orchestrator: 'ComputerPlayerOrchestrator', team: int, cpu_ids: Set[str]) -> Optional[str]:
+        """Only the carrier acts, so it has to be a CPU player."""
+        return cls.volleyball_problem(orchestrator, team, cpu_ids, cpu_carrier=True)
 
     def pass_trigger(self, carrier: Player) -> Optional[str]:
         """Why the carrier has to pass now ('tackled' or 'dodgeball_close'), or None."""

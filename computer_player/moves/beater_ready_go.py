@@ -90,9 +90,13 @@ class BeaterReadyGo(BeaterTactic):
                   team: int,
                   available_cpu_ids: Set[str],
                   max_target_distance: float = 20.0,
+                  forced: bool = False,
                   **params) -> Optional['BeaterReadyGo']:
         """Start if both free CPU beaters are loaded and an opponent beater is in reach."""
-        if not cls.team_can_start(orchestrator, ctx, team):
+        if forced:
+            if cls.request_problem(orchestrator, team, available_cpu_ids) is not None:
+                return None
+        elif not cls.team_can_start(orchestrator, ctx, team):
             return None
         state = orchestrator.logic.state
         beaters = [state.players[player_id] for player_id in orchestrator.rosters[team].beater_ids]
@@ -100,11 +104,21 @@ class BeaterReadyGo(BeaterTactic):
             return None
         if any(orchestrator.logic.process_action_logic.is_charging_throw(beater.id) for beater in beaters):
             return None
-        target = cls.pick_target(state, orchestrator.rosters[team].opponent_beater_ids, cls.midpoint(beaters), max_target_distance)
+        target = cls.pick_target(state, orchestrator.rosters[team].opponent_beater_ids, cls.midpoint(beaters), float('inf') if forced else max_target_distance)
         if target is None:
             return None
-        return cls(orchestrator, team, [beater.id for beater in beaters], ctx.game_time, target_id=target.id,
+        move = cls(orchestrator, team, [beater.id for beater in beaters], ctx.game_time, target_id=target.id,
                    max_target_distance=max_target_distance, **params)
+        move.forced = forced
+        return move
+
+    @classmethod
+    def request_problem(cls, orchestrator: 'ComputerPlayerOrchestrator', team: int, cpu_ids: Set[str]) -> Optional[str]:
+        """Both beaters with a dodgeball and an opponent beater to beat are needed."""
+        problem = cls.beater_problem(orchestrator, team, cpu_ids, loaded=2)
+        if problem is None and not cls.possible_targets(orchestrator, team, loaded_only=False):
+            return "no_target"
+        return problem
 
     def approach_spots(self, beaters: List[Player], target: Player) -> Dict[str, Vector2]:
         """The two spots on both sides in front of the target, per beater id by the smaller sum of squared distances."""

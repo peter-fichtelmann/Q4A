@@ -7,6 +7,7 @@ import { updateViewport } from './viewport.js';
 import { updateMatchPopups, teamScoreText } from './match_popups.js';
 import { updateStartupBox, isChoosingPosition } from './startup.js';
 import { drawPenaltyAnnouncements } from './penalty_announcements.js';
+import { drawDefenceCall } from './tactics.js';
 import { buildRenderableState } from './render_state.js';
 import { getColors, teamLetter, roleName, isHeld, isDodgeball, isVolleyball, dodgeballTeam } from './palette.js';
 import { followedPlayerId } from './followed_player.js';
@@ -461,7 +462,7 @@ function setText(elementId, text) {
 
 /**
  * Everything drawn over the picture of the pitch, in every view: names, the volleyball's
- * delay clock and stalled countdown, referee calls, arrows to off-screen balls, the throw
+ * delay clock and stalled countdown, referee calls, the defence call of the keeper, arrows to off-screen balls, the throw
  * charge bars and the touch joystick. Also keeps the score bug and match popups up to date.
  */
 function drawHud(ctx, gs) {
@@ -526,6 +527,7 @@ function drawHud(ctx, gs) {
 
   // rule of a recent penalty turnover, at the spot where it happened
   drawPenaltyAnnouncements(ctx, (x, y) => View.worldToScreen(x, y), scale);
+  drawDefenceCall(ctx, gs);
 
   // The catching team's score keeps a star after it, here and in the popups.
   if (gs.score) { setText('score0', teamScoreText(gs, 0)); setText('score1', teamScoreText(gs, 1)); }

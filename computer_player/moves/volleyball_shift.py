@@ -30,6 +30,11 @@ class VolleyballShift(Move):
     losing the ball without passing, a missed shot, or the ball picked up by an earlier carrier or a
     non-participant teammate.
     Aborted: human takeover of the carrier/receiver, or a restart (inbounding, turnover ball).
+
+    Requested by a human: all CPU chasers/keepers on stick take part, wherever they are (with only two of
+    them, one pass is enough). A carrier without a good pass looks for one for the orchestrator's
+    `move_request_pass_patience` and then plays the least risky pass a participant can reach. The
+    delay of game timer does not end the shift.
     """
     name = "volleyball_shift"
     side = "attack"
@@ -63,6 +68,7 @@ class VolleyballShift(Move):
         self.released_by_pass = False # the last carrier let go of the volleyball with a move pass
         self.shot_taken = False
         self.intended_receiver_id: Optional[str] = None
+        self.hold_start = start_time # since when the current carrier has the volleyball
 
     @staticmethod
     def attack_line_x(state, team: int, attack_line_fraction: float) -> float:
@@ -80,10 +86,20 @@ class VolleyballShift(Move):
                   available_cpu_ids: Set[str],
                   attack_line_fraction: float = 0.6,
                   min_participants: int = 3,
+                  forced: bool = False,
                   **params) -> Optional['VolleyballShift']:
         """Start if the team holds the volleyball with enough CPU chasers/keepers past the attack line and a good pass exists."""
         state = orchestrator.logic.state
         volleyball = state.volleyball
+        if forced:
+            if cls.request_problem(orchestrator, team, available_cpu_ids) is not None:
+                return None
+            participant_ids = [volleyball.holder_id] + cls.free_teammates(orchestrator, team, available_cpu_ids)
+            move = cls(orchestrator, team, participant_ids, ctx.game_time, volleyball.holder_id,
+                       attack_line_fraction=attack_line_fraction, min_participants=min_participants, **params)
+            move.forced = True
+            move.max_duration *= orchestrator.move_request_duration_factor
+            return move
         if ctx.attack_team != team or volleyball is None:
             return None
         if volleyball.holder_id is None or volleyball.is_dead or volleyball.inbounder is not None or volleyball.turnover_to_player is not None:
@@ -109,6 +125,14 @@ class VolleyballShift(Move):
         if move.best_good_pass(ctx, carrier, evade_vectors) is None:
             return None
         return move
+
+    @classmethod
+    def request_problem(cls, orchestrator: 'ComputerPlayerOrchestrator', team: int, cpu_ids: Set[str]) -> Optional[str]:
+        """A CPU carrier and a CPU teammate to pass to are needed."""
+        problem = cls.volleyball_problem(orchestrator, team, cpu_ids, cpu_carrier=True)
+        if problem is None and not cls.free_teammates(orchestrator, team, cpu_ids):
+            return "no_teammate"
+        return problem
 
     def _loaded_opponent_beater_close(self, player: Player, opponent_beater_ids: List[str]) -> bool:
         """Whether a loaded, on-stick opponent beater is within the loaded beater radius of `player`."""
@@ -174,6 +198,30 @@ class VolleyballShift(Move):
                 return pass_option, penalty, carrier_penalty
         return None
 
+    def least_risky_pass(self, ctx: StepContext, carrier: Player, evade_vectors: Dict[str, Vector2]) -> Optional[Tuple[PassOption, float, float]]:
+        """Like `best_good_pass` for a requested shift: the reachable pass (never through the own hoops) the opponents are latest for, good or not."""
+        state = self.logic.state
+        roster = ctx.rosters[self.team]
+        pass_evaluator = self.orchestrator.pass_evaluator
+        previous_carrier_id = self.holder_chain[-2] if len(self.holder_chain) >= 2 else None
+        best, best_safety = None, None
+        for player_id in self.participant_ids:
+            player = state.players[player_id]
+            if player_id in (carrier.id, previous_carrier_id) or player_id not in ctx.cpu_player_id_set or player.is_knocked_out:
+                continue
+            pass_option = pass_evaluator.evaluate(state.volleyball, carrier, player, roster.own_hoops, roster.opponent_chaser_keeper_ids)
+            if pass_option is None:
+                continue
+            safety = (pass_option.time_margin if pass_option.time_margin is not None else 0.0, pass_option.interception_score)
+            if best is None or safety > best_safety:
+                best, best_safety = pass_option, safety
+        if best is None:
+            return None
+        zero = Vector2(0, 0)
+        penalties = [pass_evaluator.position_penalty(player, roster.opponent_hoops, evade_vectors.get(player.id, zero))
+                     for player in (state.players[best.receiver_id], carrier)]
+        return best, penalties[0], penalties[1]
+
     def _update_status(self, ctx: StepContext) -> None:
         """Check the success and failure criteria of the shift."""
         state = self.logic.state
@@ -187,7 +235,7 @@ class VolleyballShift(Move):
         if volleyball.is_dead or volleyball.inbounder is not None or volleyball.turnover_to_player is not None:
             self.end(MoveStatus.ABORTED, "restart")
             return
-        if volleyball.delay_of_game_timer >= self.delay_of_game_fraction * state.delay_of_game_time_limit:
+        if not self.forced and volleyball.delay_of_game_timer >= self.delay_of_game_fraction * state.delay_of_game_time_limit:
             self.end(MoveStatus.FAILURE, "delay_of_game")
             return
         holder_id = volleyball.holder_id
@@ -222,7 +270,8 @@ class VolleyballShift(Move):
             self.holder_chain.append(holder_id)
             self.released_by_pass = False
             self.intended_receiver_id = None
-            if len(self.holder_chain) >= 3:
+            self.hold_start = ctx.game_time
+            if len(self.holder_chain) >= (min(3, len(self.participant_ids)) if self.forced else 3):
                 self.end(MoveStatus.SUCCESS, "second_pass_caught")
 
     def controlled_player_ids(self, ctx: StepContext) -> Set[str]:
@@ -249,6 +298,12 @@ class VolleyballShift(Move):
             self.shot_taken = True
             return
         best = self.best_good_pass(ctx, carrier, diamond.evade_vectors)
+        if best is None and self.forced:
+            if ctx.game_time - self.hold_start < self.orchestrator.move_request_pass_patience:
+                return # the teammates may still get free
+            best = self.least_risky_pass(ctx, carrier, diamond.evade_vectors)
+            if best is None:
+                return # nobody in reach yet
         if best is None:
             self.end(MoveStatus.FAILURE, "no_good_pass_option")
             return

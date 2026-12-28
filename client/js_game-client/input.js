@@ -4,6 +4,7 @@
 import { State } from './state.js';
 import { sendPlayerInput, sendThrowStart, sendThrowEnd } from './network.js';
 import { canClaim, sendClaim } from './claim.js';
+import { stepTactic, toggleMoves, chooseMove } from './tactics.js';
 import { isChoosingPosition } from './startup.js';
 import { readGamepad } from './gamepad.js';
 import { screenToWorld, screenToPitchDirection, mouseEffort } from './view.js';
@@ -17,7 +18,7 @@ export function detectTouchDevice() {
   return ('ontouchstart' in window) || (navigator.maxTouchPoints > 0) || (navigator.msMaxTouchPoints > 0);
 }
 
-/** Shortcuts: Escape settings, Space throw/tackle, F fullscreen, Q/E switch player, C claim, V view. Only Escape works while paused. */
+/** Shortcuts: Escape settings, Space throw/tackle, F fullscreen, Q/E switch player, C claim, V view, T defence tactic, R moves (1-8 to choose). Only Escape works while paused. */
 export function onKeyDown(e) {
   keys[e.key] = true;
   if (e.key === 'Escape') { document.dispatchEvent(new CustomEvent('settings-toggle')); return; }
@@ -28,6 +29,9 @@ export function onKeyDown(e) {
   if (e.key === 'e' || e.key === 'E') { e.preventDefault(); document.dispatchEvent(new CustomEvent('switch-player-next')); }
   if (e.key === 'c' || e.key === 'C') { e.preventDefault(); if (canClaim()) sendClaim(); }
   if (e.key === 'v' || e.key === 'V') { e.preventDefault(); if (!e.repeat) document.dispatchEvent(new CustomEvent('view-toggle')); }
+  if (e.key === 't' || e.key === 'T') { e.preventDefault(); if (!e.repeat) stepTactic(); }
+  if ((e.key === 'r' || e.key === 'R') && !e.ctrlKey && !e.metaKey && !e.repeat) toggleMoves();
+  if (e.key >= '1' && e.key <= '8' && chooseMove(Number(e.key))) e.preventDefault();
 }
 
 export function onKeyUp(e) {

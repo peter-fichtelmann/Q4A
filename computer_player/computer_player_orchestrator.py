@@ -51,6 +51,21 @@ class MoveSpec:
     params: dict # passed to move_class.try_start
 
 
+@dataclass
+class DefenceCall:
+    """The defence tactic last announced to the defending team."""
+    number: int # counts the announcements
+    team: int
+    tactic: str # one of DEFENCE_TACTICS
+
+
+@dataclass
+class MoveRequest:
+    """A move a human asked for that has not started yet."""
+    name: str
+    deadline: Optional[float] = None # game time after which it is dropped, set at the first computer player step
+
+
 class ComputerPlayerOrchestrator(ComputerPlayer):
     """
     Top-level CPU controller that holds the strings.
@@ -76,6 +91,10 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
     aim error, anticipation, and in defence the late view of the volleyball (`_defence_view`), missed tackles and
     beats and imprecise hoop guarding. The volleyball possession (which team attacks) is shared by both teams and
     never gets noise. `set_skill` changes a team's level during the game.
+
+    Humans: `set_defence_tactic` replaces the draw between hoop and box defence by a team's own choice, and
+    `request_move` starts an attack move as soon as it is possible at all, without its chance, cooldown and most
+    of its start conditions. `defence_call` and `tactics_state` tell what to show to the humans of a team.
     """
     MOVE_CLASSES: Dict[str, type] = {
         VolleyballShift.name: VolleyballShift,
@@ -90,6 +109,13 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
         BeaterReadyGo.name: BeaterReadyGo,
         BeaterUnloadedAttack.name: BeaterUnloadedAttack,
     }
+
+    DEFENCE_TACTICS = ('hoop', 'box')
+    # Moves humans can request, in the order they are offered; only those in the config's `moves`
+    REQUESTABLE_MOVES = (
+        VolleyballShiftDrive.name, VolleyballCrossingDrive.name, VolleyballBlockDrive.name, VolleyballDrive.name,
+        BeaterGetControl.name, BeaterCherryPickClaim.name, BeaterReadyGo.name, BeaterUnloadedAttack.name,
+    )
 
     def __init__(self,
                  game_logic: GameLogic,
@@ -116,6 +142,7 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
                  charged_throw_kwargs: Optional[Dict] = None, # charged throws: 'unaware_ticks' (InterceptionCalculator.charge_unaware_ticks)
                  action_evaluator_kwargs: Optional[Dict] = None, # ActionEvaluator, decision_model 'rules' (default) or 'value'
                  moves: Optional[Dict[str, Dict]] = None, # name in MOVE_CLASSES -> 'start_probability_per_second', 'cooldown' and the parameters of the move; None: no moves
+                 move_request_kwargs: Optional[Dict] = None, # moves requested by humans: 'timeout' and 'pass_patience' (game seconds), 'duration_factor'
                  skill_levels: Optional[List[LevelSpec]] = None, # level of team 0 and team 1: a name of skill_kwargs['levels'] or a dict of level fields over 'high'; None: 'high' for both
                  skill_kwargs: Optional[Dict] = None, # TeamSkill: 'levels', 'decision_noise', 'noise_hold_time'
                  beater_throw_threshold_volleyball_holder: float = 5, # m
@@ -209,6 +236,8 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
         self.logic.process_action_logic.throw_reaimer = ChargedThrow.reaim # the charged throws of this class are aimed again at the release
         self._charge_directions: Dict[str, Vector2] = {} # player id -> stick input at the start of its throw charge
         self.defence_chaser_keeper_strategies: Dict[int, BaseStrategy] = {}
+        self.defence_choices: Dict[int, Optional[str]] = {0: None, 1: None} # tactic chosen by the humans of a team, None: drawn
+        self.defence_call: Optional[DefenceCall] = None
         self.seeker_director = SeekerDirector(state, **(seeker_kwargs or {}))
         self.beater_seeker_focus = BeaterSeekerFocus(self.logic, beater_throw_decider, logger=self.logger, **(beater_seeker_focus_kwargs or {}))
         self.dodgeball_dodger = DodgeballDodger(self.logic, skills=self.skills, logger=self.logger, **(dodge_kwargs or {}))
@@ -229,6 +258,12 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
             ))
         self.active_moves: List[Move] = []
         self._move_cooldown_until: Dict[Tuple[str, int], float] = {}
+        move_request_kwargs = move_request_kwargs or {}
+        self.move_request_timeout = move_request_kwargs.get('timeout', 4.0)
+        self.move_request_duration_factor = move_request_kwargs.get('duration_factor', 2.0)
+        self.move_request_pass_patience = move_request_kwargs.get('pass_patience', 3.0)
+        self.move_requests: Dict[int, MoveRequest] = {} # team -> its waiting request
+        self.move_around_hoop_blockages = move_around_hoop_blockages
 
         # (game time, volleyball as seen then) of the last steps, oldest first, for the late defence of skill levels
         self._view_history: Deque[Tuple[float, DefenceView]] = deque()
@@ -242,6 +277,81 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
         """Change the skill level of `team`'s computer players (a level name or a dict of level fields over 'high')."""
         self.skills[team].set_level(level)
         self.logger.info("CPU skill: team=%s level=%s", team, level)
+
+    def set_defence_tactic(self, team: int, tactic: Optional[str]) -> bool:
+        """
+        Choose the chaser/keeper defence of `team` ('hoop' or 'box') from now on, None: draw it again from the next
+        time the team starts defending. A defence that is already played changes at once.
+        """
+        if tactic is not None and tactic not in self.DEFENCE_TACTICS:
+            return False
+        self.defence_choices[team] = tactic
+        if tactic is not None and self._defence_tactic(team) not in (None, tactic):
+            strategy = self._defence_strategy(tactic)
+            strategy.reset(team)
+            self.defence_chaser_keeper_strategies[team] = strategy
+            self._update_defence_call()
+        return True
+
+    def request_move(self, team: int, move_name: str) -> bool:
+        """Play the move for `team` as soon as it is possible (`move_requests`), instead of an earlier request. Only while it attacks."""
+        if self._previous_possession_team != team or move_name not in self._offered_moves():
+            return False
+        self.move_requests[team] = MoveRequest(move_name)
+        return True
+
+    def tactics_state(self, team: int) -> dict:
+        """
+        What the humans of `team` see of its tactics: 'choice' (their defence tactic, None: drawn), 'phase' ('attack', 'defence' or
+        None before the first possession), in defence the 'tactic' played, in attack the 'moves' (name -> whether it is
+        possible right now) and the 'requested' one that waits or runs. Moves the computer started are not told.
+        """
+        phase = None
+        if self._previous_possession_team is not None:
+            phase = 'attack' if self._previous_possession_team == team else 'defence'
+        moves = {}
+        requested = None
+        if phase == 'attack':
+            cpu_ids = {player.id for player in self.cpu_players}
+            moves = {name: self.MOVE_CLASSES[name].request_problem(self, team, cpu_ids) is None for name in self._offered_moves()}
+            if team in self.move_requests:
+                requested = self.move_requests[team].name
+            else:
+                requested = next((move.name for move in self.active_moves if move.forced and move.team == team), None)
+        return {
+            'choice': self.defence_choices[team],
+            'phase': phase,
+            'tactic': self._defence_tactic(team) if phase == 'defence' else None,
+            'moves': moves,
+            'requested': requested,
+        }
+
+    def _offered_moves(self) -> List[str]:
+        """The requestable moves that the config has."""
+        names = {spec.move_class.name for spec in self.move_specs}
+        return [name for name in self.REQUESTABLE_MOVES if name in names]
+
+    def _defence_strategy(self, tactic: str) -> BaseStrategy:
+        """The chaser/keeper strategy of a defence tactic."""
+        return self.box_defence_chaser_keeper if tactic == 'box' else self.hoop_defence_chaser_keeper
+
+    def _defence_tactic(self, team: int) -> Optional[str]:
+        """The tactic `team` plays, or played last, None if it has not defended yet."""
+        strategy = self.defence_chaser_keeper_strategies.get(team)
+        if strategy is None:
+            return None
+        return 'box' if strategy is self.box_defence_chaser_keeper else 'hoop'
+
+    def _update_defence_call(self) -> None:
+        """Announce the tactic of the team that actually defends when it starts defending or changes its tactic."""
+        if self._previous_possession_team is None:
+            return
+        team = 1 - self._previous_possession_team
+        tactic = self._defence_tactic(team)
+        call = self.defence_call
+        if tactic is None or (call is not None and (call.team, call.tactic) == (team, tactic)):
+            return
+        self.defence_call = DefenceCall(call.number + 1 if call is not None else 1, team, tactic)
 
     def make_move(self, dt: float, cpu_player_ids: List[str]):
         """Run one decision cycle for all controlled players, in the order of the class docstring. `dt`: game seconds per computer player step."""
@@ -273,7 +383,10 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
             defence_views={team: self._defence_view(skill.defence_delay) for team, skill in self.skills.items()},
         )
         self._select_defence_strategy(ctx)
+        self._update_defence_call()
         self._profile_call('orchestrator.update_moves', self._update_moves, ctx)
+        if self.move_requests:
+            self._start_requested_moves(ctx)
         self._profile_call('orchestrator.sample_moves', self._sample_moves, ctx)
 
         steerable_ids = self._ids_without_move(ctx)
@@ -322,6 +435,8 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
 
         for move in self.active_moves:
             self._profile_call(f'orchestrator.move.{move.name}', move.step, ctx)
+            if move.forced:
+                self._keep_off_own_hoops(move, ctx)
         self._miss_tackles()
         self.seeker_director.update_seeker_direction(dt, self.cpu_seekers)
         self._hold_charging_input()
@@ -563,8 +678,10 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
             team = ctx.defence_team # first time this team defends
         else:
             return
-        # no random draw for probability 0 or 1, so traces stay reproducible
-        if self.box_defence_probability <= 0:
+        # no random draw for a tactic chosen by humans or for probability 0 or 1, so traces stay reproducible
+        if self.defence_choices[team] is not None:
+            use_box_defence = self.defence_choices[team] == 'box'
+        elif self.box_defence_probability <= 0:
             use_box_defence = False
         elif self.box_defence_probability >= 1:
             use_box_defence = True
@@ -593,6 +710,44 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
             "Move ended: %s team=%s status=%s reason=%s duration=%.1f %s",
             move.name, move.team, move.status.value, move.end_reason, ctx.game_time - move.start_time, move.describe(),
         )
+
+    def _start_requested_moves(self, ctx: StepContext) -> None:
+        """
+        Start the moves humans asked for, instead of the moves and the pass and fetch of the computer they would share a
+        group or a player with. A request waits while it is not possible or a participant is throwing, at most `move_request_timeout`.
+        """
+        cpu_ids = {player.id for player in self.cpu_players}
+        for team, request in list(self.move_requests.items()):
+            if request.deadline is None:
+                request.deadline = ctx.game_time + self.move_request_timeout
+            if self._previous_possession_team != team or ctx.game_time > request.deadline:
+                del self.move_requests[team]
+                continue
+            spec = next(spec for spec in self.move_specs if spec.move_class.name == request.name)
+            move = spec.move_class.try_start(self, ctx, team, cpu_ids, logger=self.logger, forced=True, **spec.params)
+            if move is None or any(self.logic.process_action_logic.is_charging_throw(player_id) for player_id in move.participant_ids):
+                continue
+            del self.move_requests[team]
+            replaced = [other for other in self.active_moves if other.team == team and (
+                other.exclusive_group == move.exclusive_group or not set(other.participant_ids).isdisjoint(move.participant_ids))]
+            for other in replaced:
+                other.end(MoveStatus.ABORTED, "requested_move")
+                self._finish_move(ctx, other)
+            self.active_moves = [other for other in self.active_moves if other not in replaced]
+            if self.dodgeball_pass_fetch is not None:
+                pass_fetch = self.dodgeball_pass_fetch.active.get(team)
+                if pass_fetch is not None and not {pass_fetch.passer_id, pass_fetch.receiver_id}.isdisjoint(move.participant_ids):
+                    del self.dodgeball_pass_fetch.active[team]
+            self.active_moves.append(move)
+            self.logger.info("Requested move started: %s team=%s participants=%s %s",
+                             move.name, team, [player_id[-4:] for player_id in move.participant_ids], move.describe())
+
+    def _keep_off_own_hoops(self, move: Move, ctx: StepContext) -> None:
+        """Requested moves can start anywhere, so their chasers/keepers need the detour around the own hoops that the base strategies take."""
+        for player_id in move.controlled_player_ids(ctx):
+            player = self.logic.state.players[player_id]
+            if player.role in (PlayerRole.CHASER, PlayerRole.KEEPER) and not self.logic.process_action_logic.is_charging_throw(player_id):
+                player.direction = self.move_around_hoop_blockages[move.team].avoid(player, player.direction, lookahead_distance=player.max_speed * ctx.dt)
 
     def _sample_moves(self, ctx: StepContext) -> None:
         """Roll each registered move for the attack and defence team, and start it if its start condition holds."""

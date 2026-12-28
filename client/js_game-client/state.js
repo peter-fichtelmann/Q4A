@@ -51,6 +51,8 @@ export const State = {
   startup: null,
   // Display names of team 0 and team 1, set in the room lobby.
   teamNames: ['Team A', 'Team B'],
+  // The latest `tactics` message (tactics.js): defence tactic and moves of the own team. Kept while spectating, null before the first.
+  tactics: null,
   // Entity id -> name of the human steering it; drawn above the player when showNames is on.
   humanNames: {},
   // Entity id -> { key, appearance } for its look in the 3D views, see lookSeed() and createLook() in

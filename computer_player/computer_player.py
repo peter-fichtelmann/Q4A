@@ -6,7 +6,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 import logging
 from time import perf_counter_ns
-from typing import List
+from typing import List, Optional
 from core.game_logic.game_logic import GameLogic
 from core.entities import PlayerRole
 import random
@@ -144,6 +144,22 @@ class ComputerPlayer(ABC):
     def set_skill(self, team: int, level) -> None:
         """Change the skill level of `team`'s computer players. Computer players without skill levels ignore it."""
         pass
+
+    # What humans see of and ask from their CPU teammates (ComputerPlayerOrchestrator). Computer players
+    # without tactics have none to show.
+    defence_call = None
+
+    def tactics_state(self, team: int) -> Optional[dict]:
+        """The tactics of `team` for its human players, None if this computer player has none."""
+        return None
+
+    def set_defence_tactic(self, team: int, tactic: Optional[str]) -> bool:
+        """Choose the defence tactic of `team`, None: the computer chooses. Returns whether it was accepted."""
+        return False
+
+    def request_move(self, team: int, move_name: str) -> bool:
+        """Ask the CPU players of `team` for a move. Returns whether it was accepted."""
+        return False
 
     @abstractmethod
     def make_move(self, dt: float, cpu_player_ids: List[str]):
