@@ -6,6 +6,7 @@
 import { showBubble, showHero, showHighlight, showHighlights, clearAll, isSmallScreen } from './bubble_engine.js';
 import { BEGINNER, PARTS } from './parts.js';
 import { QUIPS } from './donatella.js';
+import { say, sayHint, hush } from './donatella_voice.js';
 
 const STORAGE_KEY = 'q4a_tutorial';
 
@@ -54,18 +55,21 @@ export function askWhatNext(partId) {
         let card = null;
         function choose(choice) {
             stopLanguageUpdates();
+            hush();
             card.close();
             resolveChoice(choice);
         }
         function show() {
+            const text = (t) => t(['Finished: {part}.', 'Play freely now, or pick another part?'], { part: t(PARTS[partId].label) });
             card = showHero({
                 quip: I18N.t(QUIPS.meow),
-                text: I18N.t(['Finished: {part}.', 'Play freely now, or pick another part?'], { part: I18N.t(PARTS[partId].label) }),
+                text: text(I18N.t),
                 buttons: [
                     { label: '🐾 Free play', onClick: () => choose(FREE_PLAY) },
                     { label: 'Back to the tutorial room', kind: 'secondary', onClick: () => choose('tutorial_room') },
                 ],
             });
+            say((t) => ({ quip: t(QUIPS.meow), text: text(t) }), { happy: true });
         }
         const stopLanguageUpdates = onDocumentEvent('language-changed', () => { card.close(); show(); });
         show();
@@ -96,9 +100,12 @@ function resolve(value, context) {
     return (typeof value === 'function') ? value(context) : value;
 }
 
-/** A text field of a step (string, lines or a function of the context) in the chosen language. */
-function resolveText(value, context) {
-    return I18N.t(resolve(value, context));
+/**
+ * A text field of a step (string, lines or a function of the context) in the chosen language, or in
+ * that of another translation function `t`. Functions that translate themselves use context.t.
+ */
+function resolveText(value, context, t = I18N.t) {
+    return t(resolve(value, { ...context, t }));
 }
 
 /** Call `listener` at every `eventName` of the document. Returns a stop function. */
@@ -112,6 +119,10 @@ function showSuccess(step, context, currentAnchor, onContinue) {
     let bubble = null;
     const text = () => resolveText(step.success.text, context);
     const quip = () => resolveText(step.success.quip, context);
+    const spoken = (t) => ({
+        quip: resolveText(step.success.quip, context, t),
+        text: resolveText(step.success.text, context, t),
+    });
 
     function show() {
         bubble = showBubble({
@@ -126,17 +137,20 @@ function showSuccess(step, context, currentAnchor, onContinue) {
                 onClick: () => {
                     stopViewUpdates();
                     stopLanguageUpdates();
+                    hush();
                     bubble.close();
                     onContinue();
                 },
             }],
         });
+        say(spoken, { happy: true });
     }
     show();
     // The view was switched or turned: texts may describe the picture, and everything is
     // elsewhere on screen now.
     const stopViewUpdates = onDocumentEvent('view-changed', () => {
         bubble.setText(text(), quip());
+        say(spoken, { happy: true, onlyIfNew: true });
         bubble.reposition();
     });
     const stopLanguageUpdates = onDocumentEvent('language-changed', () => { bubble.close(); show(); });
@@ -197,8 +211,17 @@ function runStep(step, context, progress) {
         /** Put the hint that is due into the bubble; a dynamic one goes first. */
         function updateHint() {
             if (!bubble.setHint) return; // hero cards have no hint
-            const dynamicHint = step.dynamicHint ? step.dynamicHint(context) : null;
-            bubble.setHint(resolveText(dynamicHint || currentHint, context));
+            const hint = (step.dynamicHint ? step.dynamicHint(context) : null) || currentHint;
+            bubble.setHint(resolveText(hint, context));
+            if (hint) sayHint((t) => resolveText(hint, context, t));
+        }
+
+        /** Donatella says what the bubble says; see say() for `onlyIfNew`. */
+        function sayText(onlyIfNew = false) {
+            say((t) => ({
+                quip: resolveText(currentText.quip, context, t),
+                text: resolveText(currentText.text, context, t),
+            }), { onlyIfNew });
         }
 
         function showHint(hint) {
@@ -208,6 +231,7 @@ function runStep(step, context, progress) {
 
         function cleanup() {
             finished = true;
+            hush();
             if (bubble) bubble.close();
             if (highlight) highlight.close();
             if (extraHighlight) extraHighlight.close();
@@ -316,6 +340,7 @@ function runStep(step, context, progress) {
                         if (update.text && bubble.setText) {
                             currentText = { text: update.text, quip: update.quip };
                             bubble.setText(resolveText(update.text, context), resolveText(update.quip, context));
+                            sayText(true);
                         }
                         if (update.hint && bubble.setHint) {
                             showHint(update.hint);
@@ -333,6 +358,7 @@ function runStep(step, context, progress) {
         } else {
             bubble = show(baseOptions);
         }
+        sayText();
 
         if (step.hint && step.interaction !== 'client' && bubble && bubble.setHint) {
             hintTimer = setTimeout(() => {
@@ -344,6 +370,7 @@ function runStep(step, context, progress) {
         stopViewUpdates = onDocumentEvent('view-changed', () => {
             if (!bubble.setText) return;
             bubble.setText(resolveText(currentText.text, context), resolveText(currentText.quip, context));
+            sayText(true);
             updateHint();
             bubble.reposition();
         });
@@ -353,6 +380,7 @@ function runStep(step, context, progress) {
             baseOptions.progress = progress();
             bubble.close();
             bubble = show(baseOptions);
+            sayText();
             updateHint();
         });
     });

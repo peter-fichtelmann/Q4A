@@ -12,6 +12,7 @@
 // seconds) once it covers what it talks about or is far away from it.
 
 import { avatarEl, heroImageEl } from './donatella.js';
+import { voiceButton } from './donatella_voice.js';
 
 const MARGIN = 8;           // min distance to viewport edges
 const GAP_LARGE = 16;       // distance between anchor and bubble (leaves room for arrow)
@@ -70,7 +71,7 @@ function appendLine(parent, line) {
 
 /**
  * Footer shared by bubbles and hero cards:
- *   [‹‹ prev section] [‹ prev step]  progress  [› skip step] [›› skip section]  … [✕ exit]
+ *   [‹‹ prev section] [‹ prev step]  progress  [› skip step] [›› skip section]  … [🔊 voice] [✕ exit]
  * The actions are symbols; their wording shows as a tooltip on hover/focus.
  * `onPrevStep`/`onPrevSection` may be null — the control still renders, disabled,
  * so the footer layout does not shift at the start of the tutorial.
@@ -105,6 +106,9 @@ function buildFooter(options) {
     if (options.onSkipSection) navButton('››', 'Skip section', options.onSkipSection);
 
     if (options.onExit) {
+        const voice = voiceButton();
+        voice.classList.add('tut-nav');
+        footer.appendChild(voice);
         const exit = navButton('✕', 'Exit tutorial', options.onExit);
         exit.classList.add('tut-exit');
     }

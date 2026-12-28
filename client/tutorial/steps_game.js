@@ -405,9 +405,9 @@ function stageAfter(scenarioBefore, scenario) {
 
 /** How to ask for a move: `number` is its key, `label` its name in the menu. */
 function howToAsk(number, label) {
-    return (ctx) => (ctx.isTouch
-        ? I18N.t('Tap 📋, then "{move}".', { move: I18N.t(label) })
-        : I18N.t('Press R or the middle mouse button, then {number}.', { number }));
+    return ({ isTouch, t }) => (isTouch
+        ? t('Tap 📋, then "{move}".', { move: t(label) })
+        : t('Press R or the middle mouse button, then {number}.', { number }));
 }
 
 /**
@@ -429,8 +429,8 @@ function moveStep({ id, number, label, text, running, success, retry }) {
             retry: { text, hint: retry ? retry.hint : howToAsk(number, label) },
         },
         success: {
-            text: (ctx) => (ctx.outcome === 'failed'
-                ? [I18N.t('Not every move works out.'), ...I18N.t(success.text)]
+            text: ({ outcome, t }) => (outcome === 'failed'
+                ? [t('Not every move works out.'), ...t(success.text)]
                 : success.text),
             quip: (ctx) => (ctx.outcome === 'failed' ? undefined : QUIPS.meow),
         },

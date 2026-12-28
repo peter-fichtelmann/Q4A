@@ -166,8 +166,20 @@
     display: none;
 }
 
-.tut-exit {
+/* the voice button and the exit stand at the right end */
+.tut-footer .tut-voice {
     margin-left: auto;
+}
+
+.tutorial-intro-bubble .tut-voice {
+    margin-top: 8px;
+    border: none;
+    padding: 0;
+    background: none;
+    color: #5a4a8a;
+    font: inherit;
+    font-size: 0.85rem;
+    cursor: pointer;
 }
 
 .tut-exit:hover {
@@ -494,7 +506,7 @@
         border-radius: 5px;
     }
 
-    .tut-footer { margin-top: 6px; gap: 3px 5px; font-size: 0.62rem; }
+    .tut-footer { margin-top: 6px; gap: 3px 5px; font-size: 0.62rem; flex-wrap: nowrap; }
     .tut-nav { font-size: 0.85rem; padding: 1px 3px; }
     .tut-nav::after { font-size: 0.62rem; padding: 2px 6px; }
 

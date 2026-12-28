@@ -28,6 +28,7 @@ window.I18N.register('de', {
         'Crowd and goal sounds, cut from the recording': 'Publikum und Goal-Jubel, aus der Aufnahme geschnitten',
         'Crowd sounds, cut from the recording': 'Publikum, aus der Aufnahme geschnitten',
         'Unchanged, only in the source code of the game': 'Unverändert, nur im Quellcode des Spiels',
+        "Donatella's voice: computer voices trained with these recordings, turned into a lynx": 'Donatellas Stimme: Computerstimmen, die mit diesen Aufnahmen trainiert und in einen Luchs verwandelt wurden',
         'Music': 'Musik',
         'Music of the line-up before the game': 'Musik der Aufstellung vor dem Spiel',
         'Music of the lobby and the rooms, unchanged': 'Musik der Lobby und der Räume, unverändert',
@@ -415,6 +416,8 @@ window.I18N.register('de', {
         'Skip step': 'Schritt überspringen',
         'Skip section': 'Abschnitt überspringen',
         'Exit tutorial': 'Tutorial beenden',
+        "Turn Donatella's voice off": 'Donatellas Stimme ausschalten',
+        "Turn Donatella's voice on": 'Donatellas Stimme einschalten',
         'Donatella the lynx coach': 'Luchs-Coach Donatella',
 
         // ---- tutorial: Donatella's quips ----

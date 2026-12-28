@@ -4,6 +4,7 @@
 import { saveState } from './engine.js';
 import { BEGINNER, PARTS } from './parts.js';
 import { avatarEl, QUIPS } from './donatella.js';
+import { hush, say, voiceButton } from './donatella_voice.js';
 
 const TRAINEE_SLOT = 'team_a_chaser_1';
 
@@ -99,6 +100,10 @@ function renderIntroduction() {
         I18N.mark(line, { text });
         bubble.appendChild(line);
     }
+    bubble.appendChild(voiceButton({ withLabel: true }));
+    const greet = () => say((t) => ({ quip: t(QUIPS.meow), text: lines.slice(1).map(({ text }) => t(text)) }), { happy: true });
+    document.addEventListener('language-changed', () => { hush(); greet(); });
+    greet();
     document.getElementById('tutorialIntro').append(avatarEl(), bubble);
 }
 

@@ -133,10 +133,11 @@ const sections = [
                 },
                 hint: { afterMs: 12000, text: 'Click the name field inside your card.' },
                 success: {
-                    text: (ctx) => {
+                    text: ({ t }) => {
                         const player = myPlayer();
-                        const name = player ? I18N.playerName(player.name) : I18N.t('Trainee');
-                        return I18N.t(['{name}, huh? Sounds dangerous. I like it.'], { name });
+                        // Donatella's recordings cannot know the name
+                        const name = player && !t.spoken ? I18N.playerName(player.name) : t('Trainee');
+                        return t(['{name}, huh? Sounds dangerous. I like it.'], { name });
                     },
                 },
             },
