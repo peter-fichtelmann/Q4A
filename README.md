@@ -85,7 +85,7 @@ Press `Ctrl+C` in the terminal where the server is running to stop it.
 | Switch to a computer-controlled teammate, same position | `Q` or `⇆` | `⇆` |
 | Switch to the next position | `E` or `⇅` | `⇅` |
 | Defence tactic of your team: Hoop, Box, High guard | `T`, the mouse wheel or `🛡` | `🛡` |
-| Beaters in the seeker phase: Seeker focus, Seeker in attack, Volleyball focus | `G` or `🚩` | `🚩` |
+| Beaters in the seeker phase: Seeker focus, Seeker in attack, Volleyball focus | `G` or <img src="client/assets/icons/flag_runner.svg" alt="flag runner" width="20"> | <img src="client/assets/icons/flag_runner.svg" alt="flag runner" width="20"> |
 | Ask your computer teammates for a move | `R`, the middle mouse button or `📋`, then `1` to `8` or a click | `📋`, then tap the move |
 | Switch the camera: top-down view, 3D broadcast camera, 3D view through a player's eyes | `V` or `🎥` | `🎥` |
 | Turn the 3D camera | hold the right mouse button and drag, or drag `↻` (click `↻` to reset) | drag `↻` (tap to reset) |
@@ -101,7 +101,7 @@ The keeper announces the defence tactic in a speech bubble when your team starts
 
 While your team attacks, you can ask for a move: shift, crossing, block or drive with the volleyball, or one of the beater tactics. Your teammates then play it even if the situation is not good for it; moves that are impossible right now are grey (e.g. both beaters need a dodgeball for "Ready go"). If you hold the volleyball yourself, a block or crossing is run around you, and shift and drive are not available. `R` and the middle mouse button open the moves at the cursor; while they are open, a player steered with the mouse keeps following it, and a click or tap beside them closes them without a throw.
 
-While the seekers are on pitch, `🚩` tells your beaters whom to help: always the seeker (Seeker focus), the seeker while your team attacks and the hoops while it defends (Seeker in attack), or never the seeker (Volleyball focus). While they help the seeker, the beater moves are not available. Until somebody in your team chooses, the computer decides when the seekers enter. In the tutorial there are tactics in the part about them and in free play.
+While the seekers are on pitch, <img src="client/assets/icons/flag_runner.svg" alt="flag runner" width="20"> tells your beaters whom to help: always the seeker (Seeker focus), the seeker while your team attacks and the hoops while it defends (Seeker in attack), or never the seeker (Volleyball focus). While they help the seeker, the beater moves are not available. Until somebody in your team chooses, the computer decides when the seekers enter. In the tutorial there are tactics in the part about them and in free play.
 
 A throw reaches full strength after 0.35 seconds and then leaves by itself; releasing earlier gives a weaker throw. The ball goes where you aim when it leaves, so you can follow a target while charging.
 
@@ -242,7 +242,7 @@ The message types are listed in the docstrings of the two WebSocket handlers in 
 		- `config.js`, `palette.js`, `viewport.js`, `utils.js` — sizes, colors, canvas size, helpers
 	- `replay/` — the replay room: loading a recording, playing it, timeline with the events
 	- `tutorial/` — client side of the tutorial (Donatella, speech bubbles, steps)
-	- `assets/` — the sounds and the music the game plays
+	- `assets/` — the sounds, the music and the icons the game uses
 	- `vendor/three/` — vendored three.js build
 - `assets/` — original sound recordings
 - `images/` — graphics for this README

@@ -302,10 +302,20 @@ function updateMoves() {
 
 // ---- both ----
 
+/** `glyph`: a character or the path of an SVG file. */
 function makeIcon(id, glyph, title, bottom) {
   const btn = document.createElement('button');
   btn.id = id;
-  btn.textContent = glyph;
+  if (glyph.endsWith('.svg')) {
+    const img = document.createElement('img');
+    img.src = glyph;
+    img.alt = '';
+    img.draggable = false;
+    img.style.cssText = 'width: 26px; height: 26px; pointer-events: none;';
+    btn.appendChild(img);
+  } else {
+    btn.textContent = glyph;
+  }
   I18N.mark(btn, { title, 'aria-label': title });
   btn.style.cssText = buttonStyle(0);
   btn.style.top = 'auto';
@@ -327,7 +337,7 @@ export function ensureTacticsButtons() {
   if (defence.button) return;
   const title = (name) => ICON_TITLES[State.isTouchDevice ? `${name}Touch` : name];
   defence.create({ id: 'tactic', glyph: '🛡', title: title('tactic'), bottom: 12 });
-  seekers.create({ id: 'seekerTactic', glyph: '🚩', title: title('seeker'), bottom: 108 });
+  seekers.create({ id: 'seekerTactic', glyph: '/client/assets/icons/flag_runner.svg', title: title('seeker'), bottom: 108 });
   placeSeekerIcon();
   window.addEventListener('resize', placeSeekerIcon);
 

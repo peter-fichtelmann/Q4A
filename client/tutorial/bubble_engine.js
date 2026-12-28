@@ -54,6 +54,20 @@ function overlapArea(a, b) {
     return (w > 0 && h > 0) ? w * h : 0;
 }
 
+/** Add a line of text. 🚩 in it stands for the icon of the seeker tactics, which is no character (js_game-client/tactics.js). */
+function appendLine(parent, line) {
+    line.split('🚩').forEach((part, index) => {
+        if (index > 0) {
+            const icon = document.createElement('img');
+            icon.className = 'tut-icon';
+            icon.src = '/client/assets/icons/flag_runner.svg';
+            icon.alt = '🚩';
+            parent.appendChild(icon);
+        }
+        parent.appendChild(document.createTextNode(part));
+    });
+}
+
 /**
  * Footer shared by bubbles and hero cards:
  *   [‹‹ prev section] [‹ prev step]  progress  [› skip step] [›› skip section]  … [✕ exit]
@@ -185,7 +199,7 @@ export function showBubble(options) {
         textEl.innerHTML = '';
         (lines || []).forEach((line, index) => {
             if (index > 0) textEl.appendChild(document.createElement('br'));
-            textEl.appendChild(document.createTextNode(line));
+            appendLine(textEl, line);
         });
     }
     applyText(options.text, options.quip);
