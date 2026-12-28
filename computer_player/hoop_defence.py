@@ -11,6 +11,7 @@ from core.game_logic.game_logic import GameLogic
 from computer_player.base_strategy import BaseStrategy, StepContext, TeamRoster
 from computer_player.computer_player_utility.move_around_hoop_blockage import MoveAroundHoopBlockage
 from computer_player.computer_player_utility.computer_player_utility import MoveUtility, BeaterThrowDecider
+from computer_player.skill import DEFAULT_SKILLS, TeamSkill
 
 from core.game_logic.utility_logic import UtilityLogic
 
@@ -38,6 +39,9 @@ class HoopDefenceChaserKeeper(BaseStrategy):
     next hoop, which can swap chasers between hoops when the volleyball moves. With `stable_hoop_assignment`,
     the hoops closest to the volleyball (all if there are enough chasers) are covered by the assignment with
     the smallest sum of squared chaser-hoop distances, so chasers keep their hoops.
+
+    Skill levels: the volleyball is only read through the team's DefenceView, which can be late, and the hoop
+    chasers take the direction to the volleyball wrong by TeamSkill.guard_angle_error (`skills`, per team).
     """
     def __init__(self,
                  logic: GameLogic,
@@ -46,6 +50,7 @@ class HoopDefenceChaserKeeper(BaseStrategy):
                  orient_to_volleyball: bool = False,
                  between_hoops_fraction: Optional[float] = None, # None: always in front of the own hoop
                  stable_hoop_assignment: bool = False,
+                 skills: Optional[Dict[int, TeamSkill]] = None, # per team; None: no handicap
                  logger: Optional[logging.Logger] = None
                  ):
         """Store the hoop blockage helpers and the positioning options."""
@@ -55,16 +60,22 @@ class HoopDefenceChaserKeeper(BaseStrategy):
         self.orient_to_volleyball = orient_to_volleyball
         self.between_hoops_fraction = between_hoops_fraction
         self.stable_hoop_assignment = stable_hoop_assignment
+        self.skills = skills or DEFAULT_SKILLS
 
     def anticipates(self, ctx: StepContext, team: int) -> bool:
         """Whether `team` defends against the anticipated volleyball: `anticipate_volleyball` and the team's skill level."""
         return self.anticipate_volleyball and ctx.anticipates(team)
 
     def reference_position(self, ctx: StepContext, team: int) -> Vector2:
-        """Volleyball position the defence of `team` positions against: where it will be caught if the team anticipates."""
-        if self.anticipates(ctx, team) and ctx.anticipated_volleyball_position is not None:
-            return ctx.anticipated_volleyball_position
-        return self.logic.state.volleyball.position
+        """Volleyball position the defence of `team` positions against, as it sees it: where it will be caught if the team anticipates."""
+        view = ctx.defence_views[team]
+        return view.anticipated_position if self.anticipates(ctx, team) else view.volleyball_position
+
+    def chaser_reference_position(self, ctx: StepContext, team: int) -> Optional[Vector2]:
+        """The `reference_position` argument of `chasers_action`: None if the team sees the volleyball in time but does not anticipate."""
+        if self.anticipates(ctx, team) or ctx.defence_views[team].is_late:
+            return self.reference_position(ctx, team)
+        return None
 
     def __call__(self,
                  ctx: StepContext,
@@ -90,14 +101,14 @@ class HoopDefenceChaserKeeper(BaseStrategy):
             if player.team != team:
                 continue
             if player.role == PlayerRole.KEEPER and player.id in controlled_id_set:
-                self.keeper_action(player, volleyball, closest_hoop, team)
+                self.keeper_action(player, ctx.defence_views[team].volleyball_position, closest_hoop, team)
             elif player.role == PlayerRole.CHASER:
                 # get positions of chasers to hoops
                 if not player.is_knocked_out:
                     for hoop in defence_hoops:
                         chaser_hoop_squared_distances[hoop.id][player.id] = (player.position.x - hoop.position.x) ** 2 + (player.position.y - hoop.position.y) ** 2
         self.chasers_action(sorted_hoop_distances, chaser_hoop_squared_distances, volleyball, ctx.dt, team, controlled_id_set,
-                            reference_position if self.anticipates(ctx, team) else None)
+                            self.chaser_reference_position(ctx, team))
 
     def chasers_action(self, sorted_hoop_distances, chaser_hoop_squared_distances, volleyball: VolleyBall, dt: float, team: int, controlled_id_set: set,
                        reference_position: Optional[Vector2] = None):
@@ -109,7 +120,7 @@ class HoopDefenceChaserKeeper(BaseStrategy):
             chaser_hoop_squared_distances: hoop id -> player id -> squared distance. The box defence passes its hoop
                 defenders, which can include the keeper.
             dt: game seconds per computer player step.
-            reference_position: anticipated volleyball position (None: where the volleyball is one step ahead).
+            reference_position: anticipated or late volleyball position (None: where the volleyball is one step ahead).
         """
         move_around_hoop_blockage = self.move_around_hoop_blockages[team]
         taken_between_pairs = set() # hoop pairs a chaser already stands between, so the next chaser of a pair stays at its hoop
@@ -124,6 +135,13 @@ class HoopDefenceChaserKeeper(BaseStrategy):
                     reference_x, reference_y = reference_position.x, reference_position.y
                 else:
                     reference_x, reference_y = self.logic.basic_logic.get_update_position(volleyball, dt)
+                angle_error = self.skills[team].guard_angle_error(chaser.id)
+                if angle_error:
+                    # around the hoop, so the position stays outside the hoop blockage zone
+                    cos_angle, sin_angle = math.cos(angle_error), math.sin(angle_error)
+                    dx, dy = reference_x - target_hoop.position.x, reference_y - target_hoop.position.y
+                    reference_x = target_hoop.position.x + dx * cos_angle - dy * sin_angle
+                    reference_y = target_hoop.position.y + dx * sin_angle + dy * cos_angle
                 target_position, add_target_x_buffer = self._hoop_position(
                     chaser, target_hoop, reference_x, reference_y, add_hoop_blockage_x, move_around_hoop_blockage, taken_between_pairs)
                 next_direction_to_hoop = Vector2(
@@ -207,33 +225,31 @@ class HoopDefenceChaserKeeper(BaseStrategy):
                 return Vector2(hoop.position.x + ux * exit_distance, hoop.position.y + uy * exit_distance), False
         return Vector2(hoop.position.x + side * add_hoop_blockage_x, hoop.position.y), True
 
-    def _is_volleyball_in_keeper_zone(self, volleyball: VolleyBall, team: int) -> bool:
-        """Return whether the ball is currently on the own side of this team's keeper zone line (behind the hoops included)."""
-        if volleyball is not None:
-            if team == self.logic.state.team_0:
-                return volleyball.position.x < self.logic.state.keeper_zone_x_0
-            else:
-                return volleyball.position.x > self.logic.state.keeper_zone_x_1
+    def _is_volleyball_in_keeper_zone(self, volleyball_position: Vector2, team: int) -> bool:
+        """Return whether `volleyball_position` is on the own side of this team's keeper zone line (behind the hoops included)."""
+        if team == self.logic.state.team_0:
+            return volleyball_position.x < self.logic.state.keeper_zone_x_0
+        return volleyball_position.x > self.logic.state.keeper_zone_x_1
 
-    def keeper_action(self, player: Player, volleyball: VolleyBall, closest_hoop: Hoop, team: int):
+    def keeper_action(self, player: Player, volleyball_position: Vector2, closest_hoop: Hoop, team: int):
         """Move keeper to the ball in-zone, otherwise to where the line from the ball to `closest_hoop` crosses the keeper zone line."""
         # TODO: keeper anticipates next volleyball position by velocitiy
         # if volleyball is in keeper zone, move towards the volleyball, else move towards the crossing point of volleyball-closest hoop and keeper zone line
-        if self._is_volleyball_in_keeper_zone(volleyball, team):
+        if self._is_volleyball_in_keeper_zone(volleyball_position, team):
             # Move towards the volleyball
             direction_to_ball = Vector2(
-                volleyball.position.x - player.position.x,
-                volleyball.position.y - player.position.y
+                volleyball_position.x - player.position.x,
+                volleyball_position.y - player.position.y
             )
             player.direction = direction_to_ball
         else:
             # calculate crossing point of volleyball-closest hoop and keeper zone line
             closest_hoop_volleyball_vector = Vector2(
-                closest_hoop.position.x - volleyball.position.x,
-                closest_hoop.position.y - volleyball.position.y
+                closest_hoop.position.x - volleyball_position.x,
+                closest_hoop.position.y - volleyball_position.y
             )
             crossing_point_x = self.logic.state.keeper_zone_x_0 if team == self.logic.state.team_0 else self.logic.state.keeper_zone_x_1
-            crossing_point_y = volleyball.position.y + ((crossing_point_x - volleyball.position.x) / closest_hoop_volleyball_vector.x) * closest_hoop_volleyball_vector.y
+            crossing_point_y = volleyball_position.y + ((crossing_point_x - volleyball_position.x) / closest_hoop_volleyball_vector.x) * closest_hoop_volleyball_vector.y
             player.direction.x = crossing_point_x - player.position.x
             player.direction.y = crossing_point_y - player.position.y
         # always try to tackle if not throwing, every frame until the next CPU move
@@ -249,6 +265,9 @@ class HoopDefenceBeater(BaseStrategy):
 
     With `anticipate_volleyball`, during a pass the pull to the volleyball goes to where it will be caught.
     With `throw_at_receiver`, the expected receiver of an opponent pass in flight is thrown at like a holder.
+
+    Skill levels: the volleyball is seen through the team's DefenceView. With a late one, a holder or receiver is only
+    thrown at once the view shows it as such.
     """
     def __init__(self,
                  logic: GameLogic,
@@ -290,10 +309,12 @@ class HoopDefenceBeater(BaseStrategy):
         controlled_id_set = set(controlled_ids)
         defence_beaters = [player for player in self.logic.state.players.values() if player.team == team and player.role == PlayerRole.BEATER]
         attack_players = [player for player in self.logic.state.players.values() if player.team != team]
-        volleyball_position = volleyball.position
+        view = ctx.defence_views[team]
         anticipates = ctx.anticipates(team) # skill level
-        if self.anticipate_volleyball and anticipates and ctx.anticipated_volleyball_position is not None:
-            volleyball_position = ctx.anticipated_volleyball_position
+        volleyball_position = view.anticipated_position if self.anticipate_volleyball and anticipates else view.volleyball_position
+        seen_carrier_ids = None # not late: whoever holds or will catch the volleyball now
+        if view.is_late:
+            seen_carrier_ids = (view.holder_id, view.anticipated_carrier_id) if anticipates else (view.holder_id,)
         receiver = None
         if self.throw_at_receiver and anticipates and volleyball.holder_id is None and not volleyball.is_dead and ctx.anticipated_carrier_id is not None:
             receiver = self.logic.state.players[ctx.anticipated_carrier_id]
@@ -303,7 +324,7 @@ class HoopDefenceBeater(BaseStrategy):
             # beater action if beater cpu player and not already assigned to get a dodgeball
             if beater.id in controlled_id_set and beater.id not in assigned_beater_ids:
                 self.beater_move_action(beater, volleyball_position, center_hoop, defence_beaters, attack_players)
-                self.beater_throw_action(beater, volleyball, ctx.rosters[team], receiver)
+                self.beater_throw_action(beater, volleyball, ctx.rosters[team], receiver, seen_carrier_ids)
 
     def beater_move_action(self, beater: Player, volleyball_position: Vector2, center_hoop: Hoop, defence_beaters: List[Player], attack_players: List[Player]):
         """
@@ -363,12 +384,16 @@ class HoopDefenceBeater(BaseStrategy):
         )
         beater.direction = move_vector
 
-    def beater_throw_action(self, beater: Player, volleyball: VolleyBall, roster: TeamRoster, receiver: Optional[Player] = None):
-        """Throw at the volleyball holder (or the expected `receiver` of a pass) when distance-based criteria are satisfied, otherwise look for a cherry pick."""
+    def beater_throw_action(self, beater: Player, volleyball: VolleyBall, roster: TeamRoster, receiver: Optional[Player] = None,
+                            seen_carrier_ids: Optional[Tuple[Optional[str], ...]] = None):
+        """
+        Throw at the volleyball holder (or the expected `receiver` of a pass) when distance-based criteria are satisfied,
+        otherwise look for a cherry pick. With `seen_carrier_ids` (late view) only at a player whose id is one of them.
+        """
         if not beater.has_ball:
             return
         volleyball_holder = self.logic.state.players[volleyball.holder_id] if volleyball.holder_id is not None else receiver
-        if volleyball_holder is not None:
+        if volleyball_holder is not None and (seen_carrier_ids is None or volleyball_holder.id in seen_carrier_ids):
             if self.beater_throw_decider.should_throw_at_volleyball_holder(beater, volleyball_holder):
                 if self.beater_throw_decider.throw_at(self.logic.process_action_logic, beater, volleyball_holder):
                     return

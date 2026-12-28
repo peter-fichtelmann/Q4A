@@ -146,7 +146,7 @@ Computer players decide every `Config.COMPUTER_PLAYER_TICK_RATE` frames (5 by de
 7. Brake chasers and keepers at the pitch boundary, so that they do not carry a live volleyball over the line.
 8. Let players sidestep dodgeballs thrown at them. This comes last and can override every other step.
 
-The skill level of a team adds decision noise and aim errors, and changes how often its players dodge and whether they anticipate passes.
+The skill level of a team adds decision noise and aim errors, and changes how often its players dodge and whether they anticipate passes. Below high, the defence also reacts late to the volleyball, guards the hoops less precisely and misses some tackles and beats.
 
 ### Server endpoints
 

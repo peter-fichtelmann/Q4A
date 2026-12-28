@@ -2,15 +2,16 @@
 The computer player used in games: builds all strategies, moves and shared calculators once and runs
 them in a fixed order every computer player step (`ComputerPlayerOrchestrator.make_move`).
 """
+from collections import deque
 from dataclasses import dataclass
 import logging
 import random
-from typing import Dict, List, Optional, Tuple
+from typing import Deque, Dict, List, Optional, Tuple
 
 from core.entities import PlayerRole, Vector2
 from core.game_logic.game_logic import GameLogic
 from computer_player.computer_player import ComputerPlayer
-from computer_player.base_strategy import BaseStrategy, PossessionEvents, StepContext, TeamRoster
+from computer_player.base_strategy import BaseStrategy, DefenceView, PossessionEvents, StepContext, TeamRoster
 from computer_player.diamond_attack import DiamondAttackBeater, DiamondAttackChaserKeeper
 from computer_player.hoop_defence import HoopDefenceBeater, HoopDefenceChaserKeeper
 from computer_player.box_defence import BoxDefenceChaserKeeper
@@ -72,7 +73,8 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
 
     Skill levels: each team has a TeamSkill (`skills`, from `skill_levels` and `skill_kwargs`) that the deciding
     components look up by the team of the acting player: decision noise, reaction time, dodge probability,
-    aim error and anticipation. The volleyball possession (which team attacks) is shared by both teams and
+    aim error, anticipation, and in defence the late view of the volleyball (`_defence_view`), missed tackles and
+    beats and imprecise hoop guarding. The volleyball possession (which team attacks) is shared by both teams and
     never gets noise. `set_skill` changes a team's level during the game.
     """
     MOVE_CLASSES: Dict[str, type] = {
@@ -187,7 +189,7 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
             self.logic, beater_throw_decider, logger=self.logger, **diamond_attack_kwargs.get('beater', {})
         )
         self.hoop_defence_chaser_keeper = HoopDefenceChaserKeeper(
-            self.logic, move_around_hoop_blockages, logger=self.logger, **hoop_defence_kwargs.get('chaser_keeper', {})
+            self.logic, move_around_hoop_blockages, skills=self.skills, logger=self.logger, **hoop_defence_kwargs.get('chaser_keeper', {})
         )
         self.hoop_defence_beater = HoopDefenceBeater(
             self.logic, beater_throw_decider, logger=self.logger, **hoop_defence_kwargs.get('beater', {})
@@ -196,7 +198,7 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
         self.diamond_attack_beater.cherry_picker = cherry_picker
         self.hoop_defence_beater.cherry_picker = cherry_picker
         self.box_defence_chaser_keeper = BoxDefenceChaserKeeper(
-            self.logic, move_around_hoop_blockages, logger=self.logger, **box_defence_kwargs.get('chaser_keeper', {})
+            self.logic, move_around_hoop_blockages, skills=self.skills, logger=self.logger, **box_defence_kwargs.get('chaser_keeper', {})
         )
         self.attack_strategies = [self.diamond_attack_chaser_keeper, self.diamond_attack_beater]
         # the chaser/keeper defence strategy is chosen each time a team starts defending
@@ -228,6 +230,9 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
         self.active_moves: List[Move] = []
         self._move_cooldown_until: Dict[Tuple[str, int], float] = {}
 
+        # (game time, volleyball as seen then) of the last steps, oldest first, for the late defence of skill levels
+        self._view_history: Deque[Tuple[float, DefenceView]] = deque()
+
         # possession tracking for events
         self.game_time = 0.0 # accumulated dt of the computer player steps
         self._previous_possession_team: Optional[int] = None # actual possession, not the prediction for a loose volleyball
@@ -252,6 +257,7 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
         # with no attacking team (all chasers/keepers knocked out) team 0 defends
         defence_team = 1 - attack_team if attack_team is not None else 0
         anticipated_position, anticipated_carrier_id = self._anticipate_volleyball(possession)
+        self._record_view(anticipated_position, anticipated_carrier_id)
         ctx = StepContext(
             dt=dt,
             game_time=self.game_time,
@@ -264,6 +270,7 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
             anticipated_volleyball_position=anticipated_position,
             anticipated_carrier_id=anticipated_carrier_id,
             anticipation={team: skill.anticipation for team, skill in self.skills.items()},
+            defence_views={team: self._defence_view(skill.defence_delay) for team, skill in self.skills.items()},
         )
         self._select_defence_strategy(ctx)
         self._profile_call('orchestrator.update_moves', self._update_moves, ctx)
@@ -310,11 +317,12 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
         for team in (0, 1):
             if seeker_focus_ids[team]:
                 self._profile_call('orchestrator.BeaterSeekerFocus', self.beater_seeker_focus, ctx, team, seeker_focus_ids[team], assigned_beater_ids)
-        self._steer_contester(possession, steerable_id_set)
-        self._profile_call('orchestrator.interceptors', self._steer_interceptors, possession, steerable_id_set)
+        self._steer_contester(ctx, steerable_id_set)
+        self._profile_call('orchestrator.interceptors', self._steer_interceptors, ctx, steerable_id_set)
 
         for move in self.active_moves:
             self._profile_call(f'orchestrator.move.{move.name}', move.step, ctx)
+        self._miss_tackles()
         self.seeker_director.update_seeker_direction(dt, self.cpu_seekers)
         self._hold_charging_input()
         self._profile_call('orchestrator.boundary_brake', self._brake_at_boundary, dt)
@@ -342,13 +350,63 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
             return position, carrier_id
         return self.interception_calculator.predict_entity_position(volleyball, catch_time), carrier_id
 
-    def _steer_contester(self, possession: VolleyballPossession, steerable_id_set: set) -> None:
-        """The other team's fastest player races for a loose volleyball it can nearly reach first, overriding its base strategy (not without anticipation, skill level)."""
+    def _record_view(self, anticipated_position: Vector2, anticipated_carrier_id: Optional[str]) -> None:
+        """Append the volleyball of this step to the view history and drop the steps before the longest `defence_delay`."""
+        volleyball = self.logic.state.volleyball
+        self._view_history.append((self.game_time, DefenceView(
+            Vector2(volleyball.position.x, volleyball.position.y), volleyball.holder_id, anticipated_position, anticipated_carrier_id)))
+        oldest_needed = self.game_time - max(skill.defence_delay for skill in self.skills.values())
+        while len(self._view_history) > 1 and self._view_history[1][0] <= oldest_needed:
+            self._view_history.popleft()
+
+    def _defence_view(self, delay: float) -> DefenceView:
+        """
+        The volleyball as it was `delay` game seconds ago (the oldest known one if the history is shorter): positions
+        interpolated between the steps, holder and carrier of the step before that time.
+        """
+        if delay <= 0:
+            return self._view_history[-1][1]
+        seen_time = self.game_time - delay
+        before_time, before = self._view_history[0]
+        after_time, after = before_time, before
+        for after_time, after in self._view_history:
+            if after_time > seen_time:
+                break
+            before_time, before = after_time, after
+        fraction = (seen_time - before_time) / (after_time - before_time) if after_time > before_time else 0.0
+
+        def between(a: Vector2, b: Vector2) -> Vector2:
+            return Vector2(a.x + fraction * (b.x - a.x), a.y + fraction * (b.y - a.y))
+        return DefenceView(between(before.volleyball_position, after.volleyball_position), before.holder_id,
+                           between(before.anticipated_position, after.anticipated_position), before.anticipated_carrier_id, is_late=True)
+
+    def _sees_loose_volleyball(self, ctx: StepContext, team: int) -> bool:
+        """Whether `team` has noticed that nobody holds the loose volleyball: at once without a late view or after its own throw."""
+        view = ctx.defence_views[team]
+        return not view.is_late or view.holder_id is None or self.logic.state.volleyball.possession_team == team
+
+    def _miss_tackles(self) -> None:
+        """CPU chasers/keepers let go of the tackle if their team's skill level lets them miss the volleyball holder."""
+        volleyball = self.logic.state.volleyball
+        if volleyball is None or volleyball.holder_id is None:
+            return
+        holder = self.logic.state.players[volleyball.holder_id]
+        for player in self.cpu_players:
+            if (player.is_holding_tackle and player.team != holder.team and player.role in (PlayerRole.CHASER, PlayerRole.KEEPER)
+                    and not self.skills[player.team].tackles(player.id, holder.id)):
+                player.is_holding_tackle = False
+
+    def _steer_contester(self, ctx: StepContext, steerable_id_set: set) -> None:
+        """
+        The other team's fastest player races for a loose volleyball it can nearly reach first, overriding its base
+        strategy (skill level: not without anticipation, and with a late defence only once it sees the volleyball loose).
+        """
+        possession = ctx.possession
         contester_id = possession.contester_id
         if contester_id is None or contester_id not in steerable_id_set:
             return
         contester = self.logic.state.players[contester_id]
-        if contester.is_knocked_out or not self.skills[contester.team].anticipation:
+        if contester.is_knocked_out or not self.skills[contester.team].anticipation or not self._sees_loose_volleyball(ctx, contester.team):
             return
         aim = possession.contester_intercepting_position
         contester.direction = Vector2(aim.x - contester.position.x, aim.y - contester.position.y)
@@ -405,7 +463,7 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
             if volleyball.holder_id is None or volleyball.holder_id == player.id:
                 self.boundary_brake(player, dt)
 
-    def _steer_interceptors(self, possession: VolleyballPossession, steerable_id_set: set) -> None:
+    def _steer_interceptors(self, ctx: StepContext, steerable_id_set: set) -> None:
         """
         Defenders go for a pass or shot in flight if they can reach it in time.
 
@@ -413,14 +471,17 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
         or when the volleyball passes one of the defending team's hoops (a shot), whichever is first.
         Every steerable chaser/keeper of the defenders that reaches the volleyball at most `intercept_margin` game seconds
         after the deadline runs to its interception point, if its team anticipates (skill level) and
-        after the team's reaction time.
+        after the team's reaction time. A late defence starts once it sees the volleyball loose.
         """
+        possession = ctx.possession
         if self.intercept_margin is None or possession.interception_times is None:
             return
         state = self.logic.state
         volleyball = state.volleyball
         throwing_team = volleyball.possession_team
         if throwing_team is None or volleyball.holder_id is not None or volleyball.is_dead:
+            return
+        if not self._sees_loose_volleyball(ctx, 1 - throwing_team):
             return
         times = possession.interception_times
         # the thrower cannot catch its own throw right away (catch cooldown), so it does not set the deadline

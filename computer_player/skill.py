@@ -12,7 +12,8 @@ from core.entities import Vector2
 LevelSpec = Union[str, Dict] # a level name, or a dict of level fields that replace those of 'high'
 
 # a team without any handicap; the fallback when no levels are configured
-HIGH_LEVEL = {'noise_scale': 0.0, 'dodge_probability': 1.0, 'aim_error_deg': 0.0, 'reaction_time': 0.0, 'anticipation': True}
+HIGH_LEVEL = {'noise_scale': 0.0, 'dodge_probability': 1.0, 'aim_error_deg': 0.0, 'reaction_time': 0.0, 'anticipation': True,
+              'defence_delay': 0.0, 'beat_probability': 1.0, 'tackle_probability': 1.0, 'guard_angle_error_deg': 0.0}
 
 
 class TeamSkill:
@@ -31,6 +32,13 @@ class TeamSkill:
         `dodge_probability`, decided once per player and throw.
     Aim (`aim`): throws are rotated by a normally distributed angle error with `aim_error_deg` standard deviation.
     Anticipation (`anticipation`): whether the team plays against where a pass in flight will be caught.
+    Late defence (`defence_delay`): the defence sees the volleyball where it was this many game seconds ago (DefenceView).
+        Unlike with `reaction_time`, the team does not hesitate, it acts on old information.
+    Beats and tackles (`beats`, `tackles`): a beater throws at a volleyball holder in range with `beat_probability`, a
+        chaser/keeper tackles the holder on contact with `tackle_probability`. One draw per (player, holder) is
+        held for about `chance_hold_time` game seconds, for the same reason as the noise.
+    Hoop guarding (`guard_angle_error`): hoop chasers take the direction from their hoop to the volleyball wrong by a
+        held angle with `guard_angle_error_deg` standard deviation.
 
     With the values of 'high' no random number is drawn and nothing is stored, so the computer player
     behaves exactly as without skill levels. The random numbers come from an own generator per team, seeded
@@ -41,11 +49,13 @@ class TeamSkill:
                  levels: Optional[Dict[str, Dict]] = None, # level name -> level fields
                  decision_noise: Optional[Dict[str, float]] = None, # variable name -> standard deviation at noise_scale 1
                  noise_hold_time: float = 2.0, # game seconds
+                 chance_hold_time: float = 4.5, # game seconds, for `beats` and `tackles`
                  ):
         """Store the level table and the noise whitelist, and set the level."""
         self.levels = levels or {'high': HIGH_LEVEL}
         self.decision_noise = dict(decision_noise or {})
         self.noise_hold_time = noise_hold_time
+        self.chance_hold_time = chance_hold_time
         self.game_time = 0.0
         self._step = 0.0 # game seconds between the last two steps
         self._rng: Optional[random.Random] = None
@@ -54,7 +64,7 @@ class TeamSkill:
     def set_level(self, level: LevelSpec) -> None:
         """
         Set the level: a name of the level table, or a dict of level fields that replace those of 'high'.
-        Drops the held noise, reactions and dodge decisions. Raises a KeyError for an unknown level name and
+        Drops the held noise, chances, reactions and dodge decisions. Raises a KeyError for an unknown level name and
         a ValueError for unknown level fields or noise variables.
         """
         if isinstance(level, str):
@@ -79,6 +89,11 @@ class TeamSkill:
         self.aim_error: float = math.radians(fields['aim_error_deg'])
         self.reaction_time: float = fields['reaction_time']
         self.anticipation: bool = bool(fields['anticipation'])
+        self.defence_delay: float = fields['defence_delay']
+        self.beat_probability: float = fields['beat_probability']
+        self.tackle_probability: float = fields['tackle_probability']
+        self._guard_angle_sigma: float = math.radians(fields['guard_angle_error_deg'])
+        self._held_chances: Dict[Tuple[str, Hashable], Tuple[bool, float]] = {} # (name, key) -> (decision, game time it expires)
         self._held_noise: Dict[Tuple[str, Hashable], Tuple[float, float]] = {} # (variable, key) -> (standard normal draw, game time it expires)
         self._reactions: Dict[Tuple[str, Hashable], Tuple[float, float]] = {} # (name, key) -> (game time the condition became true, game time of the last check)
         self._dodge_decisions: Dict[Tuple[str, str], bool] = {} # (player id, dodgeball id) -> dodge this throw
@@ -89,6 +104,8 @@ class TeamSkill:
         self.game_time = game_time
         if self._held_noise:
             self._held_noise = {key: entry for key, entry in self._held_noise.items() if entry[1] > game_time}
+        if self._held_chances:
+            self._held_chances = {key: entry for key, entry in self._held_chances.items() if entry[1] > game_time}
         if self._reactions:
             oldest_check = game_time - 1.5 * self._step # checked in the previous step
             self._reactions = {key: entry for key, entry in self._reactions.items() if entry[1] >= oldest_check}
@@ -110,13 +127,17 @@ class TeamSkill:
             return 0.0 # no whitelist at all (a component built without skill levels): nothing gets noise
         if sigma == 0:
             return 0.0
+        return sigma * self._held_normal(name, key)
+
+    def _held_normal(self, name: str, key: Hashable) -> float:
+        """Standard normal draw for (`name`, `key`), held for about `noise_hold_time`."""
         held_key = (name, key)
         entry = self._held_noise.get(held_key)
         if entry is None or entry[1] <= self.game_time:
             rng = self._random()
             entry = (rng.gauss(0.0, 1.0), self.game_time + self.noise_hold_time * rng.uniform(0.75, 1.25))
             self._held_noise[held_key] = entry
-        return sigma * entry[0]
+        return entry[0]
 
     def noisy(self, name: str, value: float, key: Hashable) -> float:
         """`value` of the decision variable `name` as the team judges it: plus the held noise for `key`."""
@@ -163,6 +184,36 @@ class TeamSkill:
         """Drop the dodge decisions for dodgeballs that are not flying at the team anymore, so the next throw is decided anew."""
         if self._dodge_decisions:
             self._dodge_decisions = {key: decision for key, decision in self._dodge_decisions.items() if key[1] in flying_dodgeball_ids}
+
+    # ---- defence ----
+
+    def _held_chance(self, name: str, key: Hashable, probability: float) -> bool:
+        """Whether a chance with `probability` comes true for `key`, held for about `chance_hold_time`; no draw at 0 or 1."""
+        if probability >= 1:
+            return True
+        if probability <= 0:
+            return False
+        held_key = (name, key)
+        entry = self._held_chances.get(held_key)
+        if entry is None or entry[1] <= self.game_time:
+            rng = self._random()
+            entry = (rng.random() < probability, self.game_time + self.chance_hold_time * rng.uniform(0.75, 1.25))
+            self._held_chances[held_key] = entry
+        return entry[0]
+
+    def beats(self, beater_id: str, holder_id: str) -> bool:
+        """Whether the beater throws at the volleyball holder in its range."""
+        return self._held_chance('beat', (beater_id, holder_id), self.beat_probability)
+
+    def tackles(self, player_id: str, holder_id: str) -> bool:
+        """Whether the chaser/keeper tackles the volleyball holder on contact."""
+        return self._held_chance('tackle', (player_id, holder_id), self.tackle_probability)
+
+    def guard_angle_error(self, chaser_id: str) -> float:
+        """Radians by which the hoop chaser currently takes the direction from its hoop to the volleyball wrong."""
+        if self._guard_angle_sigma <= 0:
+            return 0.0
+        return self._guard_angle_sigma * self._held_normal('guard_angle', chaser_id)
 
     # ---- aim ----
 

@@ -240,7 +240,8 @@ class BeaterThrowDecider:
 
     Skill levels (`skills`, per team): the distance of the two distance checks gets the decision noise
     'beater_throw_distance', a throw is only started once its check has held for the team's reaction time,
-    and throws at players get the team's aim error.
+    and throws at players get the team's aim error. A volleyball holder in range is only thrown at with the
+    team's beat probability (TeamSkill.beats).
     """
     def __init__(
             self,
@@ -405,10 +406,11 @@ class BeaterThrowDecider:
         return target.id in self.pending_throws
 
     def should_throw_at_volleyball_holder(self, beater: Player, volleyball_holder: Player) -> bool:
-        """Return True when holder is throwable, not already thrown at and inside holder range threshold."""
+        """Return True when holder is throwable, not already thrown at and inside holder range threshold, and the beater takes the chance (skill level)."""
         if volleyball_holder.dodgeball_immunity or self._is_targeted(volleyball_holder):
             return False
-        return self._in_throw_range(beater, volleyball_holder, self.throw_threshold_volleyball_holder, self.squared_throw_threshold_volleyball_holder)
+        return (self._in_throw_range(beater, volleyball_holder, self.throw_threshold_volleyball_holder, self.squared_throw_threshold_volleyball_holder)
+                and self.skills[beater.team].beats(beater.id, volleyball_holder.id))
     
     def should_throw_at_loaded_beater(self, beater: Player, loaded_beater: Player) -> bool:
         """Return True when a loaded opposing beater is not already thrown at and within throw range."""

@@ -180,6 +180,7 @@ class Config:
     COMPUTER_PLAYER_KWARGS = { # constructor arguments of the ComputerPlayerOrchestrator, which passes the nested dicts on to the named classes
         'skill_kwargs': { # TeamSkill: what differs between the skill levels of a team's computer players
             'noise_hold_time': 2.0, # game seconds a decision noise value of one (variable, player, target) is kept before it is redrawn (+-25 %)
+            'chance_hold_time': 4.5, # game seconds the decision to beat / to tackle the volleyball holder (beat_probability, tackle_probability) is kept per (player, holder) before it is redrawn (+-25 %)
             'decision_noise': { # the only variables that get noise: standard deviation at noise_scale 1, in the unit of the variable; used for the decision only, never for aim or motion
                 'shot_time_margin': 0.3, # game seconds, ScoreAttempter: time margin of a shot at a hoop
                 'pass_time_margin': 0.3, # game seconds, PassEvaluator: time margin of a pass
@@ -193,9 +194,16 @@ class Config:
                 # aim_error_deg: standard deviation of the angle error of shots, passes and beats
                 # reaction_time: game seconds a chance to shoot, pass, beat or intercept has to last before it is taken (0 for all levels: every level decides at each computer player step)
                 # anticipation: play against where a pass in flight will be caught (incl. interception runs, contesting a loose volleyball, tackle support)
-                'low': {'noise_scale': 1.2, 'dodge_probability': 0.0, 'aim_error_deg': 6.0, 'reaction_time': 0.0, 'anticipation': False},
-                'medium': {'noise_scale': 0.6, 'dodge_probability': 0.5, 'aim_error_deg': 3.0, 'reaction_time': 0.0, 'anticipation': True},
-                'high': {'noise_scale': 0.0, 'dodge_probability': 1.0, 'aim_error_deg': 0.0, 'reaction_time': 0.0, 'anticipation': True},
+                # defence_delay: game seconds the defence lags behind the volleyball: chasers, keeper and beaters position against where it was, and go for a pass or shot only that much later
+                # beat_probability: share of the chances to throw at the volleyball holder that defending beaters take
+                # tackle_probability: share of the contacts with the volleyball holder that chasers/keepers use to tackle
+                # guard_angle_error_deg: standard deviation of the angle around their hoop by which hoop chasers stand beside the line hoop -> volleyball
+                'low': {'noise_scale': 1.2, 'dodge_probability': 0.0, 'aim_error_deg': 6.0, 'reaction_time': 0.0, 'anticipation': False,
+                        'defence_delay': 1.5, 'beat_probability': 0.4, 'tackle_probability': 0.7, 'guard_angle_error_deg': 20.0},
+                'medium': {'noise_scale': 0.6, 'dodge_probability': 0.5, 'aim_error_deg': 3.0, 'reaction_time': 0.0, 'anticipation': True,
+                           'defence_delay': 0.4, 'beat_probability': 0.9, 'tackle_probability': 0.95, 'guard_angle_error_deg': 6.0},
+                'high': {'noise_scale': 0.0, 'dodge_probability': 1.0, 'aim_error_deg': 0.0, 'reaction_time': 0.0, 'anticipation': True,
+                         'defence_delay': 0.0, 'beat_probability': 1.0, 'tackle_probability': 1.0, 'guard_angle_error_deg': 0.0},
             },
         },
         # 'throwing_probability': 0.3, # for RandomComputerPlayer, probability of throwing each tick

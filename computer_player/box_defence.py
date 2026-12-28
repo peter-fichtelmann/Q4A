@@ -7,6 +7,7 @@ from core.game_logic.game_logic import GameLogic
 from computer_player.base_strategy import StepContext
 from computer_player.hoop_defence import HoopDefenceChaserKeeper
 from computer_player.computer_player_utility.move_around_hoop_blockage import MoveAroundHoopBlockage
+from computer_player.skill import TeamSkill
 
 
 class BoxDefenceChaserKeeper(HoopDefenceChaserKeeper):
@@ -43,7 +44,7 @@ class BoxDefenceChaserKeeper(HoopDefenceChaserKeeper):
     so a pass to the other side never finds both on one side. The presser is chosen as before and stays
     within its own half; the marker marks the opponent closest to the volleyball within its own half.
     `orient_to_volleyball`, `between_hoops_fraction` and `stable_hoop_assignment` position the players
-    defending the hoops, see HoopDefenceChaserKeeper.
+    defending the hoops, see HoopDefenceChaserKeeper (also for the skill levels).
     """
     def __init__(self,
                  logic: GameLogic,
@@ -59,12 +60,13 @@ class BoxDefenceChaserKeeper(HoopDefenceChaserKeeper):
                  between_hoops_fraction: Optional[float] = None,
                  stable_hoop_assignment: bool = False,
                  split_at_centre_y: bool = False,
+                 skills: Optional[Dict[int, TeamSkill]] = None, # per team; None: no handicap
                  logger: Optional[logging.Logger] = None
                  ):
         """Store the hoop blockage helpers and marking parameters."""
         super().__init__(logic, move_around_hoop_blockages, anticipate_volleyball=anticipate_volleyball,
                          orient_to_volleyball=orient_to_volleyball, between_hoops_fraction=between_hoops_fraction,
-                         stable_hoop_assignment=stable_hoop_assignment, logger=logger)
+                         stable_hoop_assignment=stable_hoop_assignment, skills=skills, logger=logger)
         self.assign_by_total_distance = assign_by_total_distance
         self.split_at_centre_y = split_at_centre_y
         self.marking_distance = marking_distance
@@ -131,10 +133,11 @@ class BoxDefenceChaserKeeper(HoopDefenceChaserKeeper):
             for hoop in defence_hoops:
                 hoop_defender_squared_distances[hoop.id][player.id] = (player.position.x - hoop.position.x) ** 2 + (player.position.y - hoop.position.y) ** 2
         self.chasers_action(sorted_hoop_distances, hoop_defender_squared_distances, volleyball, ctx.dt, team, controlled_id_set,
-                            reference_position if self.anticipates(ctx, team) else None)
+                            self.chaser_reference_position(ctx, team))
         center_hoop = defence_hoops[1] if len(defence_hoops) == 3 else defence_hoops[0]
         y_limits = (center_hoop.position.y - self.max_y_offset, center_hoop.position.y + self.max_y_offset)
-        carrier_id = ctx.anticipated_carrier_id if self.anticipates(ctx, team) else volleyball.holder_id
+        view = ctx.defence_views[team]
+        carrier_id = view.anticipated_carrier_id if self.anticipates(ctx, team) else view.holder_id
         split_y = center_hoop.position.y if self.split_at_centre_y and volleyball_in_front else None
         self.press_and_mark_action(pressing_players, reference_position, carrier_id, closest_hoop, team, ctx, controlled_id_set, x_limits, y_limits, split_y)
 

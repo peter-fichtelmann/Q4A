@@ -53,6 +53,16 @@ class PossessionEvents:
 
 
 @dataclass
+class DefenceView:
+    """The volleyball as a defending team sees it: now, or `TeamSkill.defence_delay` game seconds ago (`is_late`)."""
+    volleyball_position: Vector2
+    holder_id: Optional[str] # None: the volleyball is not held
+    anticipated_position: Vector2 # like StepContext.anticipated_volleyball_position
+    anticipated_carrier_id: Optional[str]
+    is_late: bool = False
+
+
+@dataclass
 class StepContext:
     """Everything strategies and moves share during one computer player step."""
     dt: float # game seconds since the previous computer player step
@@ -68,6 +78,7 @@ class StepContext:
     anticipated_carrier_id: Optional[str] = None
     # team -> whether it plays against the anticipated volleyball (skill level); a missing team does
     anticipation: Dict[int, bool] = field(default_factory=dict)
+    defence_views: Dict[int, DefenceView] = field(default_factory=dict) # team -> the volleyball as its defence sees it
 
     def anticipates(self, team: int) -> bool:
         """Whether `team` plays against where a pass in flight will be caught, instead of where the volleyball is."""
