@@ -1,5 +1,5 @@
 // Donatella's voice: recordings of a lynx that speaks (made by tools/donatella_voice.py), with a meow
-// or a trill before the words and purring below and after them; these three are synthesised here.
+// or a trill before the words; these two are synthesised here.
 // What has no recording, like a text that was just changed, is read by a female voice of the browser
 // with a lynx accent ("nyow", "myore").
 //
@@ -28,10 +28,6 @@ const MEOW_SECONDS = 0.75;
 const TRILL_SECONDS = 0.38;
 const MEOW_VOLUME = 0.3;
 const TRILL_VOLUME = 0.22;
-const PURR_VOLUME = 0.08;       // below the words
-const PURR_END_VOLUME = 0.25;    // after the last one
-const PURR_END_SECONDS = 1.3;
-const PURR_HERTZ = 26;
 
 // How a language is pronounced: `glide` follows an n or m at the beginning of a word ("now" ->
 // "nyow"), `words` are exceptions, `icons` says what the symbols in the texts are called.
@@ -147,10 +143,9 @@ function loadRecording(index) {
     return buffers.get(address);
 }
 
-// ---- meow, trill and purr ----
+// ---- meow and trill ----
 
 let audio = null; // the AudioContext, created with the first sound
-let purring = null; // { gain, stop(seconds) }
 
 function masterVolume() {
     let stored = NaN;
@@ -239,54 +234,6 @@ export function trill(ctx, out, start) {
     });
 }
 
-/** Purring from `start` on: noise in pulses, breathing in and out. Returns { gain, stop(at) }. */
-export function purr(ctx, out, start) {
-    const seconds = 2;
-    const buffer = ctx.createBuffer(1, seconds * ctx.sampleRate, ctx.sampleRate);
-    const samples = buffer.getChannelData(0);
-    for (let i = 0; i < samples.length; i++) {
-        // each pulse of the throat rings out quickly
-        const phase = (i / ctx.sampleRate * PURR_HERTZ) % 1;
-        samples[i] = (Math.random() * 2 - 1) * Math.exp(-6 * phase);
-    }
-    const noise = ctx.createBufferSource();
-    noise.buffer = buffer;
-    noise.loop = true;
-    const throat = ctx.createBiquadFilter(); // high enough for the speakers of a laptop
-    throat.type = 'bandpass';
-    throat.frequency.value = 260;
-    throat.Q.value = 0.7;
-    const breath = ctx.createGain();
-    breath.gain.value = 5; // little is left behind the filter
-    const breathing = ctx.createOscillator();
-    breathing.frequency.value = 0.8;
-    const depth = ctx.createGain();
-    depth.gain.value = 1.2;
-    breathing.connect(depth).connect(breath.gain);
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0, start);
-    noise.connect(throat).connect(breath).connect(gain).connect(out);
-    noise.start(start);
-    breathing.start(start);
-    return { gain, stop(at) { noise.stop(at); breathing.stop(at); } };
-}
-
-/** Bring the purring to `volume` within `seconds`; it starts and ends as needed. */
-function purrAt(volume, seconds) {
-    const ctx = audio;
-    if (!ctx || (!purring && volume === 0)) return;
-    const now = ctx.currentTime;
-    if (!purring) purring = purr(ctx, ctx.destination, now);
-    const { gain } = purring.gain;
-    gain.cancelScheduledValues(now);
-    gain.setValueAtTime(gain.value, now);
-    gain.linearRampToValueAtTime(volume * masterVolume(), now + seconds);
-    if (volume === 0) {
-        purring.stop(now + seconds);
-        purring = null;
-    }
-}
-
 let opening = null; // gain of the meow or trill that is playing
 
 /** Meow or trill. Returns its length in seconds. */
@@ -312,7 +259,6 @@ function silence() {
     session += 1;
     wantsGesture = false;
     if (opening) { opening.disconnect(); opening = null; }
-    purrAt(0, 0.15);
     stopRecording();
     const synthesis = window.speechSynthesis;
     // A referee call waiting behind the phrase would be cancelled as well: then the phrase may end.
@@ -364,7 +310,6 @@ function begin(mine, recordings) {
         .flatMap(phrasesOf);
     speech.next = 0;
     speech.attempts = 0;
-    purrAt(PURR_VOLUME, 0.5);
     speakNext(mine);
 }
 
@@ -374,14 +319,10 @@ function isSomebodySpeaking() {
     return Boolean(synthesis && (synthesis.speaking || synthesis.pending));
 }
 
-/** Speak the next phrase once nobody else is speaking; purr after the last one. */
+/** Speak the next phrase once nobody else is speaking. */
 async function speakNext(mine) {
     if (mine !== session) return;
-    if (speech.next >= speech.phrases.length) {
-        purrAt(PURR_END_VOLUME, 0.3);
-        setTimeout(() => { if (mine === session) purrAt(0, 0.6); }, PURR_END_SECONDS * 1000);
-        return;
-    }
+    if (speech.next >= speech.phrases.length) return;
     const buffer = await loadRecording(speech.next);
     if (mine !== session) return;
     if (isSomebodySpeaking()) {
@@ -493,11 +434,7 @@ export function sayHint(build) {
     const { language } = donatella;
     const wasFinished = speech.next >= speech.phrases.length;
     speech.phrases.push(...phrasesOf(joined(build(translator(language)))));
-    if (wasFinished && isOn && !muted) {
-        session += 1; // the end of the purring is off
-        purrAt(PURR_VOLUME, 0.3);
-        speakNext(session);
-    }
+    if (wasFinished && isOn && !muted) speakNext(session);
 }
 
 /** The bubble is closed. */

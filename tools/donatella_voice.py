@@ -5,7 +5,7 @@ A text-to-speech voice reads every phrase of the tutorial, and is then turned in
     accent    "now" -> "nyow", "loud" -> "lyoud": a y after n and m at the start of a word and before "ow"
     pitch     high, with wide swings; stressed vowels rise and fall like a small meow, and the last
               one of a phrase is drawn out into a long one
-    throat    resonances of a smaller head, every r rolls like a purr, a light growl everywhere
+    head      resonances of a smaller head
 Run it after changing or translating a text of the tutorial: only new phrases are spoken, and
 recordings nobody needs anymore are deleted. Phrases without a recording are spoken by a voice of
 the browser instead (client/tutorial/donatella_voice.js).
@@ -55,13 +55,8 @@ SOUND = {
 SWING = 1.5              # how much wider than the original the pitch moves
 SPEED = 1.12             # length of the phonemes
 LAST_STRETCH = 2.0       # the last stressed vowel gets this much longer
-ROLL_STRETCH = 1.5       # of an r
-PURR_HERTZ = 27.0
-ROLL_DEPTH = 0.75
-GROWL_DEPTH = 0.16
 
 VOWELS = set("aeiouyæøœɐɑɒɔəɘɚɛɜɝɤɨɪɯɵʉʊʌʏ")
-RS = set("rɹɾʁʀɚɝ")
 STRESS = set("ˈˌ")
 
 
@@ -193,7 +188,6 @@ def lynx(audio: np.ndarray, rate: int, timing, question: bool, language: str) ->
     frames = len(f0)
     stretch = np.ones(frames)
     meow = np.zeros(frames)
-    roll = np.zeros(frames)
     vowels = [i for i, (phoneme, *_) in enumerate(timing) if phoneme in VOWELS]
     vowels = [i for i in vowels if timing[i][1]] or vowels
     for i, (phoneme, stressed, start, end) in enumerate(timing):
@@ -201,9 +195,6 @@ def lynx(audio: np.ndarray, rate: int, timing, question: bool, language: str) ->
         if b <= a:
             continue
         way = np.linspace(0, 1, b - a)
-        if phoneme in RS:
-            stretch[a:b] = ROLL_STRETCH
-            roll[a:b] = 1
         if vowels and i == vowels[-1]:
             stretch[a:b] = LAST_STRETCH
             # up fast and far down again; a question stays up
@@ -214,7 +205,6 @@ def lynx(audio: np.ndarray, rate: int, timing, question: bool, language: str) ->
             meow[a:b] = sound["stress_meow"] * np.sin(np.pi * way)
     stretch = gaussian_filter1d(stretch, 3)
     meow = gaussian_filter1d(meow, 3)
-    roll = gaussian_filter1d(roll, 2)
 
     voiced = f0 > 0
     if voiced.any():
@@ -234,15 +224,10 @@ def lynx(audio: np.ndarray, rate: int, timing, question: bool, language: str) ->
     result = pyworld.synthesize(np.ascontiguousarray(f0[nearest]), np.ascontiguousarray(envelope[nearest]),
                                 np.ascontiguousarray(noisiness[nearest]), rate, FRAME_MS)
 
-    seconds = np.arange(len(result)) / rate
-    depth = GROWL_DEPTH + (ROLL_DEPTH - GROWL_DEPTH) * np.interp(seconds * 1000 / FRAME_MS, np.arange(len(nearest)), roll[nearest])
-    pulse = 0.5 + 0.5 * np.cos(2 * np.pi * PURR_HERTZ * seconds)
-    result *= 1 - depth * pulse
-
     loud = np.flatnonzero(np.abs(result) > 0.01 * np.abs(result).max())
     result = result[max(0, loud[0] - rate // 50):loud[-1] + rate // 12]
     level = np.sqrt(np.mean(result ** 2))
-    return np.tanh(result * 0.14 / level)
+    return result * min(0.14 / level, 0.95 / np.abs(result).max())  # equally loud, but never clipped
 
 
 _voice = None

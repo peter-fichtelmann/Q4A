@@ -68,7 +68,7 @@ You should see output indicating the server is running. The game will be availab
 1. Open your web browser
 2. Go to `http://localhost:8000`
 3. Create a room, drag your player to a team and position in the room lobby, and start the game! Choose your starting position on the sideline and confirm that you are ready. Others join with your room ID; the computer plays the free positions.
-4. New to quadball? Click **Play the Tutorial** in the main lobby and pick the beginner tutorial (game room, controls, start of the game, rules), the advanced tutorial (special rules, tactics and moves) or a single part — Donatella will guide you through it step by step. Afterwards you can go on in free play or return to the tutorial room. Donatella also speaks, with a lynx accent, meows and purrs; `🔊` in the speech bubbles turns the voice off.
+4. New to quadball? Click **Play the Tutorial** in the main lobby and pick the beginner tutorial (game room, controls, start of the game, rules), the advanced tutorial (special rules, tactics and moves) or a single part — Donatella will guide you through it step by step. Afterwards you can go on in free play or return to the tutorial room. Donatella also speaks, with a lynx accent and meows; `🔊` in the speech bubbles turns the voice off.
 
 ### Stopping the Server
 Press `Ctrl+C` in the terminal where the server is running to stop it.
