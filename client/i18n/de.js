@@ -305,7 +305,7 @@ window.I18N.register('de', {
         'Defence tactic': 'Verteidigungstaktik',
         'Defence tactic (T or mouse wheel)': 'Verteidigungstaktik (T oder Mausrad)',
         'Ask for a move': 'Spielzug anfordern',
-        'Ask for a move (R)': 'Spielzug anfordern (R)',
+        'Ask for a move (R or middle mouse button)': 'Spielzug anfordern (R oder mittlere Maustaste)',
         'Next: {tactic}': 'Als Nächstes: {tactic}',
         '{tactic} (auto)': '{tactic} (auto)',
         'Auto': 'Auto',

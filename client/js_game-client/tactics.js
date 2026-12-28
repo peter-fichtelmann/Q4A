@@ -2,8 +2,10 @@
 //
 // Defence tactic (lower icon): tap, click, T or the mouse wheel goes through Auto, Hoop and Box. The
 // chip beside the icon shows the tactic for a moment when it is announced or changed. While the team
-// attacks, the choice is for its next defence.
-// Moves (upper icon, R): the attack moves the computer teammates can be asked for, grey when impossible right now.
+// attacks, the choice is for its next defence and the chip only answers the player's own steps.
+// Moves (upper icon, R, middle mouse button): the attack moves the computer teammates can be asked for, grey when
+// impossible right now. R and the middle button open them around the cursor. While they are open the mouse does
+// not steer (input.js) and a click or tap beside them only closes them, so a player with a ball does not lose it.
 //
 // The server sends `tactics` only to the team itself, and `defence_call` (drawn as a speech bubble above
 // the keeper) only to the defending team and the spectators.
@@ -34,7 +36,7 @@ const MOVE_NAMES = {
 const ICON_TITLES = {
   tactic: 'Defence tactic (T or mouse wheel)',
   tacticTouch: 'Defence tactic',
-  moves: 'Ask for a move (R)',
+  moves: 'Ask for a move (R or middle mouse button)',
   movesTouch: 'Ask for a move',
 };
 
@@ -45,6 +47,9 @@ const ANSWER_MS = 1500;      // the server's answer to a choice should be here b
 const WHEEL_STEP_MS = 250;
 const GOLD = '#ffd740';
 const PLAIN = 'rgba(255,255,255,0.3)';
+const MENU_RIGHT = '62px';   // of the moves beside their icon
+const MENU_BOTTOM = 'calc(60px + env(safe-area-inset-bottom, 0px))';
+const MENU_EDGE = 8;         // px, least distance of the moves to the window edge
 
 let tacticButton = null;
 let chip = null;
@@ -52,6 +57,7 @@ let movesButton = null;
 let movesMenu = null;
 let moveButtons = {};
 let chipTimer = null;
+let isChipOwnStep = false; // shown because this player changed the tactic
 let sendTimer = null;
 let answerTimer = null;
 let lastWheelMs = 0;
@@ -81,14 +87,21 @@ function chipText() {
   return pending || !tactic ? t('Auto') : t('{tactic} (auto)', { tactic: t(TACTIC_NAMES[tactic]) });
 }
 
-/** Show the chip for a moment. */
-function showChip() {
-  if (!chip || !hasTactics()) return;
+function hideChip() {
+  clearTimeout(chipTimer);
+  chip.style.opacity = '0';
+  chip.style.pointerEvents = 'none';
+}
+
+/** Show the chip for a moment; outside of the defence only after a step of this player (`isOwnStep`). */
+function showChip(isOwnStep = false) {
+  if (!chip || !hasTactics() || (!isOwnStep && State.tactics.phase !== 'defence')) return;
+  isChipOwnStep = isOwnStep;
   chip.textContent = chipText();
   chip.style.opacity = '1';
   chip.style.pointerEvents = 'auto';
   clearTimeout(chipTimer);
-  chipTimer = setTimeout(() => { chip.style.opacity = '0'; chip.style.pointerEvents = 'none'; }, SHOW_MS);
+  chipTimer = setTimeout(hideChip, SHOW_MS);
 }
 
 /** Go to the next (or previous) choice. The server hears of the one the player stops at. */
@@ -97,7 +110,7 @@ export function stepTactic(step = 1) {
   const current = CHOICES.indexOf(pending ? pending.choice : State.tactics.choice);
   const choice = CHOICES[(current + step + CHOICES.length) % CHOICES.length];
   pending = { choice };
-  showChip();
+  showChip(true);
   clearTimeout(sendTimer);
   clearTimeout(answerTimer);
   sendTimer = setTimeout(() => {
@@ -122,7 +135,8 @@ function onWheel(e) {
 
 // ---- moves ----
 
-function isMenuOpen() {
+/** Whether the moves are open. */
+export function isMenuOpen() {
   return Boolean(movesMenu) && movesMenu.style.display !== 'none';
 }
 
@@ -130,13 +144,48 @@ function closeMenu() {
   if (movesMenu) movesMenu.style.display = 'none';
 }
 
+/** Put the moves around the cursor, or beside their icon. */
+function placeMenu(isAtCursor) {
+  if (!isAtCursor || State.isTouchDevice || State.usesGamepad || !State.mousePos) {
+    Object.assign(movesMenu.style, { left: 'auto', top: 'auto', right: MENU_RIGHT, bottom: MENU_BOTTOM });
+    return;
+  }
+  const canvasBox = State.canvas.getBoundingClientRect();
+  const { offsetWidth: width, offsetHeight: height } = movesMenu;
+  const clamp = (value, max) => Math.round(Math.max(MENU_EDGE, Math.min(value, max - MENU_EDGE)));
+  const left = clamp(canvasBox.left + State.mousePos.x - width / 2, window.innerWidth - width);
+  const top = clamp(canvasBox.top + State.mousePos.y - height / 2, window.innerHeight - height);
+  Object.assign(movesMenu.style, { left: `${left}px`, top: `${top}px`, right: 'auto', bottom: 'auto' });
+}
+
 /** Open or close the moves; there are none to open while the team defends. */
-export function toggleMoves() {
+export function toggleMoves(isAtCursor = false) {
   if (isMenuOpen()) { closeMenu(); return; }
   if (!hasTactics() || State.paused || Object.keys(State.tactics.moves).length === 0) return;
   buildMoveButtons();
   updateMoves();
   movesMenu.style.display = 'grid';
+  placeMenu(isAtCursor);
+}
+
+/** The middle mouse button opens or closes the moves at the cursor; a left click beside open moves only closes them. */
+function onMouseDown(e) {
+  const isOverPitch = State.canvas.parentElement.contains(e.target);
+  if (e.button === 1 && (isOverPitch || movesMenu.contains(e.target))) {
+    e.preventDefault(); // no autoscroll
+    toggleMoves(true);
+  } else if (e.button === 0 && isMenuOpen() && !movesMenu.contains(e.target) && e.target !== movesButton) {
+    closeMenu();
+    if (isOverPitch) { e.preventDefault(); e.stopPropagation(); } // no throw
+  }
+}
+
+/** A tap beside open moves only closes them; on the joystick's side it steers as well. */
+function onTouchStart(e) {
+  if (!isMenuOpen() || movesMenu.contains(e.target) || e.target === movesButton) return;
+  closeMenu();
+  const x = e.changedTouches[0].clientX - State.canvas.getBoundingClientRect().left;
+  if (e.target === State.canvas && x > State.canvas.clientWidth / 3) e.stopPropagation(); // no throw
 }
 
 function requestMove(name) {
@@ -200,7 +249,7 @@ export function ensureTacticsButtons() {
   if (tacticButton) return;
   tacticButton = makeIcon('tacticButton', '🛡', State.isTouchDevice ? ICON_TITLES.tacticTouch : ICON_TITLES.tactic, 12);
   onActivate(tacticButton, () => { tacticButton.blur(); stepTactic(); });
-  tacticButton.addEventListener('mouseenter', showChip);
+  tacticButton.addEventListener('mouseenter', () => showChip());
 
   chip = document.createElement('button');
   chip.id = 'tacticChip';
@@ -216,13 +265,13 @@ export function ensureTacticsButtons() {
   onActivate(movesButton, () => { movesButton.blur(); toggleMoves(); });
   movesMenu = document.createElement('div');
   movesMenu.id = 'movesMenu';
-  movesMenu.style.cssText = 'position: fixed; right: 62px; bottom: calc(60px + env(safe-area-inset-bottom, 0px)); z-index: 1001; '
+  movesMenu.style.cssText = 'position: fixed; z-index: 1001; '
     + 'display: none; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; width: min(440px, calc(66vw - 70px));';
   document.body.appendChild(movesMenu);
 
-  document.addEventListener('pointerdown', (e) => {
-    if (isMenuOpen() && !movesMenu.contains(e.target) && e.target !== movesButton) closeMenu();
-  }, true);
+  // capturing: before the listeners of main.js that throw
+  document.addEventListener('mousedown', onMouseDown, true);
+  document.addEventListener('touchstart', onTouchStart, true);
   window.addEventListener('wheel', onWheel, { passive: true });
 }
 
@@ -234,7 +283,7 @@ export function updateTacticsButtons() {
   const display = (element, on) => { const value = on ? 'flex' : 'none'; if (element.style.display !== value) element.style.display = value; };
   display(tacticButton, visible);
   display(movesButton, hasMoves);
-  if (!visible) { chip.style.opacity = '0'; chip.style.pointerEvents = 'none'; }
+  if (!visible) hideChip();
   if (!hasMoves) closeMenu();
 }
 
@@ -247,6 +296,7 @@ export function handleTactics(message) {
   updateTacticsButtons();
   if (!hasTactics()) return;
   chip.textContent = chipText();
+  if (message.phase !== 'defence' && !isChipOwnStep) hideChip();
   // a teammate changed it
   if (before && before.team === message.team && before.choice !== message.choice) showChip();
   movesButton.style.borderColor = message.requested ? GOLD : PLAIN;

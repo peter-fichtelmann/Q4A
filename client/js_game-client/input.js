@@ -4,12 +4,15 @@
 import { State } from './state.js';
 import { sendPlayerInput, sendThrowStart, sendThrowEnd } from './network.js';
 import { canClaim, sendClaim } from './claim.js';
-import { stepTactic, toggleMoves, chooseMove } from './tactics.js';
+import { stepTactic, toggleMoves, chooseMove, isMenuOpen } from './tactics.js';
 import { isChoosingPosition } from './startup.js';
 import { readGamepad } from './gamepad.js';
 import { screenToWorld, screenToPitchDirection, mouseEffort } from './view.js';
 
 const MAX_MOUSE_DISTANCE = 1000; // m
+
+// The last direction the mouse gave, kept while the moves are open (tactics.js).
+let mouseDirection = null;
 
 // KeyboardEvent.key -> held down right now.
 export const keys = {};
@@ -30,7 +33,7 @@ export function onKeyDown(e) {
   if (e.key === 'c' || e.key === 'C') { e.preventDefault(); if (canClaim()) sendClaim(); }
   if (e.key === 'v' || e.key === 'V') { e.preventDefault(); if (!e.repeat) document.dispatchEvent(new CustomEvent('view-toggle')); }
   if (e.key === 't' || e.key === 'T') { e.preventDefault(); if (!e.repeat) stepTactic(); }
-  if ((e.key === 'r' || e.key === 'R') && !e.ctrlKey && !e.metaKey && !e.repeat) toggleMoves();
+  if ((e.key === 'r' || e.key === 'R') && !e.ctrlKey && !e.metaKey && !e.repeat) toggleMoves(true);
   if (e.key >= '1' && e.key <= '8' && chooseMove(Number(e.key))) e.preventDefault();
 }
 
@@ -62,6 +65,7 @@ function updateGamepad() {
  * Send the movement direction (called every 50 ms, see main.js). Keys go before a
  * gamepad, the gamepad before the joystick, the joystick before the mouse; nothing is sent when none of them gives a direction.
  * Keys and joystick steer relative to the screen, the mouse toward the spot under the cursor.
+ * While the moves of tactics.js are open, the cursor picks one of them and the mouse direction stays as it was.
  * Also stored as the steered player's `direction`, for the aim line and the 3D figure.
  */
 export function update() {
@@ -88,6 +92,9 @@ export function update() {
       sendPlayerInput(dirX, dirY);
       actualDirX = dirX; actualDirY = dirY;
     }
+  } else if (dirX === 0 && dirY === 0 && !State.isTouchDevice && mouseDirection && isMenuOpen()) {
+    ({ x: actualDirX, y: actualDirY } = mouseDirection);
+    sendPlayerInput(actualDirX, actualDirY);
   } else if (dirX === 0 && dirY === 0 && !State.isTouchDevice && State.mousePos && State.gameState && State.localPlayerId && State.gameState.players && State.gameState.players[State.localPlayerId]) {
     try {
       // The spot on the pitch under the cursor, in whichever view is on screen. While the right
@@ -121,6 +128,7 @@ export function update() {
       const tooFar = Math.hypot(dx, dy) / MAX_MOUSE_DISTANCE;
       if (tooFar > 1) { dx /= tooFar; dy /= tooFar; }
       sendPlayerInput(dx, dy);
+      mouseDirection = { x: dx, y: dy };
       actualDirX = dx; actualDirY = dy;
     } catch (err) { if (State.debug.enabled) console.warn('mouse input compute error', err); }
   } else if (dirX !== 0 || dirY !== 0) {
