@@ -7,6 +7,8 @@ import { screenTooSmallRatio } from './utils.js';
 
 const BROADCAST_MIN_ASPECT = 4 / 3;
 const BROADCAST_MAX_ASPECT = 21 / 9;
+// Free space (px) on every side of the top-down pitch for the mouse, to aim from beyond the boundary lines.
+const MOUSE_MARGIN = 30;
 
 /**
  * Fit the canvases into the window (Config.CANVAS_WIDTH / CANVAS_HEIGHT) and decide whether
@@ -28,8 +30,10 @@ export function resizeCanvasToFit() {
     State.viewport.worldHeight = 16.5;
   }
 
-  const maxWidth = window.innerWidth;
-  const maxHeight = window.innerHeight - State.bottomInset;
+  // Not in the replay room, where nobody is steered, nor in the 3D views, which show the grass beyond the lines.
+  const margin = State.isTouchDevice || State.playback || State.view.mode !== 'topdown' ? 0 : MOUSE_MARGIN;
+  const maxWidth = window.innerWidth - 2 * margin;
+  const maxHeight = window.innerHeight - State.bottomInset - 2 * margin;
   let targetRatio = State.viewport.enabled
     ? State.viewport.worldWidth / State.viewport.worldHeight
     : (Config.PITCH_WIDTH > 0 ? (Config.PITCH_LENGTH / Config.PITCH_WIDTH) : (60 / 33));
