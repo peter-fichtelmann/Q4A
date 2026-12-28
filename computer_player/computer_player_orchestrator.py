@@ -6,7 +6,7 @@ from collections import deque
 from dataclasses import dataclass
 import logging
 import random
-from typing import Deque, Dict, List, Optional, Tuple
+from typing import Deque, Dict, List, Optional, Set, Tuple
 
 from core.entities import PlayerRole, Vector2
 from core.game_logic.game_logic import GameLogic
@@ -15,6 +15,7 @@ from computer_player.base_strategy import BaseStrategy, DefenceView, PossessionE
 from computer_player.diamond_attack import DiamondAttackBeater, DiamondAttackChaserKeeper
 from computer_player.hoop_defence import HoopDefenceBeater, HoopDefenceChaserKeeper
 from computer_player.box_defence import BoxDefenceChaserKeeper
+from computer_player.high_guard import HighGuardBeater, HighGuardChaserKeeper, HighGuardConditions
 from computer_player.dodgeball_assigner import DodgeballAssigner
 from computer_player.dodgeball_pass_fetch import DodgeballPassFetch
 from computer_player.seeker_director import SeekerDirector
@@ -56,7 +57,7 @@ class DefenceCall:
     """The defence tactic last announced to the defending team."""
     number: int # counts the announcements
     team: int
-    tactic: str # one of DEFENCE_TACTICS
+    tactic: str # one of DEFENCE_TACTICS, or HIGH_GUARD
 
 
 @dataclass
@@ -77,6 +78,7 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
         3. for all CPU players that no move controls: lets a loaded beater pass to its unloaded teammate (or
            back to the own hoops) and fetch a free dodgeball (DodgeballPassFetch, also from beater tactics before
            their throw), sends beaters to free dodgeballs (DodgeballAssigner),
+           starts or ends the high guard of the defence (`_update_high_guard`),
            runs the base strategies (chasers+keeper and beaters, for defence and attack; BeaterSeekerFocus for the
            beaters with a seeker focus), and sends the contester of a loose volleyball and the defenders that can
            intercept a pass or shot after it,
@@ -94,7 +96,7 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
 
     Humans: `set_defence_tactic` replaces the draw between hoop and box defence by a team's own choice, and
     `request_move` starts an attack move as soon as it is possible at all, without its chance, cooldown and most
-    of its start conditions. `defence_call` and `tactics_state` tell what to show to the humans of a team.
+    of its start conditions. The computer only plays the high guard for a team without such a choice. `defence_call` and `tactics_state` tell what to show to the humans of a team.
     """
     MOVE_CLASSES: Dict[str, type] = {
         VolleyballShift.name: VolleyballShift,
@@ -110,7 +112,8 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
         BeaterUnloadedAttack.name: BeaterUnloadedAttack,
     }
 
-    DEFENCE_TACTICS = ('hoop', 'box')
+    DEFENCE_TACTICS = ('hoop', 'box') # those humans can choose
+    HIGH_GUARD = 'high_guard'
     # Moves humans can request, in the order they are offered; only those in the config's `moves`
     REQUESTABLE_MOVES = (
         VolleyballShiftDrive.name, VolleyballCrossingDrive.name, VolleyballBlockDrive.name, VolleyballDrive.name,
@@ -125,6 +128,8 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
                  hoop_defence_kwargs: Optional[Dict] = None, # 'chaser_keeper' and 'beater' (whose weights have no defaults)
                  box_defence_kwargs: Optional[Dict] = None, # 'chaser_keeper'
                  box_defence_probability: float = 0.5, # chance of the box instead of the hoop defence each time a team starts defending
+                 high_guard_probability: float = 0.0, # chance that a team may play the high guard in a defence, drawn each time it starts defending
+                 high_guard_kwargs: Optional[Dict] = None, # 'conditions', 'chaser_keeper' and 'beater' (its other parameters are those of hoop_defence_kwargs)
                  scoring_kwargs: Optional[Dict] = None,
                  passing_kwargs: Optional[Dict] = None,
                  possession_kwargs: Optional[Dict] = None,
@@ -227,6 +232,18 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
         self.box_defence_chaser_keeper = BoxDefenceChaserKeeper(
             self.logic, move_around_hoop_blockages, skills=self.skills, logger=self.logger, **box_defence_kwargs.get('chaser_keeper', {})
         )
+        high_guard_kwargs = high_guard_kwargs or {}
+        self.high_guard_chaser_keeper = HighGuardChaserKeeper(
+            self.logic, move_around_hoop_blockages, skills=self.skills, logger=self.logger, **high_guard_kwargs.get('chaser_keeper', {})
+        )
+        self.high_guard_beater = None if high_guard_probability <= 0 else HighGuardBeater(
+            self.logic, beater_throw_decider, self.skills, logger=self.logger,
+            **hoop_defence_kwargs.get('beater', {}), **high_guard_kwargs.get('beater', {})
+        )
+        self.high_guard_conditions = HighGuardConditions(self.logic, beater_throw_decider, **high_guard_kwargs.get('conditions', {}))
+        self.high_guard_probability = high_guard_probability
+        self.high_guard_allowed: Dict[int, bool] = {0: False, 1: False} # drawn for the current defence of the team
+        self.high_guard_teams: Set[int] = set() # teams whose high guard is active
         self.attack_strategies = [self.diamond_attack_chaser_keeper, self.diamond_attack_beater]
         # the chaser/keeper defence strategy is chosen each time a team starts defending
         self.box_defence_probability = box_defence_probability
@@ -286,11 +303,14 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
         if tactic is not None and tactic not in self.DEFENCE_TACTICS:
             return False
         self.defence_choices[team] = tactic
+        if tactic is not None:
+            self.high_guard_allowed[team] = False
+            self.high_guard_teams.discard(team)
         if tactic is not None and self._defence_tactic(team) not in (None, tactic):
             strategy = self._defence_strategy(tactic)
             strategy.reset(team)
             self.defence_chaser_keeper_strategies[team] = strategy
-            self._update_defence_call()
+        self._update_defence_call()
         return True
 
     def request_move(self, team: int, move_name: str) -> bool:
@@ -337,6 +357,8 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
 
     def _defence_tactic(self, team: int) -> Optional[str]:
         """The tactic `team` plays, or played last, None if it has not defended yet."""
+        if team in self.high_guard_teams:
+            return self.HIGH_GUARD
         strategy = self.defence_chaser_keeper_strategies.get(team)
         if strategy is None:
             return None
@@ -418,8 +440,12 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
         if seeker_focus_ids[0] or seeker_focus_ids[1]:
             excluded = set(seeker_focus_ids[0]) | set(seeker_focus_ids[1])
             steerable_ids = [player_id for player_id in steerable_ids if player_id not in excluded]
+        self._profile_call('orchestrator.high_guard_conditions', self._update_high_guard, ctx)
         defence_ids = [player_id for player_id in steerable_ids if self.logic.state.players[player_id].team != attack_team]
-        defence_strategies = [self.defence_chaser_keeper_strategies[defence_team], self.hoop_defence_beater]
+        if defence_team in self.high_guard_teams:
+            defence_strategies = [self.high_guard_chaser_keeper, self.high_guard_beater]
+        else:
+            defence_strategies = [self.defence_chaser_keeper_strategies[defence_team], self.hoop_defence_beater]
         for strategy in defence_strategies:
             self._profile_call(f'orchestrator.{type(strategy).__name__}', strategy, ctx, defence_team, defence_ids, assigned_beater_ids)
         if attack_team is not None:
@@ -466,17 +492,19 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
         return self.interception_calculator.predict_entity_position(volleyball, catch_time), carrier_id
 
     def _record_view(self, anticipated_position: Vector2, anticipated_carrier_id: Optional[str]) -> None:
-        """Append the volleyball of this step to the view history and drop the steps before the longest `defence_delay`."""
+        """Append the volleyball and the chasers/keepers of this step to the view history and drop the steps before the longest `defence_delay`."""
         volleyball = self.logic.state.volleyball
         self._view_history.append((self.game_time, DefenceView(
-            Vector2(volleyball.position.x, volleyball.position.y), volleyball.holder_id, anticipated_position, anticipated_carrier_id)))
+            Vector2(volleyball.position.x, volleyball.position.y), volleyball.holder_id, anticipated_position, anticipated_carrier_id,
+            motions={player.id: (player.position.x, player.position.y, player.velocity.x, player.velocity.y)
+                     for player in self.logic.state.players.values() if player.role in (PlayerRole.CHASER, PlayerRole.KEEPER)})))
         oldest_needed = self.game_time - max(skill.defence_delay for skill in self.skills.values())
         while len(self._view_history) > 1 and self._view_history[1][0] <= oldest_needed:
             self._view_history.popleft()
 
     def _defence_view(self, delay: float) -> DefenceView:
         """
-        The volleyball as it was `delay` game seconds ago (the oldest known one if the history is shorter): positions
+        The volleyball and chasers/keepers as they were `delay` game seconds ago (the oldest known view if the history is shorter): positions
         interpolated between the steps, holder and carrier of the step before that time.
         """
         if delay <= 0:
@@ -493,7 +521,9 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
         def between(a: Vector2, b: Vector2) -> Vector2:
             return Vector2(a.x + fraction * (b.x - a.x), a.y + fraction * (b.y - a.y))
         return DefenceView(between(before.volleyball_position, after.volleyball_position), before.holder_id,
-                           between(before.anticipated_position, after.anticipated_position), before.anticipated_carrier_id, is_late=True)
+                           between(before.anticipated_position, after.anticipated_position), before.anticipated_carrier_id, is_late=True,
+                           motions={player_id: tuple(a + fraction * (b - a) for a, b in zip(motion, after.motions[player_id]))
+                                    for player_id, motion in before.motions.items()})
 
     def _sees_loose_volleyball(self, ctx: StepContext, team: int) -> bool:
         """Whether `team` has noticed that nobody holds the loose volleyball: at once without a late view or after its own throw."""
@@ -668,7 +698,8 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
     def _select_defence_strategy(self, ctx: StepContext) -> None:
         """
         Choose hoop or box defence for the chasers/keeper each time a team actually starts defending
-        (goal or turnover), not when the predicted interceptor of a pass flips.
+        (goal or turnover), not when the predicted interceptor of a pass flips. Also draws whether the team may play
+        the high guard in this defence, which `_update_high_guard` then starts.
         """
         if ctx.events.goal_scored_by is not None:
             team = ctx.events.goal_scored_by # the scoring team defends the restart
@@ -691,6 +722,33 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
         strategy.reset(team)
         self.defence_chaser_keeper_strategies[team] = strategy
         self.logger.info("Defence strategy: team=%s %s", team, type(strategy).__name__)
+        if self.defence_choices[team] is not None or self.high_guard_probability <= 0:
+            self.high_guard_allowed[team] = False
+        else:
+            self.high_guard_allowed[team] = self.high_guard_probability >= 1 or random.random() < self.high_guard_probability
+
+    def _update_high_guard(self, ctx: StepContext) -> None:
+        """
+        End running high guards and start one if it was drawn for this defence and its conditions hold (HighGuardConditions).
+        It replaces the hoop or box defence and can start again in the same defence.
+        """
+        possession_team = self._previous_possession_team # the last actual one, so it stays during passes and after a beat
+        changed = False
+        for team in sorted(self.high_guard_teams):
+            reason = self.high_guard_conditions.end_reason(ctx, self.rosters[team], possession_team, set(self.beater_seeker_focus.focus_ids(team)))
+            if reason is not None:
+                self.high_guard_teams.discard(team)
+                self.logger.info("High guard ended: team=%s reason=%s", team, reason)
+                changed = True
+        team = ctx.defence_team
+        if (self.high_guard_allowed[team] and not changed and team not in self.high_guard_teams and possession_team == 1 - team
+                and self.high_guard_conditions.can_start(self.rosters[team], set(self.beater_seeker_focus.focus_ids(team)))):
+            self.high_guard_chaser_keeper.reset(team)
+            self.high_guard_teams.add(team)
+            self.logger.info("High guard started: team=%s", team)
+            changed = True
+        if changed:
+            self._update_defence_call()
 
     def _update_moves(self, ctx: StepContext) -> None:
         """Remove moves whose stop criteria are met and start their cooldown."""

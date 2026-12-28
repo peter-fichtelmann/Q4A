@@ -326,6 +326,10 @@ class HoopDefenceBeater(BaseStrategy):
                 self.beater_move_action(beater, volleyball_position, center_hoop, defence_beaters, attack_players)
                 self.beater_throw_action(beater, volleyball, ctx.rosters[team], receiver, seen_carrier_ids)
 
+    def throw_distance(self, team: int) -> Optional[float]:
+        """Distance (m) of throws at the volleyball holder, None: that of the BeaterThrowDecider."""
+        return None
+
     def beater_move_action(self, beater: Player, volleyball_position: Vector2, center_hoop: Hoop, defence_beaters: List[Player], attack_players: List[Player]):
         """
         Move the beater to the center hoop, directed by evade and -evade (pull) vectors (the closer the more impactful):
@@ -394,7 +398,7 @@ class HoopDefenceBeater(BaseStrategy):
             return
         volleyball_holder = self.logic.state.players[volleyball.holder_id] if volleyball.holder_id is not None else receiver
         if volleyball_holder is not None and (seen_carrier_ids is None or volleyball_holder.id in seen_carrier_ids):
-            if self.beater_throw_decider.should_throw_at_volleyball_holder(beater, volleyball_holder):
+            if self.beater_throw_decider.should_throw_at_volleyball_holder(beater, volleyball_holder, self.throw_distance(beater.team)):
                 if self.beater_throw_decider.throw_at(self.logic.process_action_logic, beater, volleyball_holder):
                     return
         if self.cherry_picker is not None:

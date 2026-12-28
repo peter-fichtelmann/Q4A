@@ -197,13 +197,18 @@ class Config:
                 # defence_delay: game seconds the defence lags behind the volleyball: chasers, keeper and beaters position against where it was, and go for a pass or shot only that much later
                 # beat_probability: share of the chances to throw at the volleyball holder that defending beaters take
                 # tackle_probability: share of the contacts with the volleyball holder that chasers/keepers use to tackle
-                # guard_angle_error_deg: standard deviation of the angle around their hoop by which hoop chasers stand beside the line hoop -> volleyball
+                # guard_angle_error_deg: standard deviation of the angle around their hoop by which hoop chasers stand beside the line hoop -> volleyball (high guard: around the guarded opponent, beside its passing lane)
+                # high_guard_throw_distance: m, beaters throw at the volleyball carrier from this close in the high guard (otherwise beater_throw_threshold_volleyball_holder)
+                # high_guard_mark_distance: m, guards of the high guard stand this far from their opponent in its passing lane
                 'low': {'noise_scale': 1.2, 'dodge_probability': 0.0, 'aim_error_deg': 6.0, 'reaction_time': 0.0, 'anticipation': False,
-                        'defence_delay': 1.5, 'beat_probability': 0.4, 'tackle_probability': 0.7, 'guard_angle_error_deg': 20.0},
+                        'defence_delay': 1.5, 'beat_probability': 0.4, 'tackle_probability': 0.7, 'guard_angle_error_deg': 20.0,
+                        'high_guard_throw_distance': 6.0, 'high_guard_mark_distance': 2.5},
                 'medium': {'noise_scale': 0.6, 'dodge_probability': 0.5, 'aim_error_deg': 3.0, 'reaction_time': 0.0, 'anticipation': True,
-                           'defence_delay': 0.4, 'beat_probability': 0.9, 'tackle_probability': 0.95, 'guard_angle_error_deg': 6.0},
+                           'defence_delay': 0.4, 'beat_probability': 0.9, 'tackle_probability': 0.95, 'guard_angle_error_deg': 6.0,
+                           'high_guard_throw_distance': 5.0, 'high_guard_mark_distance': 1.6},
                 'high': {'noise_scale': 0.0, 'dodge_probability': 1.0, 'aim_error_deg': 0.0, 'reaction_time': 0.0, 'anticipation': True,
-                         'defence_delay': 0.0, 'beat_probability': 1.0, 'tackle_probability': 1.0, 'guard_angle_error_deg': 0.0},
+                         'defence_delay': 0.0, 'beat_probability': 1.0, 'tackle_probability': 1.0, 'guard_angle_error_deg': 0.0,
+                         'high_guard_throw_distance': 4.0, 'high_guard_mark_distance': 1.0},
             },
         },
         # 'throwing_probability': 0.3, # for RandomComputerPlayer, probability of throwing each tick
@@ -310,6 +315,26 @@ class Config:
                 'between_hoops_fraction': 0.5, # like hoop_defence_kwargs, for the hoop chasers
                 'stable_hoop_assignment': True, # like hoop_defence_kwargs, for the hoop chasers
                 'split_at_centre_y': True, # the two box players in front of the hoops stay on their side of the centre hoop's y
+            },
+        },
+        'high_guard_probability': 0.5, # chance that a team may play the high guard in a defence, drawn each time it starts defending; it then replaces the hoop or box defence while its conditions hold (not for a defence tactic chosen by humans)
+        'high_guard_kwargs': { # aggressive defence with dodgeball control: beaters go for the volleyball carrier, chasers/keeper deny the passes; see also high_guard_* of the skill levels
+            'conditions': { # HighGuardConditions
+                'min_players_behind': 3, # start: chasers/keepers on stick closer to their own hoops than the volleyball
+                'beater_tolerance': 4.0, # m, start and going on: a loaded beater is at most this much farther from the own hoops than the volleyball carrier
+                'max_unguarded': 2, # end: this many opponent chasers/keepers without the volleyball are unguarded due to knocked out guards
+                'flying_lane_margin': 1.0, # m, a thrown dodgeball passing the carrier this close (+ radii) keeps the high guard going
+            },
+            'chaser_keeper': {
+                'guard_lead_time': 0.5, # game seconds, guards run to where their opponent will be after this time
+                'keep_opponent_bonus': 1.5, # m, the opponent a guard already has counts this much closer in the assignment
+            },
+            'beater': { # in addition to hoop_defence_kwargs['beater'], which hold for unloaded beaters
+                'goal_side_distance': 3.0, # m, loaded beaters run to a spot this far from the carrier on the side of the own hoops
+                'side_offset': 2.0, # m, two loaded beaters come from this far to both sides
+                'max_lead_time': 2.0, # game seconds, the carrier's velocity is extrapolated for at most this long
+                'keeper_zone_wait_distance': 1.5, # m, they wait this far in front of the keeper zone line for a keeper in its keeper zone (immune)
+                'immune_distance': 3.0, # m, and this far from other immune carriers and from a dead volleyball
             },
         },
         'beater_throw_kwargs': { # BeaterThrowDecider

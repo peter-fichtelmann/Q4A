@@ -107,6 +107,7 @@ class LogCounter(logging.Handler):
         super().__init__(logging.INFO)
         self.state = state
         self.counts = Counter() # (team, key) -> count
+        self.acting_team = None # team of the orchestrator deciding now, which also follows the high guard of the other team; None: one for both
         self.pending_throw = None # (kind, team, score at the throw) of the last pass/shot until its outcome is known
 
     def _player_team(self, player_id):
@@ -133,6 +134,8 @@ class LogCounter(logging.Handler):
             self.counts[(self._player_team(args[0]), 'carrier protections')] += 1
         elif msg.startswith('Pass and fetch ended'):
             self.counts[(args[0], f'pass and fetch:{args[1]}')] += 1
+        elif msg.startswith('High guard') and self.acting_team in (None, args[0]):
+            self.counts[(args[0], f'high guard ended:{args[1]}' if msg.startswith('High guard ended') else 'high guard started')] += 1
         elif msg.startswith('Move ended'):
             name, team, status, reason = args[:4]
             self.counts[(team, f'move {name}:{status}:{reason}')] += 1
@@ -238,6 +241,7 @@ def play(seed: int, ticks: int, configs: dict, a_team: int, skill: dict = None) 
                 # the defending team first, like defence before attack within one orchestrator
                 first = 1 - possession if possession is not None else 0
                 for team in (first, 1 - first):
+                    counter.acting_team = team
                     start = time.perf_counter_ns()
                     controllers[team].make_move(dt * Config.COMPUTER_PLAYER_TICK_RATE, team_ids[team])
                     times[label_of_team[team]].append((time.perf_counter_ns() - start) / 1e6)
@@ -352,7 +356,7 @@ def main_cli():
             if key.startswith('move '):
                 print(f'    {key[5:]}: {t[key]}')
         for key in sorted(t):
-            if key.startswith('pass and fetch'):
+            if key.startswith(('pass and fetch', 'high guard')):
                 print(f'    {key}: {t[key]}')
 
 

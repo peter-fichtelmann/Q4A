@@ -96,7 +96,7 @@ A gamepad works as well: left stick to run, `A` to throw or tackle, `X` to claim
 
 Through a player's eyes the camera turns with your steering: run to the left and it turns left, run backwards (`S`) and it stays. Move the mouse cursor to the lower edge to stop; `↻` turns you to the volleyball. Spectators look through the player who was closest to the volleyball when they switched to this camera, and go on to others with `Q` / `⇆` (same position, both teams) and `E` / `⇅` (next position). In the tutorial this camera is only available while the cameras are explained.
 
-The keeper announces the defence tactic in a speech bubble when your team starts to defend. Only your team and the spectators see it. You can change it at any time: while you defend it is announced again, while you attack it counts for the next defence. It stays until you choose Auto, where the computer picks a tactic for each defence. With several humans in a team the last choice counts. While you attack, the choice is only shown when you change it yourself.
+The keeper announces the defence tactic in a speech bubble when your team starts to defend. Only your team and the spectators see it. You can change it at any time: while you defend it is announced again, while you attack it counts for the next defence. It stays until you choose Auto, where the computer picks a tactic for each defence. Only then it also plays the high guard: with both dodgeballs, the beaters go for the volleyball carrier while the others guard its teammates. With several humans in a team the last choice counts. While you attack, the choice is only shown when you change it yourself.
 
 While your team attacks, you can ask for a move: shift, crossing, block or drive with the volleyball, or one of the beater tactics. Your teammates then play it even if the situation is not good for it; moves that are impossible right now are grey (e.g. both beaters need a dodgeball for "Ready go"). If you hold the volleyball yourself, a block or crossing is run around you, and shift and drive are not available. `R` and the middle mouse button open the moves at the cursor; while they are open, a player steered with the mouse keeps the direction, and a click or tap beside them closes them without a throw. The tutorial has no tactics.
 
@@ -146,13 +146,13 @@ Computer players decide every `Config.COMPUTER_PLAYER_TICK_RATE` frames (5 by de
 1. Work out which team attacks: the team in possession or, for a loose volleyball, the team expected to reach it first.
 2. Continue or start **moves**, i.e. rehearsed plays of a few players such as a crossing. Those a human asked for come first and skip most start conditions (`move_request_kwargs`). A player in a move is left out of the steps 3 to 5.
 3. Send beaters to free dodgeballs.
-4. Run the **base strategies** for everybody else: hoop or box defence (drawn, or chosen by the humans of the team), diamond attack and the beater strategies.
+4. Run the **base strategies** for everybody else: hoop or box defence (drawn, or chosen by the humans of the team) or the high guard, diamond attack and the beater strategies.
 5. Send chasers and keepers to a loose volleyball or a pass they can intercept.
 6. Steer the players in moves, then the seekers.
 7. Brake chasers and keepers at the pitch boundary, so that they do not carry a live volleyball over the line.
 8. Let players sidestep dodgeballs thrown at them. This comes last and can override every other step.
 
-The skill level of a team adds decision noise and aim errors, and changes how often its players dodge and whether they anticipate passes. Below high, the defence also reacts late to the volleyball, guards the hoops less precisely and misses some tackles and beats.
+The skill level of a team adds decision noise and aim errors, and changes how often its players dodge and whether they anticipate passes. Below high, the defence also reacts late to the volleyball, guards the hoops less precisely and misses some tackles and beats. In the high guard it also stays farther away from the opponents and beats from a larger distance.
 
 ### Server endpoints
 
@@ -197,7 +197,7 @@ The message types are listed in the docstrings of the two WebSocket handlers in 
 - `computer_player/` — computer players
 	- `computer_player_orchestrator.py` — runs one decision step for all computer players (see above)
 	- `skill.py` — skill levels
-	- `diamond_attack.py`, `hoop_defence.py`, `box_defence.py` — base strategies for attack and defence
+	- `diamond_attack.py`, `hoop_defence.py`, `box_defence.py`, `high_guard.py` — base strategies for attack and defence
 	- `cherry_picker.py`, `dodgeball_assigner.py`, `dodgeball_pass_fetch.py`, `dodgeball_dodger.py` — close beats, fetching, passing and dodging dodgeballs
 	- `seeker_director.py`, `beater_seeker_focus.py` — the game after the seekers have entered
 	- `volleyball_possession_calculator.py` — predicts who gets a loose volleyball

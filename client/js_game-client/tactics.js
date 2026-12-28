@@ -19,8 +19,9 @@ import { followedPlayerId } from './followed_player.js';
 import * as View from './view.js';
 
 const CHOICES = [null, 'hoop', 'box']; // null: the computer chooses
-const TACTIC_NAMES = { hoop: 'Hoop', box: 'Box' };
-const CALLS = { hoop: 'Hoop!', box: 'Box!' };
+// The high guard is only played by the computer (Auto), it cannot be chosen.
+const TACTIC_NAMES = { hoop: 'Hoop', box: 'Box', high_guard: 'High guard' };
+const CALLS = { hoop: 'Hoop!', box: 'Box!', high_guard: 'High guard!' };
 // Server name -> label; the first row are the moves with the volleyball, the second those of the beaters.
 const MOVE_NAMES = {
   volleyball_shift_drive: 'Shift',

@@ -259,7 +259,6 @@ class BeaterThrowDecider:
         """
         self.throw_threshold_volleyball_holder = throw_threshold_volleyball_holder
         self.throw_threshold_loaded_beater = throw_threshold_loaded_beater
-        self.squared_throw_threshold_volleyball_holder = throw_threshold_volleyball_holder**2
         self.squared_throw_threshold_loaded_beater = throw_threshold_loaded_beater**2
         self.skills = skills or DEFAULT_SKILLS
         self.state = state
@@ -405,11 +404,15 @@ class BeaterThrowDecider:
         """Whether a throw at `target` is already being charged or in flight."""
         return target.id in self.pending_throws
 
-    def should_throw_at_volleyball_holder(self, beater: Player, volleyball_holder: Player) -> bool:
-        """Return True when holder is throwable, not already thrown at and inside holder range threshold, and the beater takes the chance (skill level)."""
+    def should_throw_at_volleyball_holder(self, beater: Player, volleyball_holder: Player, throw_distance: Optional[float] = None) -> bool:
+        """
+        Return True when holder is throwable, not already thrown at and inside holder range threshold (or `throw_distance` m),
+        and the beater takes the chance (skill level).
+        """
         if volleyball_holder.dodgeball_immunity or self._is_targeted(volleyball_holder):
             return False
-        return (self._in_throw_range(beater, volleyball_holder, self.throw_threshold_volleyball_holder, self.squared_throw_threshold_volleyball_holder)
+        threshold = self.throw_threshold_volleyball_holder if throw_distance is None else throw_distance
+        return (self._in_throw_range(beater, volleyball_holder, threshold, threshold ** 2)
                 and self.skills[beater.team].beats(beater.id, volleyball_holder.id))
     
     def should_throw_at_loaded_beater(self, beater: Player, loaded_beater: Player) -> bool:

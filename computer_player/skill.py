@@ -13,7 +13,8 @@ LevelSpec = Union[str, Dict] # a level name, or a dict of level fields that repl
 
 # a team without any handicap; the fallback when no levels are configured
 HIGH_LEVEL = {'noise_scale': 0.0, 'dodge_probability': 1.0, 'aim_error_deg': 0.0, 'reaction_time': 0.0, 'anticipation': True,
-              'defence_delay': 0.0, 'beat_probability': 1.0, 'tackle_probability': 1.0, 'guard_angle_error_deg': 0.0}
+              'defence_delay': 0.0, 'beat_probability': 1.0, 'tackle_probability': 1.0, 'guard_angle_error_deg': 0.0,
+              'high_guard_throw_distance': 4.0, 'high_guard_mark_distance': 1.0}
 
 
 class TeamSkill:
@@ -38,7 +39,9 @@ class TeamSkill:
         chaser/keeper tackles the holder on contact with `tackle_probability`. One draw per (player, holder) is
         held for about `chance_hold_time` game seconds, for the same reason as the noise.
     Hoop guarding (`guard_angle_error`): hoop chasers take the direction from their hoop to the volleyball wrong by a
-        held angle with `guard_angle_error_deg` standard deviation.
+        held angle with `guard_angle_error_deg` standard deviation. So do the guards of the high guard with the passing lane.
+    High guard (`high_guard_throw_distance`, `high_guard_mark_distance`): how close the beaters get to the volleyball carrier
+        before they throw, and how close the guards stay to their opponents. Values of the tactic, also at 'high'.
 
     With the values of 'high' no random number is drawn and nothing is stored, so the computer player
     behaves exactly as without skill levels. The random numbers come from an own generator per team, seeded
@@ -92,6 +95,8 @@ class TeamSkill:
         self.defence_delay: float = fields['defence_delay']
         self.beat_probability: float = fields['beat_probability']
         self.tackle_probability: float = fields['tackle_probability']
+        self.high_guard_throw_distance: float = fields['high_guard_throw_distance']
+        self.high_guard_mark_distance: float = fields['high_guard_mark_distance']
         self._guard_angle_sigma: float = math.radians(fields['guard_angle_error_deg'])
         self._held_chances: Dict[Tuple[str, Hashable], Tuple[bool, float]] = {} # (name, key) -> (decision, game time it expires)
         self._held_noise: Dict[Tuple[str, Hashable], Tuple[float, float]] = {} # (variable, key) -> (standard normal draw, game time it expires)

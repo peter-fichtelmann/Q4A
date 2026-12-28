@@ -313,6 +313,8 @@ window.I18N.register('de', {
         'Box': 'Box',
         'Hoop!': 'Hoop!',
         'Box!': 'Box!',
+        'High guard': 'High Guard',
+        'High guard!': 'High Guard!',
         'Shift': 'Shift',
         'Crossing': 'Crossing',
         'Block': 'Block',

@@ -63,6 +63,10 @@ class BeaterSeekerFocus(BaseStrategy):
         """Whether `team` plays the current seeker phase with seeker focus beaters, as decided by `select` (no draw here)."""
         return bool(self._uses_seeker_focus[team]) and self.logic.state.seeker_on_pitch
 
+    def focus_ids(self, team: int) -> List[str]:
+        """The seeker focus beaters of `team` as last chosen by `select`."""
+        return self._focus_ids[team]
+
     def select(self, team: int) -> List[str]:
         """
         Ids of the team's seeker focus beaters in this step, human steered ones included. Empty before the seekers

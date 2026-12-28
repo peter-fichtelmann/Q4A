@@ -5,7 +5,7 @@ base class of the strategies the ComputerPlayerOrchestrator runs.
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 import logging
-from typing import Dict, List, Optional, Set
+from typing import Dict, List, Optional, Set, Tuple
 
 from core.entities import Hoop, PlayerRole, Vector2
 from core.game_logic.game_logic import GameLogic
@@ -54,12 +54,13 @@ class PossessionEvents:
 
 @dataclass
 class DefenceView:
-    """The volleyball as a defending team sees it: now, or `TeamSkill.defence_delay` game seconds ago (`is_late`)."""
+    """The volleyball and the chasers/keepers as a defending team sees them: now, or `TeamSkill.defence_delay` game seconds ago (`is_late`)."""
     volleyball_position: Vector2
     holder_id: Optional[str] # None: the volleyball is not held
     anticipated_position: Vector2 # like StepContext.anticipated_volleyball_position
     anticipated_carrier_id: Optional[str]
     is_late: bool = False
+    motions: Dict[str, Tuple[float, float, float, float]] = field(default_factory=dict) # chaser/keeper id -> x, y (m), velocity x, y (m per game second)
 
 
 @dataclass
@@ -105,7 +106,7 @@ class BaseStrategy(ABC):
     def reset(self, team: int) -> None:
         """
         Clear per-team state. Called when the orchestrator selects this strategy for `team`, which it only
-        does for the chaser/keeper defence (hoop or box defence).
+        does for the chaser/keeper defence (hoop or box defence, or high guard).
         """
         pass
 
