@@ -67,8 +67,11 @@ class Config:
     DODGEBALL_DEAD_VELOCITY_THRESHOLD_REAL = 4 # velocity m/s real when dodgeball becomes dead
     DODGEBALL_DEAD_VELOCITY_THRESHOLD = DODGEBALL_DEAD_VELOCITY_THRESHOLD_REAL / GAME_TIME_TO_REAL_TIME_RATIO
 
+    SEEKER_DUEL_DISTANCE = 5.0 # m; beats (computer players and throw assist) expect a seeker this close to the flag runner to keep chasing it (circling, SeekerDuel), one farther away to run on straight; from about 4-5 m on both predictions hit equally often for a usual throw (0.6 s)
+
     # Throw assist for humans (per player toggle in the settings menu): turns a throw onto the pass, beat or shot the human points at
     THROW_ASSIST_MAX_ANGLE_DEG = 7.5 # passes and beats: max angle between the aim and the target (where it is now, or the correct lead); the lead is added on top
+    THROW_ASSIST_SEEKER_DUEL_MAX_ANGLE_DEG = 15 # the same for beats on opponent seekers within SEEKER_DUEL_DISTANCE of the flag runner, which circle around it
     THROW_ASSIST_SHOT_MAX_ANGLE_DEG = THROW_ASSIST_MAX_ANGLE_DEG / 2 # max rotation for shots, as hoops do not move
     THROW_ASSIST_SHOT_SEARCH_STEP_DEG = 0.25 # rotation step when searching the smallest rotation through a hoop
     THROW_ASSIST_SAFE_MARGIN = 0.5 # game seconds; passes and shots with at least this time margin are safe, the others risky

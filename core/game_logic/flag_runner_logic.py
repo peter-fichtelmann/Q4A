@@ -34,13 +34,8 @@ class FlagRunnerLogic:
 
     def update_flag_runner_direction(self, dt: float) -> None:
         """
-        Update the direction of the flag runner while it is on the pitch (state.flag_runner_on_pitch).
-
-        The direction is the sum of:
-        - a random part, to not get stuck and be less predictable
-        - a pull to the midline (length: the x distance to it in m, at most 1)
-        - a push away from each seeker who is not knocked out, proportional to 1 / distance to their next position
-        - a push away from each pitch boundary, proportional to 1 / squared distance
+        Update the direction of the flag runner while it is on the pitch (state.flag_runner_on_pitch):
+        `steering` plus a random part, to not get stuck and be less predictable.
 
         Args:
             dt: Delta game time (game time since last frame) in seconds, to predict the next seeker positions
@@ -49,40 +44,56 @@ class FlagRunnerLogic:
             return
 
         flag_runner = self.state.flag_runner
-        # add some random direction to get not stuck and more unpredictable movement
-        random_x_direction = random.uniform(-1, 1) * flag_runner.random_direction_factor
-        random_y_direction = random.uniform(-1, 1) * flag_runner.random_direction_factor
+        random_direction = Vector2(random.uniform(-1, 1) * flag_runner.random_direction_factor,
+                                   random.uniform(-1, 1) * flag_runner.random_direction_factor)
+        seekers = [player for player in self.state.players.values() if player.role == PlayerRole.SEEKER and not player.is_knocked_out]
+        direction = self.steering(self.state, flag_runner, seekers if self.state.seeker_on_pitch else [], dt, random_direction)
+        flag_runner.direction.x = direction.x
+        flag_runner.direction.y = direction.y
 
-        midline_x_direction = self.state.midline_x - flag_runner.position.x
+    @staticmethod
+    def steering(state: GameState, flag_runner: FlagRunner, seekers: list, dt: float, random_direction: Vector2 = Vector2(0, 0)) -> Vector2:
+        """
+        Direction of the flag runner, also used to predict it (computer_player_utility/seeker_duel.py). It is the sum of:
+        - `random_direction`
+        - a pull to the midline (length: the x distance to it in m, at most 1)
+        - a push away from each of the `seekers` (on stick), proportional to 1 / distance to their next position
+        - a push away from each pitch boundary, proportional to 1 / squared distance
+
+        Args:
+            state: Game state, only read for the pitch
+            flag_runner: The flag runner (or a stand-in with its position and factors)
+            seekers: The seekers to avoid (or stand-ins with position and velocity)
+            dt: Delta game time in seconds, to predict the next seeker positions
+            random_direction: Random part
+        """
+        midline_x_direction = state.midline_x - flag_runner.position.x
         midline_x_distance = abs(midline_x_direction)
         # limit to 1/-1 if midline_x_distance is greater than 1 to avoid too much influence
         if midline_x_distance > 1:
             midline_x_direction = 1 if midline_x_direction > 0 else -1
 
         seeker_avoid_direction = Vector2(0, 0)
-        if self.state.seeker_on_pitch:
-            for player in self.state.players.values():
-                if player.role == PlayerRole.SEEKER:
-                    if not player.is_knocked_out:
-                        next_player_position = Vector2(
-                            player.position.x + player.velocity.x * dt,
-                            player.position.y + player.velocity.y * dt
-                        )
-                        squared_distance = UtilityLogic._squared_distance(flag_runner.position, next_player_position)
-                        if squared_distance > 0:
-                            # The closer the seeker, the more the flag runner tries to avoid it
-                            avoidance_strength = 1 / squared_distance * flag_runner.seeker_avoidance_factor
-                            seeker_avoid_direction.x += (flag_runner.position.x - next_player_position.x) * avoidance_strength
-                            seeker_avoid_direction.y += (flag_runner.position.y - next_player_position.y) * avoidance_strength
+        for seeker in seekers:
+            next_seeker_position = Vector2(
+                seeker.position.x + seeker.velocity.x * dt,
+                seeker.position.y + seeker.velocity.y * dt
+            )
+            squared_distance = UtilityLogic._squared_distance(flag_runner.position, next_seeker_position)
+            if squared_distance > 0:
+                # The closer the seeker, the more the flag runner tries to avoid it
+                avoidance_strength = 1 / squared_distance * flag_runner.seeker_avoidance_factor
+                seeker_avoid_direction.x += (flag_runner.position.x - next_seeker_position.x) * avoidance_strength
+                seeker_avoid_direction.y += (flag_runner.position.y - next_seeker_position.y) * avoidance_strength
 
         # Avoid boundaries of the pitch
         boundary_epsilon = flag_runner.boundary_epsilon
-        x_avoidance = 1 / ((flag_runner.position.x - self.state.boundaries_x[0])**2 + boundary_epsilon) - 1 / ((flag_runner.position.x - self.state.boundaries_x[1])**2 + boundary_epsilon)
-        y_avoidance = 1 / ((flag_runner.position.y - self.state.boundaries_y[0])**2 + boundary_epsilon) - 1 / ((flag_runner.position.y - self.state.boundaries_y[1])**2 + boundary_epsilon)
-        seeker_avoid_boundary_direction = Vector2(x_avoidance * flag_runner.boundary_avoidance_factor, y_avoidance * flag_runner.boundary_avoidance_factor)
+        x_avoidance = 1 / ((flag_runner.position.x - state.boundaries_x[0])**2 + boundary_epsilon) - 1 / ((flag_runner.position.x - state.boundaries_x[1])**2 + boundary_epsilon)
+        y_avoidance = 1 / ((flag_runner.position.y - state.boundaries_y[0])**2 + boundary_epsilon) - 1 / ((flag_runner.position.y - state.boundaries_y[1])**2 + boundary_epsilon)
+        boundary_avoid_direction = Vector2(x_avoidance * flag_runner.boundary_avoidance_factor, y_avoidance * flag_runner.boundary_avoidance_factor)
 
-        flag_runner.direction.x = random_x_direction + midline_x_direction + seeker_avoid_direction.x + seeker_avoid_boundary_direction.x
-        flag_runner.direction.y = random_y_direction + seeker_avoid_direction.y + seeker_avoid_boundary_direction.y
+        return Vector2(random_direction.x + midline_x_direction + seeker_avoid_direction.x + boundary_avoid_direction.x,
+                       random_direction.y + seeker_avoid_direction.y + boundary_avoid_direction.y)
 
     def update_flag_runner_velocity(self, dt: float) -> None:
         """

@@ -5,7 +5,7 @@ Times are counted in game ticks (TICK_DT game seconds each), distances in metres
 """
 import math
 from functools import lru_cache
-from typing import Optional, Tuple
+from typing import Callable, Optional, Tuple
 
 from config import Config
 
@@ -193,10 +193,12 @@ def first_throw_tick(
         max_ticks: int = Config.MOTION_MODEL_MAX_TICKS,
         scan_step: int = Config.MOTION_MODEL_SCAN_STEP,
         release_tick: int = 0,
+        position_at: Optional[Callable[[float], Tuple[float, float]]] = None,
         ) -> Optional[Tuple[float, float, float]]:
     """
     First (fractional) tick n at which a thrown ball can reach the receiver, assuming the receiver keeps
     its stick input: throw_velocity * tau_b(n - release_tick) + reach_distance >= |P(n) - S|.
+    `position_at` replaces that assumption: predicted receiver position after n (possibly fractional) ticks.
 
     The ball leaves S (thrower_x, thrower_y) `release_tick` ticks from now (a charged throw), so n counts
     from now and is at least release_tick. Integer scan of the flight ticks, then regula falsi on the
@@ -207,7 +209,7 @@ def first_throw_tick(
 
     def reach_gap(m, tau_ball):
         # m: flight ticks
-        px, py = player_position_at(receiver, m + release_tick)
+        px, py = position_at(m + release_tick) if position_at is not None else player_position_at(receiver, m + release_tick)
         return throw_velocity * tau_ball + reach_distance - math.hypot(px - thrower_x, py - thrower_y), px, py
 
     previous = 0

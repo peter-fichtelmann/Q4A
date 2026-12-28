@@ -13,6 +13,7 @@ from core.game_logic.utility_logic import UtilityLogic
 from core.game_logic.process_action_logic import ProcessActionLogic
 from computer_player.computer_player_utility.kinematics import TICK_DT, decay_table, first_throw_tick, player_position_at
 from computer_player.computer_player_utility.interception_calculator import InterceptionCalculator
+from computer_player.computer_player_utility.seeker_duel import SeekerDuel
 from computer_player.skill import DEFAULT_SKILLS, TeamSkill
 
 
@@ -62,7 +63,10 @@ class ChargedThrow:
             target = state.players.get(charge.target_id)
             if target is None or target.is_knocked_out:
                 return None
-            aim, _, _ = ThrowDirector.throw_analytic_with_tick(thrower, target, ball.position, throw_velocity=speed)
+            duel = SeekerDuel.at_flag(state, target)
+            aim, _, _ = ThrowDirector.throw_analytic_with_tick(thrower, target, ball.position, throw_velocity=speed, duel=duel)
+            if duel is not None and aim is not None:
+                aim = duel.clear_throw(thrower.team, target, ball.position, aim, ball) or aim # past the own seeker if possible
         if aim is None:
             return None
         magnitude = math.hypot(aim.x, aim.y)
@@ -283,9 +287,15 @@ class BeaterThrowDecider:
         held_ball = self.state.balls.get(dodgeball_id) if self.state is not None else None
         release_tick = ChargedThrow.release_ticks(process_action_logic.state)
         origin = ChargedThrow.release_origin(beater, held_ball.position if held_ball else beater.position, release_tick)
-        throw_direction = ThrowDirector.get_throw_direction_moving_receiver(beater, target, origin, release_tick=release_tick)
-        if self.teammate_block_margin is not None and self._teammate_in_the_way(beater, target, origin, throw_direction, held_ball):
-            return False
+        duel = SeekerDuel.at_flag(self.state, target)
+        throw_direction = ThrowDirector.get_throw_direction_moving_receiver(beater, target, origin, release_tick=release_tick, duel=duel)
+        if self.teammate_block_margin is not None:
+            if duel is not None:
+                throw_direction = duel.clear_throw(beater.team, target, origin, throw_direction, held_ball, release_tick)
+                if throw_direction is None:
+                    return False # the own seeker is in the way
+            if self._teammate_in_the_way(beater, target, origin, throw_direction, held_ball, skip_seekers=duel is not None):
+                return False
         if not ChargedThrow.start(process_action_logic, beater, throw_direction, self.skills[beater.team].aim(throw_direction), target_id=target.id):
             return False
         self.pending_throws[target.id] = (dodgeball_id, beater.team)
@@ -336,10 +346,12 @@ class BeaterThrowDecider:
         return process_action_logic.start_throw_charge(beater.id, Vector2(dx / distance, dy / distance), strength_ratio, target_position=point.copy())
 
     def _teammate_in_the_way(self, beater: Player, target: Player, origin: Vector2, throw_direction: Vector2, ball,
-                             margin: Optional[float] = None) -> bool:
+                             margin: Optional[float] = None, skip_seekers: bool = False) -> bool:
         """
         Whether a teammate of `beater` other than `target` would reflect a dodgeball thrown from `origin` along `throw_direction`
         before it reaches `target` (closer than radii + `margin`, default `teammate_block_margin`).
+
+        `skip_seekers`: not the own seeker, for a target at the flag runner, where SeekerDuel.clear_throw checks its predicted path.
         """
         if self.state is None:
             return False
@@ -354,7 +366,7 @@ class BeaterThrowDecider:
         for player in self.state.players.values():
             if player.team != beater.team or player.id == beater.id or player.id == target.id or player.is_knocked_out:
                 continue
-            if player.role == PlayerRole.SEEKER and not self.state.seeker_on_pitch:
+            if player.role == PlayerRole.SEEKER and (skip_seekers or not self.state.seeker_on_pitch):
                 continue
             along = (player.position.x - origin.x) * ux + (player.position.y - origin.y) * uy
             if along <= 0 or along >= target_distance:
@@ -444,7 +456,8 @@ class ThrowDirector:
         return s_b_x, s_b_y, s_p_x, s_p_y, v_p_x, v_p_y, v_b_value_sq, root
 
     @staticmethod
-    def get_throw_direction_moving_receiver(player: Player, receiver: Player, origin: Optional[Vector2] = None, release_tick: int = 0):
+    def get_throw_direction_moving_receiver(player: Player, receiver: Player, origin: Optional[Vector2] = None, release_tick: int = 0,
+                                            duel: Optional[SeekerDuel] = None):
         """
         Throw vector (magnitude: the player's effective throw velocity) that meets a moving receiver.
 
@@ -470,9 +483,10 @@ class ThrowDirector:
         With MOTION_MODEL "analytic" the exact ball decay and receiver acceleration are used, and a charged
         throw leaving `origin` in `release_tick` ticks aims at where the receiver will be by then; if the
         ball cannot reach the receiver, it falls back to the constant velocity solution (throw anyway).
+        `duel`: see throw_analytic_with_tick.
         """
         if Config.MOTION_MODEL == "analytic":
-            throw_direction, _, _ = ThrowDirector.throw_analytic_with_tick(player, receiver, origin, release_tick=release_tick)
+            throw_direction, _, _ = ThrowDirector.throw_analytic_with_tick(player, receiver, origin, release_tick=release_tick, duel=duel)
             if throw_direction is not None:
                 return throw_direction
         # # assume ball starts at player position
@@ -529,10 +543,12 @@ class ThrowDirector:
     @staticmethod
     def throw_analytic_with_tick(player: Player, receiver: Player, origin: Optional[Vector2] = None,
                                  throw_velocity: Optional[float] = None,
-                                 release_tick: int = 0) -> Tuple[Optional[Vector2], Optional[Vector2], Optional[float]]:
+                                 release_tick: int = 0,
+                                 duel: Optional[SeekerDuel] = None) -> Tuple[Optional[Vector2], Optional[Vector2], Optional[float]]:
         """
         Like _throw_analytic, plus the (fractional) tick from now at which the ball reaches the receiver (`throw_velocity`
-        defaults to the player's). A charged throw leaves `origin` in `release_tick` ticks.
+        defaults to the player's). A charged throw leaves `origin` in `release_tick` ticks. With `duel` (SeekerDuel.at_flag)
+        a receiving seeker is expected to chase the flag runner instead of keeping its stick input.
         """
         origin = origin or player.position
         if throw_velocity is None:
@@ -545,6 +561,7 @@ class ThrowDirector:
             receiver=receiver,
             reach_distance=Config.THROW_CATCH_MARGIN_FACTOR * (receiver.radius + Config.VOLLEYBALL_RADIUS),
             release_tick=release_tick,
+            position_at=(lambda n: duel.position_at(receiver.id, n)) if duel is not None else None,
         )
         if result is None:
             return None, None, None

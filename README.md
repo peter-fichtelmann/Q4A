@@ -195,7 +195,7 @@ The message types are listed in the docstrings of the two WebSocket handlers in 
 	- `seeker_director.py`, `beater_seeker_focus.py` — the game after the seekers have entered
 	- `volleyball_possession_calculator.py` — predicts who gets a loose volleyball
 	- `moves/` — rehearsed plays: shift, drive, crossing and block for the volleyball, and the beater tactics
-	- `computer_player_utility/` — motion prediction, interceptions, pass and shot decisions, the way around the own hoops, and the throw assist for humans
+	- `computer_player_utility/` — motion prediction (also of the seekers circling the flag runner), interceptions, pass and shot decisions, the way around the own hoops, and the throw assist for humans
 - `tutorial/` — server side of the tutorial: rooms, the scenes of each step, scripted computer players
 - `name_filter/` — foul-language check for player and team names, with its word lists
 - `tools/` — scripts for development (see below)

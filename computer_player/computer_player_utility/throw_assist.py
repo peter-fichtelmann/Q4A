@@ -9,6 +9,7 @@ from core.game_logic.process_action_logic import ProcessActionLogic
 from computer_player.computer_player_utility.kinematics import TICK_DT, decay_table
 from computer_player.computer_player_utility.interception_calculator import InterceptionCalculator
 from computer_player.computer_player_utility.computer_player_utility import BeaterThrowDecider, ThrowDirector
+from computer_player.computer_player_utility.seeker_duel import SeekerDuel
 
 SHOT_BEAT_TIER = 0 # shots (volleyball) and beats (dodgeball) come before passes within a safety band
 PASS_TIER = 1
@@ -43,7 +44,8 @@ class ThrowAssist:
 
     A throw counts as meant for a moving player if it points at most THROW_ASSIST_MAX_ANGLE_DEG off where the player is now
     or off the direction that meets the player. It is then thrown in the latter, so the assist does the whole
-    lead, however large it is. Evaluated when the ball leaves, with the strength it leaves with.
+    lead, however large it is. Opponent seekers close to the flag runner circle around it: they are led by a
+    prediction of that chase (SeekerDuel) and may be missed by THROW_ASSIST_SEEKER_DUEL_MAX_ANGLE_DEG. Evaluated when the ball leaves, with the strength it leaves with.
 
     The throw speed is kept, only the direction changes. Options:
     - volleyball: shots through an attack hoop (at most THROW_ASSIST_SHOT_MAX_ANGLE_DEG, hoops do not move)
@@ -63,6 +65,7 @@ class ThrowAssist:
         self.interception_calculator = interception_calculator
         self.beater_throw_decider = BeaterThrowDecider(0.0, 0.0, state=state, teammate_block_margin=Config.THROW_ASSIST_TEAMMATE_BLOCK_MARGIN)
         self.max_angle = Config.THROW_ASSIST_MAX_ANGLE_DEG
+        self.seeker_duel_max_angle = Config.THROW_ASSIST_SEEKER_DUEL_MAX_ANGLE_DEG
         self.shot_max_angle = Config.THROW_ASSIST_SHOT_MAX_ANGLE_DEG
         self.shot_search_step = Config.THROW_ASSIST_SHOT_SEARCH_STEP_DEG
         self.margin_cap = Config.THROW_ASSIST_TIME_MARGIN_CAP
@@ -173,11 +176,17 @@ class ThrowAssist:
         time the target has left to dodge. A pass arriving alive is safe; a dead one can be picked up by
         opponent beaters, which then compete with the receiver.
         """
-        aim = self._aim(player, ball, target, raw_unit, speed)
+        duel = SeekerDuel.at_flag(self.state, target) # opponent seeker chasing the flag runner
+        aim = self._aim(player, ball, target, raw_unit, speed, duel)
         if aim is None:
             return None
         direction, angle, velocity, catch_tick = aim
-        if self.beater_throw_decider._teammate_in_the_way(player, target, ball.position, velocity, ball):
+        if duel is not None:
+            velocity = duel.clear_throw(player.team, target, ball.position, velocity, ball)
+            if velocity is None:
+                return None # the own seeker is in the way
+            direction = Vector2(velocity.x / speed, velocity.y / speed)
+        if self.beater_throw_decider._teammate_in_the_way(player, target, ball.position, velocity, ball, skip_seekers=duel is not None):
             return None
         arrival_time = catch_tick * TICK_DT
         arrival_speed = speed * decay_table(ball.deacceleration_rate).q ** catch_tick
@@ -201,15 +210,18 @@ class ThrowAssist:
             return None
         return ThrowAssistOption(kind, target.id, direction, angle, time_margin, SHOT_BEAT_TIER if kind == 'beat' else PASS_TIER, safe_margin, angle_bonus)
 
-    def _aim(self, player: Player, ball, target: Player, raw_unit: Vector2, speed: float):
-        """(unit direction, degrees aimed off, throw velocity, catch tick) to meet the moving `target`, None if out of reach or not aimed at."""
-        velocity, _, catch_tick = ThrowDirector.throw_analytic_with_tick(player, target, ball.position, throw_velocity=speed)
+    def _aim(self, player: Player, ball, target: Player, raw_unit: Vector2, speed: float, duel: Optional[SeekerDuel] = None):
+        """
+        (unit direction, degrees aimed off, throw velocity, catch tick) to meet the moving `target`, None if out of reach or not
+        aimed at. With `duel` (a seeker at the flag runner) it is led as predicted there and may be aimed off farther.
+        """
+        velocity, _, catch_tick = ThrowDirector.throw_analytic_with_tick(player, target, ball.position, throw_velocity=speed, duel=duel)
         if velocity is None:
             return None
         direction = Vector2(velocity.x / speed, velocity.y / speed)
         sight = Vector2(target.position.x - ball.position.x, target.position.y - ball.position.y)
         angle = min(abs(self._angle(raw_unit, direction)), abs(self._angle(raw_unit, sight)))
-        if angle > self.max_angle:
+        if angle > (self.max_angle if duel is None else self.seeker_duel_max_angle):
             return None
         return direction, angle, velocity, catch_tick
 
