@@ -82,7 +82,7 @@ export function updateClaimButton() {
   // inline display (not the hidden attribute): the inline style would override it
   const display = canClaim() ? 'flex' : 'none';
   if (display === 'flex') {
-    // out of the way of the tactics icons and what opens beside them; the tutorial has none
+    // out of the way of the tactics icons and what opens beside them; the steps of the tutorial about claiming have none
     claimButton.style.right = State.tactics ? '72px' : '24px';
     claimButton.style.bottom = `calc(${State.tactics ? 156 : 24}px + env(safe-area-inset-bottom, 0px))`;
   }

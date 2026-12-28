@@ -242,7 +242,25 @@ export function domRect(selector) {
     return { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
 }
 
-/** Rects of all players, balls, the flag runner, the scorebug, the box of the startup and the camera buttons — for bubble placement avoidance. */
+/** The icons of the tactics with the chip, and the place where the moves open beside their icon; empty where the trainee has no tactics. */
+function tacticsRects() {
+    const icon = domRect('#tacticButton');
+    if (!icon || icon.width === 0) return [];
+    const rects = [icon];
+    for (const selector of ['#tacticChip', '#seekerTacticButton', '#seekerTacticChip']) {
+        const rect = domRect(selector);
+        if (rect && rect.width > 0) rects.push(rect);
+    }
+    const moves = domRect('#movesButton');
+    if (moves && moves.width > 0) {
+        const width = Math.min(440, 0.66 * window.innerWidth - 70);
+        const height = 86; // two rows of moves
+        rects.push(moves, { left: moves.left - 8 - width, top: moves.top + moves.height - height, width, height });
+    }
+    return rects;
+}
+
+/** Rects of all players, balls, the flag runner, the scorebug, the box of the startup, the camera buttons and the tactics — for bubble placement avoidance. */
 export function obstacleRects() {
     const rects = [];
     if (gameReady()) {
@@ -264,5 +282,6 @@ export function obstacleRects() {
         const rect = domRect(selector);
         if (rect && rect.width > 0) rects.push(rect);
     }
+    rects.push(...tacticsRects());
     return rects;
 }

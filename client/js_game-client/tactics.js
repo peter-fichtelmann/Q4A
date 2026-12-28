@@ -1,11 +1,12 @@
-// Tactics of the own team's computer players: two icons at the bottom right.
+// Tactics of the own team's computer players: icons at the bottom right.
 //
-// Defence tactic (lower icon): tap, click, T or the mouse wheel goes through Auto, Hoop and Box. The
-// chip beside the icon shows the tactic for a moment when it is announced or changed. While the team
-// attacks, the choice is for its next defence and the chip only answers the player's own steps.
-// Moves (upper icon, R, middle mouse button): the attack moves the computer teammates can be asked for, grey when
-// impossible right now. R and the middle button open them around the cursor. While they are open the mouse does
-// not steer (input.js) and a click or tap beside them only closes them, so a player with a ball does not lose it.
+// Defence tactic (lowest icon): tap, click, T or the mouse wheel goes through Hoop, Box and High guard. The computer
+// picks until the first choice. The chip beside the icon shows the tactic for a moment when it is announced or changed. While
+// the team attacks, the choice is for its next defence and the chip only answers the player's own steps.
+// Moves (middle icon, R, middle mouse button): the attack moves the computer teammates can be asked for, grey when
+// impossible right now. R and the middle button open them around the cursor. The player keeps following the mouse
+// while they are open, and a click or tap beside them only closes them, so a player with a ball does not lose it.
+// Seeker tactic (upper icon, G), only while the seekers are on pitch: whether the beaters help the seeker, one of them, or none.
 //
 // The server sends `tactics` only to the team itself, and `defence_call` (drawn as a speech bubble above
 // the keeper) only to the defending team and the spectators.
@@ -18,9 +19,8 @@ import { buttonStyle } from './player_switch.js';
 import { followedPlayerId } from './followed_player.js';
 import * as View from './view.js';
 
-const CHOICES = [null, 'hoop', 'box']; // null: the computer chooses
-// The high guard is only played by the computer (Auto), it cannot be chosen.
-const TACTIC_NAMES = { hoop: 'Hoop', box: 'Box', high_guard: 'High guard' };
+const DEFENCE_NAMES = { hoop: 'Hoop', box: 'Box', high_guard: 'High guard' };
+const SEEKER_NAMES = { seeker: 'Seeker focus', split: 'Split beaters', volleyball: 'Volleyball focus' };
 const CALLS = { hoop: 'Hoop!', box: 'Box!', high_guard: 'High guard!' };
 // Server name -> label; the first row are the moves with the volleyball, the second those of the beaters.
 const MOVE_NAMES = {
@@ -39,6 +39,8 @@ const ICON_TITLES = {
   tacticTouch: 'Defence tactic',
   moves: 'Ask for a move (R or middle mouse button)',
   movesTouch: 'Ask for a move',
+  seeker: 'Beaters in the seeker phase (G)',
+  seekerTouch: 'Beaters in the seeker phase',
 };
 
 const SHOW_MS = 2000;        // chip and speech bubble
@@ -50,20 +52,13 @@ const GOLD = '#ffd740';
 const PLAIN = 'rgba(255,255,255,0.3)';
 const MENU_RIGHT = '62px';   // of the moves beside their icon
 const MENU_BOTTOM = 'calc(60px + env(safe-area-inset-bottom, 0px))';
+const SEEKER_LOW_SCREEN = 496; // px; below this height the seeker icon stands beside the column of buttons, which reaches down to it
 const MENU_EDGE = 8;         // px, least distance of the moves to the window edge
 
-let tacticButton = null;
-let chip = null;
 let movesButton = null;
 let movesMenu = null;
 let moveButtons = {};
-let chipTimer = null;
-let isChipOwnStep = false; // shown because this player changed the tactic
-let sendTimer = null;
-let answerTimer = null;
 let lastWheelMs = 0;
-// { choice }: chosen here and not confirmed by the server yet
-let pending = null;
 // { team, tactic, startMs }: the call shown in the speech bubble
 let call = null;
 
@@ -72,61 +67,132 @@ function send(message) {
   if (socket && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
 }
 
-/** Whether this client steers a player whose team has tactics (not a spectator, not in the tutorial). */
+/** Whether this client steers a player whose team has tactics (not a spectator; in the tutorial only where they are taught and in free play). */
 function hasTactics() {
   return Boolean(State.tactics && State.localPlayerId);
 }
 
-// ---- defence tactic ----
+// ---- choosing a tactic ----
 
-function chipText() {
-  const { phase, tactic, choice } = State.tactics;
-  const chosen = pending ? pending.choice : choice;
-  const { t } = I18N;
-  if (phase !== 'defence') return t('Next: {tactic}', { tactic: t(chosen ? TACTIC_NAMES[chosen] : 'Auto') });
-  if (chosen) return t(TACTIC_NAMES[chosen]);
-  return pending || !tactic ? t('Auto') : t('{tactic} (auto)', { tactic: t(TACTIC_NAMES[tactic]) });
+/**
+ * An icon that steps through tactics, and the chip beside it that shows the tactic for a moment.
+ * names: server name -> label, in the order of the steps; messageType: tells the server the choice;
+ * played/chosen(): the tactic the team plays now and the one its humans chose (null if none);
+ * canShow(): whether the chip may show without a step of this player; label(name): text of the chip.
+ */
+class TacticPicker {
+  constructor({ names, messageType, played, chosen, canShow = () => true, label = (name) => name }) {
+    Object.assign(this, { names, messageType, played, chosen, canShow, label });
+    this.button = null;
+    this.chip = null;
+    this.isOwnStep = false; // the chip shows because this player changed the tactic
+    this.pending = null;    // chosen here and not confirmed by the server yet
+    this.chipTimer = null;
+    this.sendTimer = null;
+    this.answerTimer = null;
+  }
+
+  create({ id, glyph, title, bottom }) {
+    this.button = makeIcon(`${id}Button`, glyph, title, bottom);
+    onActivate(this.button, () => { this.button.blur(); this.step(); });
+    this.button.addEventListener('mouseenter', () => this.showChip());
+    this.chip = document.createElement('button');
+    this.chip.id = `${id}Chip`;
+    // above the panel of the line-up (startup.js), which reaches the chip on phones
+    this.chip.style.cssText = `position: fixed; right: 62px; bottom: calc(${bottom}px + env(safe-area-inset-bottom, 0px)); z-index: 1101; `
+      + `height: 40px; padding: 0 14px; background: rgba(0,0,0,0.75); color: ${GOLD}; border: 2px solid ${GOLD}; border-radius: 20px; `
+      + 'font-size: 15px; font-weight: bold; font-family: sans-serif; white-space: nowrap; cursor: pointer; '
+      + `opacity: 0; pointer-events: none; transition: opacity ${FADE_MS}ms ease; user-select: none; touch-action: manipulation;`;
+    onActivate(this.chip, () => { this.chip.blur(); this.step(); });
+    document.body.appendChild(this.chip);
+  }
+
+  current() {
+    return this.pending || this.chosen() || this.played();
+  }
+
+  updateText() {
+    const name = this.current();
+    this.chip.textContent = name ? this.label(I18N.t(this.names[name])) : '';
+  }
+
+  hideChip() {
+    clearTimeout(this.chipTimer);
+    this.chip.style.opacity = '0';
+    this.chip.style.pointerEvents = 'none';
+  }
+
+  /** Show the chip for a moment. */
+  showChip(isOwnStep = false) {
+    if (!this.chip || !hasTactics() || !this.current() || (!isOwnStep && !this.canShow())) return;
+    this.isOwnStep = isOwnStep;
+    this.updateText();
+    this.chip.style.opacity = '1';
+    this.chip.style.pointerEvents = 'auto';
+    clearTimeout(this.chipTimer);
+    this.chipTimer = setTimeout(() => this.hideChip(), SHOW_MS);
+  }
+
+  /** Go to the next (or previous) tactic. The server hears of the one the player stops at. */
+  step(step = 1) {
+    if (!hasTactics() || State.paused || !this.button || this.button.style.display === 'none') return;
+    const names = Object.keys(this.names);
+    const index = names.indexOf(this.current()); // -1 before the first tactic
+    const choice = names[index < 0 ? (step > 0 ? 0 : names.length - 1) : (index + step + names.length) % names.length];
+    this.pending = choice;
+    this.showChip(true);
+    clearTimeout(this.sendTimer);
+    clearTimeout(this.answerTimer);
+    this.sendTimer = setTimeout(() => {
+      this.sendTimer = null;
+      if (hasTactics() && this.chosen() === choice) { this.pending = null; return; }
+      send({ type: this.messageType, tactic: choice });
+      this.answerTimer = setTimeout(() => { this.pending = null; }, ANSWER_MS);
+    }, SEND_DELAY_MS);
+  }
+
+  /** After a `tactics` message. */
+  onMessage() {
+    if (this.pending && !this.sendTimer && this.chosen() === this.pending) { this.pending = null; clearTimeout(this.answerTimer); }
+  }
+
+  /** The team has no such tactic (any more). */
+  clear() {
+    this.hideChip();
+    clearTimeout(this.sendTimer);
+    this.sendTimer = null;
+    this.pending = null;
+  }
 }
 
-function hideChip() {
-  clearTimeout(chipTimer);
-  chip.style.opacity = '0';
-  chip.style.pointerEvents = 'none';
-}
+const defence = new TacticPicker({
+  names: DEFENCE_NAMES,
+  messageType: 'set_defence_tactic',
+  played: () => State.tactics.tactic,
+  chosen: () => State.tactics.choice,
+  canShow: () => State.tactics.phase === 'defence',
+  label: (tactic) => (State.tactics.phase === 'defence' ? tactic : I18N.t('Next: {tactic}', { tactic })),
+});
+const seekers = new TacticPicker({
+  names: SEEKER_NAMES,
+  messageType: 'set_seeker_tactic',
+  played: () => State.tactics.seeker_tactic,
+  chosen: () => State.tactics.seeker_choice,
+});
 
-/** Show the chip for a moment; outside of the defence only after a step of this player (`isOwnStep`). */
-function showChip(isOwnStep = false) {
-  if (!chip || !hasTactics() || (!isOwnStep && State.tactics.phase !== 'defence')) return;
-  isChipOwnStep = isOwnStep;
-  chip.textContent = chipText();
-  chip.style.opacity = '1';
-  chip.style.pointerEvents = 'auto';
-  clearTimeout(chipTimer);
-  chipTimer = setTimeout(hideChip, SHOW_MS);
-}
-
-/** Go to the next (or previous) choice. The server hears of the one the player stops at. */
 export function stepTactic(step = 1) {
-  if (!hasTactics() || State.paused) return;
-  const current = CHOICES.indexOf(pending ? pending.choice : State.tactics.choice);
-  const choice = CHOICES[(current + step + CHOICES.length) % CHOICES.length];
-  pending = { choice };
-  showChip(true);
-  clearTimeout(sendTimer);
-  clearTimeout(answerTimer);
-  sendTimer = setTimeout(() => {
-    sendTimer = null;
-    if (State.tactics && State.tactics.choice === choice) { pending = null; return; }
-    send({ type: 'set_defence_tactic', tactic: choice });
-    answerTimer = setTimeout(() => { pending = null; }, ANSWER_MS);
-  }, SEND_DELAY_MS);
+  defence.step(step);
+}
+
+export function stepSeekerTactic() {
+  seekers.step();
 }
 
 function onWheel(e) {
   // zooming, and scrolling in a menu or popup
   if (e.ctrlKey || !e.deltaY || !hasTactics()) return;
   const overGame = State.canvas.parentElement.contains(e.target) || e.target === document.body || e.target === document.documentElement
-    || [tacticButton, chip].includes(e.target);
+    || [defence.button, defence.chip].includes(e.target);
   if (!overGame) return;
   const now = performance.now();
   if (now - lastWheelMs < WHEEL_STEP_MS) return;
@@ -147,6 +213,8 @@ function closeMenu() {
 
 /** Put the moves around the cursor, or beside their icon. */
 function placeMenu(isAtCursor) {
+  // the cursor often is on a bubble of the tutorial (z-index 2000)
+  movesMenu.style.zIndex = State.isTutorial ? '2001' : '1001';
   if (!isAtCursor || State.isTouchDevice || State.usesGamepad || !State.mousePos) {
     Object.assign(movesMenu.style, { left: 'auto', top: 'auto', right: MENU_RIGHT, bottom: MENU_BOTTOM });
     return;
@@ -166,6 +234,7 @@ export function toggleMoves(isAtCursor = false) {
   buildMoveButtons();
   updateMoves();
   movesMenu.style.display = 'grid';
+  seekers.hideChip(); // at the same place as the moves beside their icon
   placeMenu(isAtCursor);
 }
 
@@ -245,28 +314,27 @@ function makeIcon(id, glyph, title, bottom) {
   return btn;
 }
 
+/** The seeker icon and its chip: above the other two, or beside them on low screens. */
+function placeSeekerIcon() {
+  const isLow = window.innerHeight < SEEKER_LOW_SCREEN;
+  seekers.button.style.right = isLow ? '62px' : '10px';
+  seekers.chip.style.right = isLow ? '114px' : '62px';
+}
+
 /** Create the icons, hidden, on the first call; they show once the server sent tactics. */
 export function ensureTacticsButtons() {
-  if (tacticButton) return;
-  tacticButton = makeIcon('tacticButton', '🛡', State.isTouchDevice ? ICON_TITLES.tacticTouch : ICON_TITLES.tactic, 12);
-  onActivate(tacticButton, () => { tacticButton.blur(); stepTactic(); });
-  tacticButton.addEventListener('mouseenter', () => showChip());
+  if (defence.button) return;
+  const title = (name) => ICON_TITLES[State.isTouchDevice ? `${name}Touch` : name];
+  defence.create({ id: 'tactic', glyph: '🛡', title: title('tactic'), bottom: 12 });
+  seekers.create({ id: 'seekerTactic', glyph: '🚩', title: title('seeker'), bottom: 108 });
+  placeSeekerIcon();
+  window.addEventListener('resize', placeSeekerIcon);
 
-  chip = document.createElement('button');
-  chip.id = 'tacticChip';
-  // above the panel of the line-up (startup.js), which reaches the chip on phones
-  chip.style.cssText = 'position: fixed; right: 62px; bottom: calc(12px + env(safe-area-inset-bottom, 0px)); z-index: 1101; '
-    + `height: 40px; padding: 0 14px; background: rgba(0,0,0,0.75); color: ${GOLD}; border: 2px solid ${GOLD}; border-radius: 20px; `
-    + 'font-size: 15px; font-weight: bold; font-family: sans-serif; white-space: nowrap; cursor: pointer; '
-    + `opacity: 0; pointer-events: none; transition: opacity ${FADE_MS}ms ease; user-select: none; touch-action: manipulation;`;
-  onActivate(chip, () => { chip.blur(); stepTactic(); });
-  document.body.appendChild(chip);
-
-  movesButton = makeIcon('movesButton', '📋', State.isTouchDevice ? ICON_TITLES.movesTouch : ICON_TITLES.moves, 60);
+  movesButton = makeIcon('movesButton', '📋', title('moves'), 60);
   onActivate(movesButton, () => { movesButton.blur(); toggleMoves(); });
   movesMenu = document.createElement('div');
   movesMenu.id = 'movesMenu';
-  movesMenu.style.cssText = 'position: fixed; z-index: 1001; '
+  movesMenu.style.cssText = 'position: fixed; '
     + 'display: none; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; width: min(440px, calc(66vw - 70px));';
   document.body.appendChild(movesMenu);
 
@@ -278,28 +346,35 @@ export function ensureTacticsButtons() {
 
 /** Show the icons that have something to offer; called after every message that can change it. */
 export function updateTacticsButtons() {
-  if (!tacticButton) return;
+  if (!defence.button) return;
   const visible = hasTactics();
   const hasMoves = visible && Object.keys(State.tactics.moves).length > 0;
   const display = (element, on) => { const value = on ? 'flex' : 'none'; if (element.style.display !== value) element.style.display = value; };
-  display(tacticButton, visible);
+  const hasSeekers = visible && Boolean(State.tactics.seeker_tactic);
+  const seekersEntered = hasSeekers && seekers.button.style.display === 'none';
+  display(defence.button, visible);
   display(movesButton, hasMoves);
-  if (!visible) hideChip();
+  display(seekers.button, hasSeekers);
+  if (!visible) defence.clear();
+  if (!hasSeekers) seekers.clear();
+  if (seekersEntered) seekers.showChip();
   if (!hasMoves) closeMenu();
 }
 
-/** Handle a `tactics` message: the state of the own team's tactics. */
+/** Handle a `tactics` message: the state of the own team's tactics, `team` null when it has none any more. */
 export function handleTactics(message) {
   const before = State.tactics;
-  State.tactics = message;
-  if (!tacticButton) return; // sent before the initial state
-  if (pending && !sendTimer && message.choice === pending.choice) { pending = null; clearTimeout(answerTimer); }
+  State.tactics = message.team === null ? null : message;
+  if (!defence.button) return; // sent before the initial state
   updateTacticsButtons();
   if (!hasTactics()) return;
-  chip.textContent = chipText();
-  if (message.phase !== 'defence' && !isChipOwnStep) hideChip();
-  // a teammate changed it
-  if (before && before.team === message.team && before.choice !== message.choice) showChip();
+  const isSameTeam = before && before.team === message.team;
+  for (const [picker, key] of [[defence, 'choice'], [seekers, 'seeker_choice']]) {
+    picker.onMessage();
+    picker.updateText();
+    if (isSameTeam && before[key] !== message[key]) picker.showChip(picker.isOwnStep && picker.chip.style.opacity === '1'); // maybe a teammate
+  }
+  if (message.phase !== 'defence' && !defence.isOwnStep) defence.hideChip();
   movesButton.style.borderColor = message.requested ? GOLD : PLAIN;
   if (isMenuOpen()) updateMoves();
 }
@@ -307,7 +382,7 @@ export function handleTactics(message) {
 /** Handle a `defence_call` message: a team starts to defend or changes its tactic. */
 export function handleDefenceCall(message) {
   call = { team: message.team, tactic: message.tactic, startMs: performance.now() };
-  if (State.tactics && message.team === State.tactics.team) showChip();
+  if (State.tactics && message.team === State.tactics.team) defence.showChip();
 }
 
 /** Draw the speech bubble of the last defence call above the defending keeper, in every view. */

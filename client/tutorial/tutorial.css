@@ -433,15 +433,15 @@
     font-size: 0.85rem;
 }
 
-.tutorial-part[data-part="complete"] {
-    grid-column: 1 / -1;
+.tutorial-part[data-part="beginner"],
+.tutorial-part[data-part="advanced"] {
     border-color: transparent;
     color: #ffffff;
     background: linear-gradient(135deg, #9a6b30, #764ba2) border-box;
 }
 
 /* no gap beside the last one */
-.tutorial-part:last-child:nth-child(even) {
+.tutorial-part:last-child:nth-child(odd) {
     grid-column: 1 / -1;
 }
 

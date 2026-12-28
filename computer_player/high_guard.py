@@ -84,12 +84,18 @@ class HighGuardConditions:
         behind = sum(not player.is_knocked_out and hoop_distance(player.position, roster.own_hoops) < volleyball_distance for player in players)
         return behind >= self.min_players_behind and self._has_beater_in_position(roster, seeker_focus_ids, volleyball_distance)
 
-    def end_reason(self, ctx: StepContext, roster: TeamRoster, possession_team: Optional[int], seeker_focus_ids: Set[str]) -> Optional[str]:
-        """Why the running high guard ends now, None if it goes on. `possession_team`: the last team in actual possession."""
+    def end_reason(self, ctx: StepContext, roster: TeamRoster, possession_team: Optional[int], seeker_focus_ids: Set[str],
+                   is_chosen: bool = False) -> Optional[str]:
+        """
+        Why the running high guard ends now, None if it goes on. `possession_team`: the last team in actual possession.
+        is_chosen: humans chose it, then only the first of the end conditions counts.
+        """
         if ctx.events.goal_scored_by == 1 - roster.team:
             return "goal_conceded"
         if possession_team == roster.team:
             return "volleyball_won"
+        if is_chosen:
+            return None
         state = self.logic.state
         carrier = self._carrier(ctx, roster)
         opponents = sum(not state.players[player_id].is_knocked_out for player_id in roster.opponent_chaser_keeper_ids

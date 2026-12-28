@@ -1696,7 +1696,7 @@ async def websocket_game(websocket: WebSocket, room_id: str, player_id: str):
 
     Client messages: binary frames with the steering direction (two little-endian float16, x and y),
     and JSON with `type` player_input (the same direction), throw_start, throw_end, claim,
-    switch_player, set_defence_tactic, request_move, throw_assist, get_match_stats, rematch (after the game), settings_open, settings_close or tutorial_step (tutorial rooms only).
+    switch_player, set_defence_tactic, set_seeker_tactic, request_move, throw_assist, get_match_stats, rematch (after the game), settings_open, settings_close or tutorial_step (tutorial rooms only).
 
     Server messages: initial_state once, then a binary state update per game tick (layout in
     StateEncoder, state_broadcast.py). JSON in between: game_paused, human_names, team_names, controlled_player,
@@ -1832,7 +1832,7 @@ async def websocket_game(websocket: WebSocket, room_id: str, player_id: str):
                     # also while paused, so a tackle let go during the pause does not stay held
                     room.game_logic.process_action_logic.stop_holding_tackle(controlled_player_id)
 
-                if room.paused and message_type in ("player_input", "throw_start", "throw_end", "claim", "switch_player", "set_defence_tactic", "request_move"):
+                if room.paused and message_type in ("player_input", "throw_start", "throw_end", "claim", "switch_player", "set_defence_tactic", "set_seeker_tactic", "request_move"):
                     continue
 
                 if room.is_starting_up() and message_type in ("throw_start", "claim"):
@@ -1886,13 +1886,15 @@ async def websocket_game(websocket: WebSocket, room_id: str, player_id: str):
                             "reason": failure_reason,
                         })
 
-                elif message_type in ("set_defence_tactic", "request_move"):
+                elif message_type in ("set_defence_tactic", "set_seeker_tactic", "request_move"):
                     # for the team of the steered player; spectators have none
                     player = room.game_state.players.get(room.controlled_player_by_player.get(player_id))
                     if player is None or room.computer_player is None or room.game_state.is_game_over:
                         continue
                     if message_type == "set_defence_tactic":
                         accepted = room.computer_player.set_defence_tactic(player.team, message.get("tactic"))
+                    elif message_type == "set_seeker_tactic":
+                        accepted = room.computer_player.set_seeker_tactic(player.team, message.get("tactic"))
                     else:
                         accepted = room.computer_player.request_move(player.team, message.get("move"))
                     if accepted:
@@ -2025,7 +2027,8 @@ async def broadcast_state(room: GameRoom):
 async def broadcast_tactics(room: GameRoom):
     """
     Tell the humans of a team its tactics (`tactics`, see ComputerPlayerOrchestrator.tactics_state) when they changed, and the
-    defending team and the spectators the defence tactic when it is announced (`defence_call`).
+    defending team and the spectators the defence tactic when it is announced (`defence_call`). `team` is null in a
+    `tactics` message when the team has none any more (in the tutorial, after the scenes with tactics).
     The other team must not learn either, so nothing is sent to it: hiding it in the client would not be enough.
     """
     if room.computer_player is None:
@@ -2044,8 +2047,8 @@ async def broadcast_tactics(room: GameRoom):
         message = states.get(team)
         if message != room.client_tactics.get(client_id):
             room.client_tactics[client_id] = message
-            if message is not None:
-                tactics_payloads[client_id] = json.dumps(message, separators=(',', ':'))
+            if message is not None or team is not None:
+                tactics_payloads[client_id] = json.dumps(message or {"type": "tactics", "team": None}, separators=(',', ':'))
         # a client that has just connected is not told of a call from before
         is_new = client_id in room.client_defence_calls and room.client_defence_calls[client_id] != call_number
         room.client_defence_calls[client_id] = call_number

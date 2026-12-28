@@ -1,11 +1,13 @@
 """Computer player of the tutorial room: acts out the scenes that TutorialDirector stages."""
 import logging
+from dataclasses import replace
 from typing import List, Optional
 
 from core.game_logic.game_logic import GameLogic
 from core.entities import Vector2
 from computer_player.computer_player import ComputerPlayer
-from computer_player.computer_player_orchestrator import ComputerPlayerOrchestrator
+from computer_player.computer_player_orchestrator import ComputerPlayerOrchestrator, DefenceCall
+from computer_player.moves.move import Move
 from config import Config
 
 
@@ -16,6 +18,9 @@ class ScriptedComputerPlayer(ComputerPlayer):
     Behavior is selected by named modes set by the TutorialDirector. The default
     mode keeps every CPU player fully stopped (CPU players have min_dir=0 and
     min_speed=0, so a zero direction halts them completely).
+
+    In the modes `free_play` and `tactics` the normal ComputerPlayerOrchestrator steers (`_delegate`). Only there the
+    trainee has tactics and moves: the methods for them are passed on to it.
     """
 
     def __init__(self,
@@ -28,8 +33,11 @@ class ScriptedComputerPlayer(ComputerPlayer):
         super().__init__(game_logic, computer_player_log_level=computer_player_log_level, logger_name=logger_name)
         self.mode = 'idle'
         self.mode_kwargs = {}
-        self._free_play_delegate = None
-        # Skill level per team from the room lobby; only the free play delegate uses it
+        self._delegate: Optional[ComputerPlayerOrchestrator] = None
+        self._defence_call_offset = 0 # defence calls of earlier delegates, whose numbers start at 1 again
+        self.requested_move: Optional[Move] = None # mode `tactics`: the move the trainee asked for, once it has started
+        self.is_request_dropped = False # mode `tactics`: a request could not be started in time
+        # Skill level per team from the room lobby; only free play uses it
         # (None: the orchestrator's own default).
         self.skill_levels = list(skill_levels) if skill_levels else None
 
@@ -39,8 +47,8 @@ class ScriptedComputerPlayer(ComputerPlayer):
         levels = list(self.skill_levels) if self.skill_levels else ['high', 'high']
         levels[team] = level
         self.skill_levels = levels
-        if self._free_play_delegate is not None:
-            self._free_play_delegate.set_skill(team, level)
+        if self._delegate is not None and self.mode == 'free_play':
+            self._delegate.set_skill(team, level)
 
     def set_mode(self, mode: str, **kwargs):
         """Switch the scripted behavior mode; kwargs parameterize the mode."""
@@ -50,8 +58,13 @@ class ScriptedComputerPlayer(ComputerPlayer):
         # the trainee's own held tackle goes on
         for player in self.cpu_players:
             player.is_holding_tackle = False
-        if mode != 'free_play':
-            self._free_play_delegate = None
+        if self._delegate is not None and self._delegate.defence_call is not None:
+            self._defence_call_offset += self._delegate.defence_call.number
+        self._delegate = None
+        self.requested_move = None
+        self.is_request_dropped = False
+        if mode == 'tactics':
+            self._start_tactics()
         self.logger.debug("ScriptedComputerPlayer mode set to %s %s", mode, kwargs)
 
     def make_move(self, dt: float, cpu_player_ids: List[str]):
@@ -61,6 +74,54 @@ class ScriptedComputerPlayer(ComputerPlayer):
         if handler is None:
             handler = self._mode_idle
         handler(dt)
+
+    # ---- tactics of the trainee's team ----
+
+    @property
+    def defence_call(self) -> Optional[DefenceCall]:
+        """The last announced defence tactic, with a number that goes on counting over the scenes."""
+        call = self._delegate.defence_call if self._delegate is not None else None
+        return replace(call, number=call.number + self._defence_call_offset) if call is not None else None
+
+    @property
+    def defence_choice(self) -> Optional[str]:
+        """The defence tactic the trainee's team has chosen in mode `tactics`."""
+        return self._delegate.defence_choices[self.mode_kwargs['team']]
+
+    def tactics_state(self, team: int) -> Optional[dict]:
+        """See ComputerPlayerOrchestrator. A scene that teaches one move (`accepted_move`) only offers that one."""
+        if self._delegate is None:
+            return None
+        state = self._delegate.tactics_state(team)
+        accepted_move = self.mode_kwargs.get('accepted_move')
+        if accepted_move is not None:
+            state['moves'] = {name: is_possible and name == accepted_move for name, is_possible in state['moves'].items()}
+        return state
+
+    @property
+    def seeker_choice(self) -> Optional[str]:
+        """The seeker tactic the trainee's team has chosen in mode `tactics`."""
+        return self._delegate.beater_seeker_focus.choices[self.mode_kwargs['team']]
+
+    def set_defence_tactic(self, team: int, tactic: str) -> bool:
+        """See ComputerPlayerOrchestrator."""
+        return self._delegate is not None and self._delegate.set_defence_tactic(team, tactic)
+
+    def set_seeker_tactic(self, team: int, tactic: str) -> bool:
+        """See ComputerPlayerOrchestrator."""
+        return self._delegate is not None and self._delegate.set_seeker_tactic(team, tactic)
+
+    def request_move(self, team: int, move_name: str) -> bool:
+        """See ComputerPlayerOrchestrator. In a scene, only the move it teaches is accepted, and only once."""
+        if self._delegate is None:
+            return False
+        if self.mode == 'tactics' and (move_name != self.mode_kwargs.get('accepted_move') or self.requested_move is not None):
+            return False
+        return self._delegate.request_move(team, move_name)
+
+    def freeze(self) -> None:
+        """Mode `tactics`: everybody stops; the tactics stay on the trainee's screen."""
+        self.mode_kwargs['is_frozen'] = True
 
     # ---- helpers ----
 
@@ -171,11 +232,14 @@ class ScriptedComputerPlayer(ComputerPlayer):
 
     def _mode_walk_waypoints(self, dt: float):
         """One CPU strolls back and forth along waypoints (used as tackle/beat target)."""
-        walker_id = self.mode_kwargs.get('walker_id')
+        self._stop_all_except({self.mode_kwargs.get('walker_id')})
+        self._walk_waypoints()
+
+    def _walk_waypoints(self):
+        """Steer the player `walker_id` of the mode to its next waypoint."""
         waypoints = self.mode_kwargs.get('waypoints', [])
         speed = self.mode_kwargs.get('speed', 0.25)  # slow stroll so the trainee can catch/hit them
-        self._stop_all_except({walker_id})
-        walker = self._get_player(walker_id)
+        walker = self._get_player(self.mode_kwargs.get('walker_id'))
         if walker is None or not waypoints or walker.is_knocked_out:
             return
         index = self.mode_kwargs.get('_index', 0) % len(waypoints)
@@ -387,12 +451,50 @@ class ScriptedComputerPlayer(ComputerPlayer):
 
     def _mode_free_play(self, dt: float):
         """Graduation free play: delegate to the normal computer player orchestrator."""
-        if self._free_play_delegate is None:
-            self._free_play_delegate = ComputerPlayerOrchestrator(
-                self.logic,
-                computer_player_log_level=self.logger.level,
-                logger_name=self.logger.name,
-                skill_levels=self.skill_levels,
-                **Config.COMPUTER_PLAYER_KWARGS
-            )
-        self._free_play_delegate.make_move(dt, self.cpu_player_ids)
+        if self._delegate is None:
+            self._delegate = self._create_orchestrator(self.skill_levels, **Config.COMPUTER_PLAYER_KWARGS)
+        self._delegate.make_move(dt, self.cpu_player_ids)
+
+    def _create_orchestrator(self, skill_levels: Optional[List[str]], **kwargs) -> ComputerPlayerOrchestrator:
+        """A normal computer player that logs like this one."""
+        return ComputerPlayerOrchestrator(
+            self.logic, computer_player_log_level=self.logger.level, logger_name=self.logger.name, skill_levels=skill_levels, **kwargs)
+
+    def _start_tactics(self):
+        """
+        Mode `tactics`: create the orchestrator of the scene. It starts no move by itself. The trainee's team plays at the highest
+        skill level and the opponents at the lowest one, so that what the trainee asks for usually works.
+
+        Mode kwargs: team (of the trainee), steered_ids (players the orchestrator steers, the others stand still),
+        choice (defence tactic at the start), box_defence_probability, seeker_choice (seeker tactic at the start),
+        waits_for_tactic (everybody stands still until the trainee chooses this defence tactic),
+        waits_for_request (everybody stands still until the trainee asks for a move), accepted_move (the only
+        one accepted, None: none), walker_id and waypoints (a player strolling along them).
+        """
+        kwargs = dict(Config.COMPUTER_PLAYER_KWARGS)
+        kwargs['moves'] = {name: {**params, 'start_probability_per_second': 0.0} for name, params in kwargs['moves'].items()}
+        kwargs['box_defence_probability'] = self.mode_kwargs.get('box_defence_probability', 0.0)
+        kwargs['high_guard_probability'] = 0.0
+        skill_levels = ['high' if team == self.mode_kwargs['team'] else 'low' for team in (0, 1)]
+        self._delegate = self._create_orchestrator(skill_levels, **kwargs)
+        if self.mode_kwargs.get('choice') is not None:
+            self._delegate.set_defence_tactic(self.mode_kwargs['team'], self.mode_kwargs['choice'])
+        if self.mode_kwargs.get('seeker_choice') is not None:
+            self._delegate.set_seeker_tactic(self.mode_kwargs['team'], self.mode_kwargs['seeker_choice'])
+        self._delegate.observe(self.mode_kwargs['steered_ids'])
+
+    def _mode_tactics(self, dt: float):
+        """The orchestrator plays the scene, in a scene about a move from the trainee's request on. See _start_tactics."""
+        steered_ids = self.mode_kwargs['steered_ids']
+        is_waiting = self.mode_kwargs.get('waits_for_request') and self.requested_move is None and not self._delegate.move_requests
+        is_waiting = is_waiting or self.mode_kwargs.get('waits_for_tactic') not in (None, self.defence_choice)
+        if is_waiting or self.mode_kwargs.get('is_frozen'):
+            self._mode_idle(dt)
+            self._delegate.observe(steered_ids)
+            return
+        self._stop_all_except(set(steered_ids))
+        self._delegate.make_move(dt, steered_ids)
+        if self.requested_move is None:
+            self.requested_move = next((move for move in self._delegate.active_moves if move.forced), None)
+            self.is_request_dropped = bool(self.mode_kwargs.get('waits_for_request')) and self.requested_move is None and not self._delegate.move_requests
+        self._walk_waypoints()

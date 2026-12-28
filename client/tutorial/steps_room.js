@@ -3,15 +3,15 @@
 // 'q4a:room_state' CustomEvent for interaction detection.
 
 import { runSections, saveState, clearState, currentPart, returnToTutorialRoom, askWhatNext, FREE_PLAY } from './engine.js';
-import { COMPLETE } from './parts.js';
+import { BEGINNER } from './parts.js';
 import { QUIPS } from './donatella.js';
 
 const TARGET_SLOT = 'team_a_chaser_1';
 
 const partId = currentPart();
-// Played on its own, the game room part ends where the complete tutorial goes on to the game.
+// Played on its own, the game room part ends where the beginner tutorial goes on to the game.
 const startGame = window.startGame;
-if (partId !== COMPLETE) window.startGame = () => { if (context.finishPart) context.finishPart(); };
+if (partId !== BEGINNER) window.startGame = () => { if (context.finishPart) context.finishPart(); };
 
 function domRect(selector) {
     const el = document.querySelector(selector);
@@ -46,7 +46,7 @@ function myPlayer() {
 }
 
 function persistHandoffToGamePage() {
-    if (partId !== COMPLETE) return;
+    if (partId !== BEGINNER) return;
     // The Start click navigates away; make sure the game page resumes at Controls.
     saveState({ active: true, section: 'controls', step: 0 });
 }
@@ -172,7 +172,7 @@ async function leavePart(result) {
 }
 
 runSections(sections, context).then((result) => {
-    if (partId !== COMPLETE) {
+    if (partId !== BEGINNER) {
         leavePart(result);
         return;
     }

@@ -68,7 +68,7 @@ You should see output indicating the server is running. The game will be availab
 1. Open your web browser
 2. Go to `http://localhost:8000`
 3. Create a room, drag your player to a team and position in the room lobby, and start the game! Choose your starting position on the sideline and confirm that you are ready. Others join with your room ID; the computer plays the free positions.
-4. New to quadball? Click **Play the Tutorial** in the main lobby and pick the complete tutorial or one part of it (game room, controls, start of the game, rules) — Donatella will guide you through it step by step. Afterwards you can go on in free play or return to the tutorial room.
+4. New to quadball? Click **Play the Tutorial** in the main lobby and pick the beginner tutorial (game room, controls, start of the game, rules), the advanced tutorial (special rules, tactics and moves) or a single part — Donatella will guide you through it step by step. Afterwards you can go on in free play or return to the tutorial room.
 
 ### Stopping the Server
 Press `Ctrl+C` in the terminal where the server is running to stop it.
@@ -84,7 +84,8 @@ Press `Ctrl+C` in the terminal where the server is running to stop it.
 | Before the game: confirm your starting position, or that you are ready | `Space` or the left mouse button | tap on the rest of the pitch |
 | Switch to a computer-controlled teammate, same position | `Q` or `⇆` | `⇆` |
 | Switch to the next position | `E` or `⇅` | `⇅` |
-| Defence tactic of your team: Auto, Hoop, Box | `T`, the mouse wheel or `🛡` | `🛡` |
+| Defence tactic of your team: Hoop, Box, High guard | `T`, the mouse wheel or `🛡` | `🛡` |
+| Beaters in the seeker phase: Seeker focus, Split beaters, Volleyball focus | `G` or `🚩` | `🚩` |
 | Ask your computer teammates for a move | `R`, the middle mouse button or `📋`, then `1` to `8` or a click | `📋`, then tap the move |
 | Switch the camera: top-down view, 3D broadcast camera, 3D view through a player's eyes | `V` or `🎥` | `🎥` |
 | Turn the 3D camera | hold the right mouse button and drag, or drag `↻` (click `↻` to reset) | drag `↻` (tap to reset) |
@@ -96,9 +97,11 @@ A gamepad works as well: left stick to run, `A` to throw or tackle, `X` to claim
 
 Through a player's eyes the camera turns with your steering: run to the left and it turns left, run backwards (`S`) and it stays. Move the mouse cursor to the lower edge to stop; `↻` turns you to the volleyball. Spectators look through the player who was closest to the volleyball when they switched to this camera, and go on to others with `Q` / `⇆` (same position, both teams) and `E` / `⇅` (next position). In the tutorial this camera is only available while the cameras are explained.
 
-The keeper announces the defence tactic in a speech bubble when your team starts to defend. Only your team and the spectators see it. You can change it at any time: while you defend it is announced again, while you attack it counts for the next defence. It stays until you choose Auto, where the computer picks a tactic for each defence. Only then it also plays the high guard: with both dodgeballs, the beaters go for the volleyball carrier while the others guard its teammates. With several humans in a team the last choice counts. While you attack, the choice is only shown when you change it yourself.
+The keeper announces the defence tactic in a speech bubble when your team starts to defend. Only your team and the spectators see it. You can change it at any time: while you defend it is announced again, while you attack it counts for the next defence. The computer picks a tactic for each defence until somebody in your team chooses one, which then stays. In the high guard the beaters go for the volleyball carrier while the others guard its teammates. The computer only plays it with two dodgeballs in a good position; if you choose it, your team plays it at once and until it wins the volleyball or concedes a goal. With several humans in a team the last choice counts. While you attack, the choice is only shown when you change it yourself.
 
-While your team attacks, you can ask for a move: shift, crossing, block or drive with the volleyball, or one of the beater tactics. Your teammates then play it even if the situation is not good for it; moves that are impossible right now are grey (e.g. both beaters need a dodgeball for "Ready go"). If you hold the volleyball yourself, a block or crossing is run around you, and shift and drive are not available. `R` and the middle mouse button open the moves at the cursor; while they are open, a player steered with the mouse keeps the direction, and a click or tap beside them closes them without a throw. The tutorial has no tactics.
+While your team attacks, you can ask for a move: shift, crossing, block or drive with the volleyball, or one of the beater tactics. Your teammates then play it even if the situation is not good for it; moves that are impossible right now are grey (e.g. both beaters need a dodgeball for "Ready go"). If you hold the volleyball yourself, a block or crossing is run around you, and shift and drive are not available. `R` and the middle mouse button open the moves at the cursor; while they are open, a player steered with the mouse keeps following it, and a click or tap beside them closes them without a throw.
+
+While the seekers are on pitch, `🚩` tells your beaters whom to help: both the seeker (Seeker focus), one of them (Split beaters) or none (Volleyball focus). Until somebody in your team chooses, the computer decides when the seekers enter. In the tutorial there are tactics in the part about them and in free play.
 
 A throw reaches full strength after 0.35 seconds and then leaves by itself; releasing earlier gives a weaker throw. The ball goes where you aim when it leaves, so you can follow a target while charging.
 
@@ -119,7 +122,7 @@ The settings menu has the language, the volume, the throw assist (turns your thr
 - **Lost connections**: the computer takes over the player until you are back, and the page reconnects by itself.
 - **Rematch** after the game in a new room with the same teams, positions and settings.
 - **Statistics** while the game is paused and at its end, per team, per player on the pitch and per person who steered them: goals, catches, possession, throws and their accuracy, knockouts, distance, tackles and more.
-- **Interactive tutorial** with Donatella as your guide, from the first steps to the third-dodgeball rules.
+- **Interactive tutorial** with Donatella as your guide, for beginners from the first steps to the flag catch, and for advanced players with special rules, tactics and moves.
 - **Appearance of the players** in the 3D views: the pen (`✎`) at each position in the room lobby opens a popup with a 3D preview, colours, hairstyles, beards, glasses, body height and a slider for every feature of the face. Body heights are normally distributed (170 ± 10 cm) and only change the picture, not the game. You can edit your own look and those of the computer players; everything else is random.
 - **Game room settings** (`⚙` on the left of the room lobby): your language, whether the room is public, when the seekers enter, and the time limit for choosing a starting position and being ready (20 seconds, can be switched off). All but the language are up to the room creator.
 - **English and German**, switched in the main lobby, the game room settings or the settings menu; each player has their own language. The referee speaks it too if the browser has a voice for it, otherwise English.
@@ -203,7 +206,7 @@ The message types are listed in the docstrings of the two WebSocket handlers in 
 	- `volleyball_possession_calculator.py` — predicts who gets a loose volleyball
 	- `moves/` — rehearsed plays: shift, drive, crossing and block for the volleyball, and the beater tactics
 	- `computer_player_utility/` — motion prediction (also of the seekers circling the flag runner), interceptions, pass and shot decisions, the way around the own hoops, braking at the pitch boundary, and the throw assist for humans
-- `tutorial/` — server side of the tutorial: rooms, the scenes of each step, scripted computer players
+- `tutorial/` — server side of the tutorial: rooms, the scenes of each step (`tactics_scenes.py`: those about tactics and moves), scripted computer players
 - `name_filter/` — foul-language check for player and team names, with its word lists
 - `tools/` — scripts for development (see below)
 - `client/` — browser client, served at `/client`; plain JavaScript without a build step
@@ -211,7 +214,7 @@ The message types are listed in the docstrings of the two WebSocket handlers in 
 	- `player_token.js` — the secret that proves to the server which player this browser is
 	- `profile.js` — your name and look, remembered by the browser
 	- `room_music.js` — background music of the main lobby, the tutorial room and the game room, and its button
-	- `tutorial.html` — tutorial room: Donatella's greeting, pick the complete tutorial or a part of it
+	- `tutorial.html` — tutorial room: Donatella's greeting, pick the beginner or advanced tutorial or a part of it
 	- `room.html` / `room_client.js` — room lobby: teams, positions, names, computer skill, starting roles and room settings
 	- `game.html` — game page, loads `js_game-client/main.js`
 	- `styles.css`, `client_palette.js` — shared styles and colors
@@ -234,7 +237,7 @@ The message types are listed in the docstrings of the two WebSocket handlers in 
 		- `match_stats.js` — panel with the statistics
 		- `startup.js` — box, music, referee calls and whistle of the line-up before the game
 		- `match_replay.js` — slow motion replays of a flag catch and of the goal that ends the overtime, in their boxes
-		- `tactics.js` — defence tactic and moves: icons, chip and the keeper's speech bubble
+		- `tactics.js` — defence tactic, seeker tactic and moves: icons, chip and the keeper's speech bubble
 		- `claim.js`, `player_switch.js`, `settings.js`, `fullscreen.js` — buttons and the settings menu
 		- `config.js`, `palette.js`, `viewport.js`, `utils.js` — sizes, colors, canvas size, helpers
 	- `replay/` — the replay room: loading a recording, playing it, timeline with the events

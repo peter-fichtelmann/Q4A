@@ -1,11 +1,11 @@
-// Game-page tutorial: controls + startup + rules.
+// Game-page tutorial: controls + startup + rules, and advanced_rules + tactics for the advanced one.
 // Talks to the server's TutorialDirector via {type:'tutorial_step'} messages
 // and listens for tutorial_event messages (success / progress / role_change / ball_added / ball_removed).
 
 import {
     runSections, loadState, clearState, saveState, currentPart, returnToTutorialRoom, askWhatNext, FREE_PLAY,
 } from './engine.js';
-import { COMPLETE } from './parts.js';
+import { BEGINNER } from './parts.js';
 import { clearAll } from './bubble_engine.js';
 import { QUIPS } from './donatella.js';
 import * as A from './anchors.js';
@@ -266,18 +266,6 @@ function cameraMode() {
     return state ? state.view.mode : 'topdown';
 }
 
-/** Direction the 3D camera looks in (rad), whichever of the two it is. */
-function cameraYaw() {
-    const view = A.view();
-    if (!view || !view.is3d()) return 0;
-    const ahead = view.screenToPitchDirection(0, -1);
-    return Math.atan2(-ahead.x, -ahead.y);
-}
-
-function angleBetween(a, b) {
-    return Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
-}
-
 /**
  * The camera tour: starts with the camera that is on, then the trainee switches through the others
  * and back. start: that first camera; seen: those explained so far; skipped: the trainee
@@ -304,104 +292,6 @@ const CAMERA_TEXTS = {
     topdown: ['The bird\'s eye view: the game from above,', 'with the best overview.'],
     broadcast: ['The broadcast camera! Same pitch, same game,', 'now seen from a seat in the stands.'],
     player: ['Through your player\'s eyes! Down here', 'you only see what is in front of you.'],
-};
-
-/** Try out steering and turning; only in a 3D camera, and only once it has been explained. */
-function trying3dCamera(ctx) {
-    const tour = cameraTour(ctx);
-    return !tour.skipped && cameraMode() !== 'topdown' && tour.seen.has(cameraMode());
-}
-
-const cameraSteerStep = {
-    when: trying3dCamera,
-    allCameras: true,
-    anchor: () => cameraAnchor(),
-    quip: QUIPS.moving,
-    text: () => (cameraMode() === 'player'
-        ? ['Steer to the left or right and the camera turns', 'with you. Run a curve!']
-        : ['Up is still up, right is still right:', 'you steer exactly as before. Take a few steps!']),
-    interaction: 'client',
-    onEnter: (ctx) => {
-        stageCameraTour(ctx);
-        ctx.triedCamera = cameraMode();
-        ctx.moveAccum = 0;
-        ctx.lastPos = null;
-        ctx.turnAccum = 0;
-        ctx.lastYaw = cameraYaw();
-    },
-    cancel: (ctx) => cameraMode() !== ctx.triedCamera,
-    check: (ctx) => {
-        const me = trainee();
-        if (!me || !me.position) return false;
-        if (ctx.lastPos) {
-            const moved = Math.hypot(me.position.x - ctx.lastPos.x, me.position.y - ctx.lastPos.y);
-            if (moved < 2) ctx.moveAccum += moved; // more is being placed for the scene
-        }
-        ctx.lastPos = { x: me.position.x, y: me.position.y };
-        const yaw = cameraYaw();
-        ctx.turnAccum += angleBetween(yaw, ctx.lastYaw);
-        ctx.lastYaw = yaw;
-        return ctx.moveAccum > 6 && (cameraMode() !== 'player' || ctx.turnAccum > 0.8);
-    },
-    hint: { afterMs: 12000, text: (ctx) => {
-        if (cameraMode() === 'player') {
-            return ctx.isTouch ? 'Push the joystick to the left or right.' : 'Move the mouse to the left or right, or press A or D.';
-        }
-        return ctx.isTouch ? 'Touch the left side for the joystick, as before.'
-            : 'Your player still follows the mouse or WASD/arrows.';
-    } },
-    success: {
-        text: (ctx) => {
-            if (cameraMode() !== 'player') return ['Told you. Up on the screen is always up,', 'no matter where the camera stands.'];
-            return ctx.isTouch
-                ? ['Pull the joystick straight down to run', 'backwards: then the camera does not turn.']
-                : ['S runs backwards without turning. To stop,', 'move the mouse to the lower edge.'];
-        },
-    },
-};
-
-const cameraTurnStep = {
-    when: trying3dCamera,
-    allCameras: true,
-    anchor: () => A.domRect('#viewTurnButton'),
-    quip: QUIPS.sneaky,
-    text: (ctx) => {
-        if (cameraMode() === 'player') {
-            return ctx.isTouch
-                ? ['Lost the ball? Tap ↻ and you turn to it.', 'Drag ↻ to look around.']
-                : ['Lost the ball? Click ↻ and you turn to it.', 'Drag with the right button to look around.'];
-        }
-        return ctx.isTouch
-            ? ['Drag the ↻ button to turn the camera', 'all the way around the pitch.']
-            : ['Hold the right mouse button and drag', 'to turn the camera around the pitch.'];
-    },
-    interaction: 'client',
-    onEnter: (ctx) => {
-        stageCameraTour(ctx);
-        ctx.triedCamera = cameraMode();
-        ctx.turnStart = A.state().view.yaw;
-        // The player camera also turns by steering: there count the uses of ↻ and the right button,
-        // which the view announces without a change of the camera.
-        ctx.turnUsed = false;
-        ctx.onTurnUsed = () => { ctx.turnUsed = true; };
-        document.addEventListener('view-changed', ctx.onTurnUsed);
-    },
-    onLeave: (ctx) => document.removeEventListener('view-changed', ctx.onTurnUsed),
-    cancel: (ctx) => cameraMode() !== ctx.triedCamera,
-    check: (ctx) => (cameraMode() === 'player'
-        ? ctx.turnUsed
-        : Math.abs(A.state().view.yaw - ctx.turnStart) > 0.6),
-    hint: { afterMs: 12000, text: (ctx) => {
-        if (cameraMode() === 'player') return 'The ↻ button is on the right, below 🎥.';
-        return ctx.isTouch ? 'Put a finger on ↻ and slide it sideways.' : 'No right button? Drag the ↻ button instead.';
-    } },
-    success: {
-        text: (ctx) => {
-            if (cameraMode() === 'player') return ['Eyes on the ball, trainee!', 'That is half of quadball.'];
-            return ctx.isTouch ? ['Tap ↻ to turn it back.'] : ['Click ↻ to turn it back.'];
-        },
-        quip: QUIPS.meow,
-    },
 };
 
 /** The trainee switches on to a camera they have not seen yet, and then reads about it. */
@@ -456,14 +346,8 @@ const cameraTourSteps = [
         onEnter: (ctx) => { ctx.cameraTour = null; cameraTour(ctx); },
         onLeave: (ctx) => { ctx.cameraTour = null; cameraTour(ctx); }, // maybe switched while reading
     },
-    { ...cameraSteerStep, id: 'camera_steer_1' },
-    { ...cameraTurnStep, id: 'camera_turn_1' },
     { ...cameraSwitchStep, id: 'camera_switch_1' },
-    { ...cameraSteerStep, id: 'camera_steer_2' },
-    { ...cameraTurnStep, id: 'camera_turn_2' },
     { ...cameraSwitchStep, id: 'camera_switch_2', when: (ctx) => !cameraTour(ctx).skipped && cameraTour(ctx).seen.size < 3 },
-    { ...cameraSteerStep, id: 'camera_steer_3' },
-    { ...cameraTurnStep, id: 'camera_turn_3' },
     {
         id: 'camera_back',
         when: (ctx) => !cameraTour(ctx).skipped && cameraMode() !== cameraTour(ctx).start,
@@ -492,6 +376,65 @@ function passAnchor() {
         if (receiver) return A.playerRect(receiver.id, 1.2);
     }
     return volleyballRect();
+}
+
+// ---- tactics ----
+// The scenes are in tutorial/tactics_scenes.py; the computer players in them are those of a real match.
+
+function tacticAnchor() {
+    return A.domRect('#tacticButton');
+}
+
+function seekerTacticAnchor() {
+    return A.domRect('#seekerTacticButton');
+}
+
+function ownBeaterRects() {
+    return A.findPlayers((p) => p.team === traineeTeam() && p.role === 'beater').map((p) => A.playerRect(p.id, 1.2)).filter(Boolean);
+}
+
+function ownKeeperRect() {
+    const keeper = teammate('keeper');
+    return keeper ? A.playerRect(keeper.id, 1.2) : null;
+}
+
+/** Stage `scenario` unless the scene of the step before, which asked for the same tactic, still runs. */
+function stageAfter(scenarioBefore, scenario) {
+    return (ctx) => { if (ctx.scenario !== scenarioBefore) ctx.sendScenario(scenario); };
+}
+
+/** How to ask for a move: `number` is its key, `label` its name in the menu. */
+function howToAsk(number, label) {
+    return (ctx) => (ctx.isTouch
+        ? I18N.t('Tap 📋, then "{move}".', { move: I18N.t(label) })
+        : I18N.t('Press R or the middle mouse button, then {number}.', { number }));
+}
+
+/**
+ * A step in which the trainee asks for a move and watches it.
+ * text: what the move is; running: { text } while it is played; success: { text } when to use it;
+ * retry: { hint } when the scene is staged anew, otherwise how to ask for the move.
+ */
+function moveStep({ id, number, label, text, running, success, retry }) {
+    return {
+        id,
+        scenario: id,
+        anchor: () => A.domRect('#movesButton'),
+        quip: number % 2 ? QUIPS.stepByStep : undefined,
+        text,
+        interaction: 'server',
+        hint: { afterMs: 1, text: howToAsk(number, label) },
+        progressUpdates: {
+            running: { ...running, hint: ' ' },
+            retry: { text, hint: retry ? retry.hint : howToAsk(number, label) },
+        },
+        success: {
+            text: (ctx) => (ctx.outcome === 'failed'
+                ? [I18N.t('Not every move works out.'), ...I18N.t(success.text)]
+                : success.text),
+            quip: (ctx) => (ctx.outcome === 'failed' ? undefined : QUIPS.meow),
+        },
+    };
 }
 
 // ---- sections ----
@@ -661,59 +604,6 @@ const sections = [
                 hint: { afterMs: 20000, text: 'You must be in contact with the carrier when you tackle.' },
                 success: {
                     text: ['Flattened! Tackling stops carriers cold.'],
-                },
-            },
-            {
-                id: 'stalled_volleyball',
-                scenario: 'stalled_demo',
-                anchor: () => {
-                    const carrier = opponent((p) => p.has_ball);
-                    return carrier ? A.playerRect(carrier.id, 1.2) : volleyballRect();
-                },
-                quip: QUIPS.must,
-                text: (ctx) => ctx.isTouch
-                    ? ['Now do not let go: touch the carrier and', 'hold the right side to keep tackling.']
-                    : ['Now do not let go: touch the carrier and', 'hold space to keep tackling.'],
-                interaction: 'server',
-                hint: { afterMs: 20000, text: (ctx) => (ctx.isTouch
-                    ? 'Stay in contact and keep holding, or the count resets.'
-                    : 'Stay in contact and hold space, or the count resets.') },
-                progressUpdates: {
-                    countdown: {
-                        text: ['See the countdown? At zero the stalled ball goes', 'to the closest opponent chaser or keeper: you!'],
-                        anchor: () => volleyballRect(),
-                    },
-                },
-                success: {
-                    text: ['Stalled ball! Tackled for 10 seconds,', 'the carrier has to give it up.'],
-                    quip: QUIPS.meow,
-                },
-            },
-            {
-                id: 'claim',
-                scenario: 'claim_practice',
-                anchor: (ctx) => claimButtonRect(ctx),
-                cameraTarget: thirdDodgeballPosition,
-                extraHighlight: (ctx) => thirdDodgeballRect(ctx),
-                quip: QUIPS.betting,
-                text: (ctx) => ctx.isTouch
-                    ? ['They hold both dodgeballs: the free one is ours.', 'Tap CLAIM to call dibs on it!']
-                    : ['They hold both dodgeballs: the free one is ours.', 'Press C (or click CLAIM) to call dibs!'],
-                interaction: 'server',
-                onEnter: (ctx) => { ctx.thirdDodgeballId = null; },
-                hint: { afterMs: 15000, text: (ctx) => (ctx.isTouch
-                    ? 'The pulsing CLAIM button sits bottom right.'
-                    : 'Press C — the pulsing CLAIM button is bottom right.') },
-                progressUpdates: {
-                    claiming: {
-                        text: ['Claimed! You now run there on autopilot', 'until the ball is in your hands.'],
-                        anchor: (ctx) => thirdDodgeballRect(ctx),
-                    },
-                    walked: { hint: 'Use CLAIM this time instead of walking there.' },
-                },
-                success: {
-                    text: ['Got it! Claiming is the fast lane', 'to the third dodgeball.'],
-                    quip: QUIPS.meow,
                 },
             },
             {
@@ -914,27 +804,6 @@ const sections = [
                 },
             },
             {
-                id: 'protected_keeper',
-                scenario: 'protected_keeper_demo',
-                anchor: () => traineeRect(1.2),
-                quip: QUIPS.must,
-                text: ['Ball in hand, in your zone, your first touch', 'since they had it: you are a protected keeper!'],
-                interaction: 'server',
-                hint: { afterMs: 20000, text: (ctx) => (ctx.isTouch
-                    ? 'Face your chaser and tap the right side to pass.'
-                    : 'Face your chaser and click (or Space) to pass.') },
-                progressUpdates: {
-                    tackle_blocked: {
-                        text: ['See? Their tackles cannot stop you.', 'Now pass to your chaser.'],
-                        anchor: () => nearestTeammateRect('chaser'),
-                    },
-                    retry: { hint: 'They got the ball — try again, and pass away from them.' },
-                },
-                success: {
-                    text: ['Only your first touch is protected, and only in', 'your zone. Get it back later and you can be tackled.'],
-                },
-            },
-            {
                 id: 'seekers',
                 // Puts the flag seeker phase on pitch and hands the trainee the seeker. The flag
                 // cannot be caught before the flag_catch step asks for it.
@@ -969,6 +838,77 @@ const sections = [
                 hint: { afterMs: 20000, text: 'They swerve away from seekers — chase, do not just aim where they are.' },
                 success: {
                     text: ['Caught! 3 points, and the seekers and the', 'runner leave the pitch. That ends a real match.'],
+                    quip: QUIPS.meow,
+                },
+            },
+            {
+                id: 'out_of_bounds',
+                scenario: 'oob_demo',
+                anchor: () => boundaryRect(),
+                extraHighlight: () => volleyballRect(),
+                text: ['The dark red frame is the boundary.', 'Mischief: throw the ball over the closest line!'],
+                interaction: 'server',
+                hint: { afterMs: 15000, text: 'Face the closest red line and throw.' },
+                success: {
+                    text: ['Out! They inbound and you cannot come to close.', 'Only volleyballs are inbounded, never dodgeballs.'],
+                },
+            },
+            {
+                id: 'graduation',
+                hero: true,
+                scenario: 'idle_all',
+                quip: QUIPS.essentials,
+                text: ['You have earned your headband, trainee.', 'Now go make this lynx proud!'],
+                interaction: 'buttons',
+                onEnter: (ctx) => { ctx.choice = null; },
+                onSkip: (ctx) => { ctx.choice = 'tutorial_room'; },
+                buttons: (ctx, finish) => [
+                    {
+                        label: '🐾 Free play',
+                        onClick: () => {
+                            ctx.choice = FREE_PLAY;
+                            finish('done');
+                        },
+                    },
+                    {
+                        label: 'Back to the tutorial room',
+                        kind: 'secondary',
+                        onClick: () => {
+                            ctx.choice = 'tutorial_room';
+                            finish('done');
+                        },
+                    },
+                ],
+            },
+        ],
+    },
+    {
+        // situations a beginner does not need in the first game
+        id: 'advanced_rules',
+        steps: [
+            {
+                id: 'stalled_volleyball',
+                scenario: 'stalled_demo',
+                anchor: () => {
+                    const carrier = opponent((p) => p.has_ball);
+                    return carrier ? A.playerRect(carrier.id, 1.2) : volleyballRect();
+                },
+                quip: QUIPS.must,
+                text: (ctx) => ctx.isTouch
+                    ? ['Tackle and do not let go: touch the carrier', 'and hold the right side.']
+                    : ['Tackle and do not let go: touch the carrier', 'and hold space.'],
+                interaction: 'server',
+                hint: { afterMs: 20000, text: (ctx) => (ctx.isTouch
+                    ? 'Stay in contact and keep holding, or the count resets.'
+                    : 'Stay in contact and hold space, or the count resets.') },
+                progressUpdates: {
+                    countdown: {
+                        text: ['See the countdown? At zero the stalled ball goes', 'to the closest opponent chaser or keeper: you!'],
+                        anchor: () => volleyballRect(),
+                    },
+                },
+                success: {
+                    text: ['Stalled ball! Tackled for 10 seconds,', 'the carrier has to give it up.'],
                     quip: QUIPS.meow,
                 },
             },
@@ -1013,15 +953,51 @@ const sections = [
                 },
             },
             {
-                id: 'out_of_bounds',
-                scenario: 'oob_demo',
-                anchor: () => boundaryRect(),
-                extraHighlight: () => volleyballRect(),
-                text: ['The dark red frame is the boundary.', 'Mischief: throw the ball over the closest line!'],
+                id: 'protected_keeper',
+                scenario: 'protected_keeper_demo',
+                anchor: () => traineeRect(1.2),
+                quip: QUIPS.must,
+                text: ['Ball in hand, in your zone, your first touch', 'since they had it: you are a protected keeper!'],
                 interaction: 'server',
-                hint: { afterMs: 15000, text: 'Face the closest red line and throw.' },
+                hint: { afterMs: 20000, text: (ctx) => (ctx.isTouch
+                    ? 'Face your chaser and tap the right side to pass.'
+                    : 'Face your chaser and click (or Space) to pass.') },
+                progressUpdates: {
+                    tackle_blocked: {
+                        text: ['See? Their tackles cannot stop you.', 'Now pass to your chaser.'],
+                        anchor: () => nearestTeammateRect('chaser'),
+                    },
+                    retry: { hint: 'They got the ball — try again, and pass away from them.' },
+                },
                 success: {
-                    text: ['Out! They inbound and you cannot come to close.', 'Only volleyballs are inbounded, never dodgeballs.'],
+                    text: ['Only your first touch is protected, and only in', 'your zone. Get it back later and you can be tackled.'],
+                },
+            },
+            {
+                id: 'claim',
+                scenario: 'claim_practice',
+                anchor: (ctx) => claimButtonRect(ctx),
+                cameraTarget: thirdDodgeballPosition,
+                extraHighlight: (ctx) => thirdDodgeballRect(ctx),
+                quip: QUIPS.betting,
+                text: (ctx) => ctx.isTouch
+                    ? ['They hold both dodgeballs: the free one is ours.', 'Tap CLAIM to call dibs on it!']
+                    : ['They hold both dodgeballs: the free one is ours.', 'Press C (or click CLAIM) to call dibs!'],
+                interaction: 'server',
+                onEnter: (ctx) => { ctx.thirdDodgeballId = null; },
+                hint: { afterMs: 15000, text: (ctx) => (ctx.isTouch
+                    ? 'The pulsing CLAIM button sits bottom right.'
+                    : 'Press C — the pulsing CLAIM button is bottom right.') },
+                progressUpdates: {
+                    claiming: {
+                        text: ['Claimed! You now run there on autopilot', 'until the ball is in your hands.'],
+                        anchor: (ctx) => thirdDodgeballRect(ctx),
+                    },
+                    walked: { hint: 'Use CLAIM this time instead of walking there.' },
+                },
+                success: {
+                    text: ['Got it! Claiming is the fast lane', 'to the third dodgeball.'],
+                    quip: QUIPS.meow,
                 },
             },
             {
@@ -1066,33 +1042,230 @@ const sections = [
                     text: ['The claim ends once you hold the ball,', 'or when there is no third dodgeball anymore.'],
                 },
             },
+        ],
+    },
+    {
+        id: 'tactics',
+        steps: [
             {
-                id: 'graduation',
-                hero: true,
-                scenario: 'idle_all',
-                quip: QUIPS.essentials,
-                text: ['You have earned your headband, trainee.', 'Now go make this lynx proud!'],
-                interaction: 'buttons',
-                onEnter: (ctx) => { ctx.choice = null; },
-                onSkip: (ctx) => { ctx.choice = 'tutorial_room'; },
-                buttons: (ctx, finish) => [
-                    {
-                        label: '🐾 Free play',
-                        onClick: () => {
-                            ctx.choice = FREE_PLAY;
-                            finish('done');
-                        },
-                    },
-                    {
-                        label: 'Back to the tutorial room',
-                        kind: 'secondary',
-                        onClick: () => {
-                            ctx.choice = 'tutorial_room';
-                            finish('done');
-                        },
-                    },
-                ],
+                id: 'tactics_intro',
+                scenario: 'defence_intro',
+                anchor: null,
+                quip: QUIPS.sneaky,
+                text: ['Tactics decide how your team defends,', 'moves are plays for your attack.'],
+                interaction: 'next',
+                hint: { afterMs: 1, text: 'Your computer teammates play them. You give the orders.' },
             },
+            {
+                id: 'defence_call',
+                // staged anew, so the keeper calls again
+                scenario: 'defence_intro',
+                anchor: () => tacticAnchor(),
+                extraHighlight: () => ownKeeperRect(),
+                text: ['Your keeper calls the tactic when you start', 'to defend. Your opponents do not hear it.'],
+                interaction: 'next',
+                hint: { afterMs: 1, text: 'The label beside 🛡 shows it for a moment as well.' },
+            },
+            {
+                id: 'defence_hoop',
+                scenario: 'defence_hoop',
+                anchor: () => tacticAnchor(),
+                quip: QUIPS.must,
+                text: (ctx) => ctx.isTouch
+                    ? ['You can change it: 🛡 goes through Hoop, Box', 'and High guard. Tap until it says "Hoop"!']
+                    : ['Change it with T, the mouse wheel or 🛡:', 'Hoop, Box, High guard. Choose "Hoop"!'],
+                interaction: 'server',
+                hint: { afterMs: 15000, text: 'One step at a time: the label beside 🛡 shows where you are.' },
+                success: {
+                    text: ['Hear that? The keeper calls the new tactic,', 'and everybody runs to their place.'],
+                },
+            },
+            {
+                id: 'defence_hoop_shown',
+                onEnter: stageAfter('defence_hoop', 'defence_hoop_shown'),
+                anchor: () => ownKeeperRect(),
+                extraHighlight: () => ownSideHoopRects(),
+                text: ['Hoop: a chaser guards each hoop,', 'the keeper stands on the keeper line.'],
+                interaction: 'next',
+                hint: { afterMs: 1, text: 'Every hoop is covered, but the opponents have time to pass around.' },
+            },
+            {
+                id: 'defence_box',
+                scenario: 'defence_box',
+                anchor: () => tacticAnchor(),
+                quip: QUIPS.betting,
+                text: (ctx) => ctx.isTouch
+                    ? ['Now the other one, while they attack.', 'Tap 🛡 until it says "Box"!']
+                    : ['Now the other one, while they attack.', 'Choose "Box" with T, the mouse wheel or 🛡!'],
+                interaction: 'server',
+                success: {
+                    text: ['Switched in the middle of a defence.', 'That will confuse them!'],
+                    quip: QUIPS.meow,
+                },
+            },
+            {
+                id: 'defence_box_shown',
+                onEnter: stageAfter('defence_box', 'defence_box_shown'),
+                anchor: () => ownKeeperRect(),
+                text: ['Box: the keeper and one chaser step up. One', 'presses the ball, one blocks the next pass.'],
+                interaction: 'next',
+                hint: { afterMs: 1, text: 'It disturbs passes in front of your hoops, but only two stay at the hoops.' },
+            },
+            {
+                id: 'high_guard',
+                scenario: 'high_guard',
+                anchor: () => tacticAnchor(),
+                extraHighlight: () => ownBeaterRects(),
+                quip: QUIPS.sneaky,
+                text: ['High guard: the beaters hunt the volleyball carrier,', 'the others block the passes. Choose it!'],
+                interaction: 'server',
+                hint: { afterMs: 1, text: (ctx) => (ctx.isTouch ? 'Tap 🛡 until it says "High guard".' : 'T, the mouse wheel or 🛡, until it says "High guard".') },
+                progressUpdates: {
+                    running: { text: ['Look at our beaters!', 'They run straight at the carrier.'], hint: ' ' },
+                },
+                success: {
+                    text: (ctx) => (ctx.outcome === 'beaten'
+                        ? ['Beaten! Good with two dodgeballs. Without any,', 'it leaves your hoops open.']
+                        : ['No luck this time. Good with two dodgeballs,', 'but without any it leaves your hoops open.']),
+                    quip: (ctx) => (ctx.outcome === 'beaten' ? QUIPS.meow : undefined),
+                },
+            },
+            {
+                id: 'defence_choice',
+                scenario: 'defence_intro',
+                anchor: () => tacticAnchor(),
+                text: ['The computer picks until you choose. Your choice', 'stays, and you can change it at any time.'],
+                interaction: 'next',
+                hint: { afterMs: 1, text: 'While you attack, you choose for your next defence.' },
+            },
+            {
+                id: 'seeker_intro',
+                scenario: 'seeker_intro',
+                anchor: () => seekerTacticAnchor(),
+                extraHighlight: () => ownBeaterRects(),
+                quip: QUIPS.surroundings,
+                text: ['With the seekers on pitch, you get 🚩: it tells', 'the beaters whom to help.'],
+                interaction: 'next',
+            },
+            {
+                id: 'seeker_focus',
+                onEnter: (ctx) => { if (ctx.scenario !== 'seeker_intro') ctx.sendScenario('seeker_intro'); },
+                anchor: () => seekerTacticAnchor(),
+                extraHighlight: () => ownBeaterRects(),
+                text: ['Seeker focus: both beaters protect your seeker', 'and beat the other seeker.'],
+                interaction: 'next',
+                hint: { afterMs: 1, text: 'Best chance for the flag, but no beater defends your hoops.' },
+            },
+            {
+                id: 'seeker_split',
+                scenario: 'seeker_split',
+                anchor: () => seekerTacticAnchor(),
+                quip: QUIPS.betting,
+                text: (ctx) => ctx.isTouch
+                    ? ['Now share the work:', 'tap 🚩 until it says "Split beaters"!']
+                    : ['Now share the work: choose "Split beaters"', 'with G or 🚩!'],
+                interaction: 'server',
+                success: {
+                    text: ['Split beaters: one stays with the seeker,', 'the other plays around the volleyball.'],
+                },
+            },
+            {
+                id: 'seeker_volleyball',
+                scenario: 'seeker_volleyball',
+                anchor: () => seekerTacticAnchor(),
+                text: (ctx) => ctx.isTouch
+                    ? ['And if the hoops matter more than the flag?', 'Tap 🚩 until it says "Volleyball focus"!']
+                    : ['And if the hoops matter more than the flag?', 'Choose "Volleyball focus" with G or 🚩!'],
+                interaction: 'server',
+                success: {
+                    text: ['Volleyball focus: both beaters play on as before,', 'and your seeker is on their own.'],
+                    quip: QUIPS.meow,
+                },
+            },
+            {
+                id: 'moves_intro',
+                scenario: 'moves_intro',
+                anchor: () => A.domRect('#movesButton'),
+                quip: QUIPS.paws,
+                text: ['Now we attack: 📋 offers eight moves, four with', 'the volleyball and four for the beaters.'],
+                interaction: 'next',
+                hint: { afterMs: 1, text: 'Your teammates play them even in a bad moment. Grey ones are impossible right now.' },
+            },
+            moveStep({
+                id: 'move_shift',
+                number: 1,
+                label: 'Shift',
+                text: ['Shift: two quick passes move the defenders,', 'then the last receiver runs at the hoops.'],
+                running: { text: ['Two passes …', 'and off to the hoops!'] },
+                success: { text: ['Good when the defenders all stand', 'on the side of the ball.'] },
+            }),
+            moveStep({
+                id: 'move_crossing',
+                number: 2,
+                label: 'Crossing',
+                text: ['Crossing: two players cross their paths right', 'in front of a defender.'],
+                running: { text: ['Who will have the ball? They pass or fake it,', 'depending on whom the defender follows.'] },
+                success: { text: ['Good when one defender stands', 'in front of two attackers.'] },
+            }),
+            moveStep({
+                id: 'move_block',
+                number: 3,
+                label: 'Block',
+                text: ['Block: a teammate gets in the way of a defender,', 'so the volleyball carrier can run past.'],
+                running: { text: ['The teammate blocks, the carrier waits', 'for the gap and runs at the hoops.'] },
+                success: { text: ['Good when only one defender', 'can still stop the carrier.'] },
+            }),
+            moveStep({
+                id: 'move_drive',
+                number: 4,
+                label: 'Drive',
+                text: ['Drive: the volleyball carrier runs straight', 'at the hoop with the best chance.'],
+                running: { text: ['No detours! Only a tackle or a dodgeball', 'makes the carrier pass.'] },
+                success: { text: ['Good when there is a gap,', 'before the defenders close it.'] },
+            }),
+            moveStep({
+                id: 'move_get_control',
+                number: 5,
+                label: 'Get control',
+                text: ['Get control: we have one dodgeball. Together the', 'beaters win a second one from an opponent.'],
+                running: { text: ['One throws, the other waits behind the target', 'for a dodgeball that misses.'] },
+                success: { text: ['Whoever has two of the three dodgeballs', 'has dodgeball control.'] },
+            }),
+            moveStep({
+                id: 'move_cherry_pick',
+                number: 6,
+                label: 'Cherry pick',
+                text: ['Cherry pick: with one dodgeball, a beater follows', 'the attack and beats whoever comes close.'],
+                running: { text: ['They only throw when they are the first', 'to get the dodgeball back.'] },
+                success: { text: ['Good to take out a defender', 'without losing your only dodgeball.'] },
+            }),
+            moveStep({
+                id: 'move_ready_go',
+                number: 7,
+                label: 'Ready go',
+                text: ['Ready go: with two dodgeballs, both beaters go', 'for an opponent beater from two sides.'],
+                running: { text: ['One throws. The other keeps the dodgeball', 'and only throws after a miss.'] },
+                success: { text: ['Good right before you score: a beaten beater', 'cannot stop your chasers.'] },
+            }),
+            moveStep({
+                id: 'move_unloaded_attack',
+                number: 8,
+                label: 'Unloaded attack',
+                text: ['Unloaded attack: with two dodgeballs, a beater', 'puts one away and tackles a beater who has one.'],
+                running: { text: ['The dodgeball goes to the midline, where', 'the other beater guards it.'] },
+                success: { text: ['Good against a beater who waits at the hoops:', 'they lose their dodgeball, you keep yours.'] },
+            }),
+            moveStep({
+                id: 'move_own_ball',
+                number: 3,
+                label: 'Block',
+                text: (ctx) => ctx.isTouch
+                    ? ['Now you have the volleyball. Steer with one thumb', 'and ask for a block with the other!']
+                    : ['Now you have the volleyball. Ask for a block!', 'You keep running while you choose.'],
+                running: { text: ['Your teammate blocks a defender.', 'Run past them and score!'] },
+                retry: { hint: 'Keep the volleyball until you have asked for the block.' },
+                success: { text: ['Block and crossing work around you. For shift', 'and drive, a teammate must have the volleyball.'] },
+            }),
         ],
     },
 ];
@@ -1135,7 +1308,7 @@ whenReady(() => {
             else returnToTutorialRoom(partId, true);
             return;
         }
-        if (result === 'exit' && partId !== COMPLETE) {
+        if (result === 'exit' && partId !== BEGINNER) {
             returnToTutorialRoom(partId, false);
             return;
         }

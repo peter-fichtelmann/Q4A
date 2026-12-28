@@ -2,7 +2,7 @@
 // trainee picks a part of the tutorial, which gets a private room on the server.
 
 import { saveState } from './engine.js';
-import { COMPLETE, PARTS } from './parts.js';
+import { BEGINNER, PARTS } from './parts.js';
 import { avatarEl, QUIPS } from './donatella.js';
 
 const TRAINEE_SLOT = 'team_a_chaser_1';
@@ -70,7 +70,7 @@ function createRoom(partId) {
                 return;
             }
             const params = new URLSearchParams({ ...ids, creator: '1' });
-            if (partId === COMPLETE) params.set('tutorial', '1');
+            if (partId === BEGINNER) params.set('tutorial', '1');
             open(`/room?${params.toString()}`);
         } else if (message.type === 'start_successful') {
             open(`/game?${new URLSearchParams({ room: ids.room_id, player: ids.player_id }).toString()}`);

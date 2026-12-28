@@ -57,7 +57,7 @@ class DefenceCall:
     """The defence tactic last announced to the defending team."""
     number: int # counts the announcements
     team: int
-    tactic: str # one of DEFENCE_TACTICS, or HIGH_GUARD
+    tactic: str # one of DEFENCE_TACTICS
 
 
 @dataclass
@@ -94,9 +94,10 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
     beats and imprecise hoop guarding. The volleyball possession (which team attacks) is shared by both teams and
     never gets noise. `set_skill` changes a team's level during the game.
 
-    Humans: `set_defence_tactic` replaces the draw between hoop and box defence by a team's own choice, and
+    Humans: `set_defence_tactic` replaces the draws of the defence by a team's own choice (a chosen high guard does not
+    wait for its conditions), `set_seeker_tactic` the draw of the seeker phase (BeaterSeekerFocus), and
     `request_move` starts an attack move as soon as it is possible at all, without its chance, cooldown and most
-    of its start conditions. The computer only plays the high guard for a team without such a choice. `defence_call` and `tactics_state` tell what to show to the humans of a team.
+    of its start conditions. `defence_call` and `tactics_state` tell what to show to the humans of a team.
     """
     MOVE_CLASSES: Dict[str, type] = {
         VolleyballShift.name: VolleyballShift,
@@ -112,8 +113,8 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
         BeaterUnloadedAttack.name: BeaterUnloadedAttack,
     }
 
-    DEFENCE_TACTICS = ('hoop', 'box') # those humans can choose
     HIGH_GUARD = 'high_guard'
+    DEFENCE_TACTICS = ('hoop', 'box', HIGH_GUARD)
     # Moves humans can request, in the order they are offered; only those in the config's `moves`
     REQUESTABLE_MOVES = (
         VolleyballShiftDrive.name, VolleyballCrossingDrive.name, VolleyballBlockDrive.name, VolleyballDrive.name,
@@ -236,13 +237,13 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
         self.high_guard_chaser_keeper = HighGuardChaserKeeper(
             self.logic, move_around_hoop_blockages, skills=self.skills, logger=self.logger, **high_guard_kwargs.get('chaser_keeper', {})
         )
-        self.high_guard_beater = None if high_guard_probability <= 0 else HighGuardBeater(
+        self.high_guard_beater = HighGuardBeater(
             self.logic, beater_throw_decider, self.skills, logger=self.logger,
             **hoop_defence_kwargs.get('beater', {}), **high_guard_kwargs.get('beater', {})
         )
         self.high_guard_conditions = HighGuardConditions(self.logic, beater_throw_decider, **high_guard_kwargs.get('conditions', {}))
         self.high_guard_probability = high_guard_probability
-        self.high_guard_allowed: Dict[int, bool] = {0: False, 1: False} # drawn for the current defence of the team
+        self.high_guard_allowed: Dict[int, bool] = {0: False, 1: False} # drawn, or chosen by humans, for the current defence of the team
         self.high_guard_teams: Set[int] = set() # teams whose high guard is active
         self.attack_strategies = [self.diamond_attack_chaser_keeper, self.diamond_attack_beater]
         # the chaser/keeper defence strategy is chosen each time a team starts defending
@@ -295,23 +296,35 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
         self.skills[team].set_level(level)
         self.logger.info("CPU skill: team=%s level=%s", team, level)
 
-    def set_defence_tactic(self, team: int, tactic: Optional[str]) -> bool:
+    def set_defence_tactic(self, team: int, tactic: str) -> bool:
         """
-        Choose the chaser/keeper defence of `team` ('hoop' or 'box') from now on, None: draw it again from the next
-        time the team starts defending. A defence that is already played changes at once.
+        Choose the defence of `team` (one of DEFENCE_TACTICS) from now on. A defence that is already played changes at
+        once; the high guard starts in the next step.
         """
-        if tactic is not None and tactic not in self.DEFENCE_TACTICS:
+        if tactic not in self.DEFENCE_TACTICS:
             return False
         self.defence_choices[team] = tactic
-        if tactic is not None:
-            self.high_guard_allowed[team] = False
+        self.high_guard_allowed[team] = tactic == self.HIGH_GUARD
+        if tactic != self.HIGH_GUARD:
             self.high_guard_teams.discard(team)
-        if tactic is not None and self._defence_tactic(team) not in (None, tactic):
+        if self._defence_tactic(team) not in (None, tactic):
             strategy = self._defence_strategy(tactic)
             strategy.reset(team)
             self.defence_chaser_keeper_strategies[team] = strategy
         self._update_defence_call()
         return True
+
+    def set_seeker_tactic(self, team: int, tactic: str) -> bool:
+        """Choose what the beaters of `team` do while the seekers are on pitch (one of BeaterSeekerFocus.FOCUS_BEATERS), from now on."""
+        if tactic not in tuple(BeaterSeekerFocus.FOCUS_BEATERS): # a tuple, as clients may send something unhashable
+            return False
+        self.beater_seeker_focus.choices[team] = tactic
+        return True
+
+    def observe(self, cpu_player_ids: List[str]) -> None:
+        """Take note of the possession without deciding anything, so that `tactics_state` and `request_move` work before the first step."""
+        self._bind_cpu_players(cpu_player_ids)
+        self._possession_events(self._actual_possession_team())
 
     def request_move(self, team: int, move_name: str) -> bool:
         """Play the move for `team` as soon as it is possible (`move_requests`), instead of an earlier request. Only while it attacks."""
@@ -325,6 +338,8 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
         What the humans of `team` see of its tactics: 'choice' (their defence tactic, None: drawn), 'phase' ('attack', 'defence' or
         None before the first possession), in defence the 'tactic' played, in attack the 'moves' (name -> whether it is
         possible right now) and the 'requested' one that waits or runs. Moves the computer started are not told.
+        'seeker_tactic': what the beaters do in the seeker phase, None while the seekers are not on pitch, and 'seeker_choice': the one
+        chosen by the humans, None: drawn.
         """
         phase = None
         if self._previous_possession_team is not None:
@@ -344,6 +359,8 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
             'tactic': self._defence_tactic(team) if phase == 'defence' else None,
             'moves': moves,
             'requested': requested,
+            'seeker_tactic': self.beater_seeker_focus.tactic(team),
+            'seeker_choice': self.beater_seeker_focus.choices[team],
         }
 
     def _offered_moves(self) -> List[str]:
@@ -357,7 +374,7 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
 
     def _defence_tactic(self, team: int) -> Optional[str]:
         """The tactic `team` plays, or played last, None if it has not defended yet."""
-        if team in self.high_guard_teams:
+        if team in self.high_guard_teams or self.defence_choices[team] == self.HIGH_GUARD:
             return self.HIGH_GUARD
         strategy = self.defence_chaser_keeper_strategies.get(team)
         if strategy is None:
@@ -699,7 +716,7 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
         """
         Choose hoop or box defence for the chasers/keeper each time a team actually starts defending
         (goal or turnover), not when the predicted interceptor of a pass flips. Also draws whether the team may play
-        the high guard in this defence, which `_update_high_guard` then starts.
+        the high guard in this defence, which `_update_high_guard` then starts; a human choice replaces both draws.
         """
         if ctx.events.goal_scored_by is not None:
             team = ctx.events.goal_scored_by # the scoring team defends the restart
@@ -723,26 +740,32 @@ class ComputerPlayerOrchestrator(ComputerPlayer):
         self.defence_chaser_keeper_strategies[team] = strategy
         self.logger.info("Defence strategy: team=%s %s", team, type(strategy).__name__)
         if self.defence_choices[team] is not None or self.high_guard_probability <= 0:
-            self.high_guard_allowed[team] = False
+            self.high_guard_allowed[team] = self.defence_choices[team] == self.HIGH_GUARD
         else:
             self.high_guard_allowed[team] = self.high_guard_probability >= 1 or random.random() < self.high_guard_probability
 
     def _update_high_guard(self, ctx: StepContext) -> None:
         """
         End running high guards and start one if it was drawn for this defence and its conditions hold (HighGuardConditions).
-        It replaces the hoop or box defence and can start again in the same defence.
+        It replaces the hoop or box defence and can start again in the same defence. One chosen by humans starts
+        at once and goes on until the volleyball is won or a goal is conceded.
         """
         possession_team = self._previous_possession_team # the last actual one, so it stays during passes and after a beat
         changed = False
         for team in sorted(self.high_guard_teams):
-            reason = self.high_guard_conditions.end_reason(ctx, self.rosters[team], possession_team, set(self.beater_seeker_focus.focus_ids(team)))
+            is_chosen = self.defence_choices[team] == self.HIGH_GUARD
+            reason = self.high_guard_conditions.end_reason(
+                ctx, self.rosters[team], possession_team, set(self.beater_seeker_focus.focus_ids(team)), is_chosen)
             if reason is not None:
                 self.high_guard_teams.discard(team)
+                if is_chosen:
+                    self.high_guard_allowed[team] = False # until the next defence
                 self.logger.info("High guard ended: team=%s reason=%s", team, reason)
                 changed = True
         team = ctx.defence_team
         if (self.high_guard_allowed[team] and not changed and team not in self.high_guard_teams and possession_team == 1 - team
-                and self.high_guard_conditions.can_start(self.rosters[team], set(self.beater_seeker_focus.focus_ids(team)))):
+                and (self.defence_choices[team] == self.HIGH_GUARD
+                     or self.high_guard_conditions.can_start(self.rosters[team], set(self.beater_seeker_focus.focus_ids(team))))):
             self.high_guard_chaser_keeper.reset(team)
             self.high_guard_teams.add(team)
             self.logger.info("High guard started: team=%s", team)

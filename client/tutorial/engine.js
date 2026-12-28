@@ -4,7 +4,7 @@
 // is shown, and the bubble on screen is built anew when the language changes.
 
 import { showBubble, showHero, showHighlight, showHighlights, clearAll, isSmallScreen } from './bubble_engine.js';
-import { COMPLETE, PARTS } from './parts.js';
+import { BEGINNER, PARTS } from './parts.js';
 import { QUIPS } from './donatella.js';
 
 const STORAGE_KEY = 'q4a_tutorial';
@@ -14,6 +14,8 @@ export const SECTION_LABELS = {
     controls: 'Controls',
     startup: 'Start of the game',
     rules: 'Rules',
+    advanced_rules: 'Advanced rules',
+    tactics: 'Tactics',
 };
 
 export function loadState() {
@@ -40,7 +42,7 @@ export function clearState() {
 /** Id of the part of the tutorial (parts.js) that is being played. */
 export function currentPart() {
     const { part } = loadState() || {};
-    return Object.prototype.hasOwnProperty.call(PARTS, part) ? part : COMPLETE;
+    return Object.prototype.hasOwnProperty.call(PARTS, part) ? part : BEGINNER;
 }
 
 /** Go to the game page of a tutorial room for a match without lessons (see steps_game.js). */

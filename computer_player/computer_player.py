@@ -153,8 +153,12 @@ class ComputerPlayer(ABC):
         """The tactics of `team` for its human players, None if this computer player has none."""
         return None
 
-    def set_defence_tactic(self, team: int, tactic: Optional[str]) -> bool:
-        """Choose the defence tactic of `team`, None: the computer chooses. Returns whether it was accepted."""
+    def set_defence_tactic(self, team: int, tactic: str) -> bool:
+        """Choose the defence tactic of `team`. Returns whether it was accepted."""
+        return False
+
+    def set_seeker_tactic(self, team: int, tactic: str) -> bool:
+        """Choose what the beaters of `team` do while the seekers are on pitch. Returns whether it was accepted."""
         return False
 
     def request_move(self, team: int, move_name: str) -> bool:

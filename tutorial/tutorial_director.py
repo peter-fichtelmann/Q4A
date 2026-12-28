@@ -9,6 +9,7 @@ import player_switch
 from config import Config
 from core.entities import Player, Ball, DodgeBall, VolleyBall, VolleyballDrive, Vector2, PlayerRole
 from core.game_logic.process_action_logic import ProcessActionLogic
+from tutorial.tactics_scenes import DEFENCE_SCENES, MOVE_SCENES, SEEKER_SCENES, TacticsScenes
 
 logger = logging.getLogger('quadball.tutorial')
 
@@ -25,7 +26,7 @@ THROW_RETURN_SECONDS_REAL = 1.5
 STARTUP_RUN_SECONDS_REAL = 3.0
 
 
-class TutorialDirector:
+class TutorialDirector(TacticsScenes):
     """
     Server-side scenario controller for the tutorial room.
 
@@ -37,7 +38,8 @@ class TutorialDirector:
     visible) and returns tutorial_event messages to broadcast.
 
     Scenario `x` is staged by `_setup_x` and watched by `_check_x`. Scenarios without
-    a check have nothing to complete here: the client moves on by itself.
+    a check have nothing to complete here: the client moves on by itself. The scenes about tactics and
+    moves are in tactics_scenes.py.
     """
 
     def __init__(self, room):
@@ -418,7 +420,7 @@ class TutorialDirector:
             self._restore_trainee_control()
         if not self.room.game_started or self.trainee is None:
             return []
-        setup = getattr(self, f'_setup_{name}', None)
+        setup = self._handler('setup', name)
         if setup is None:
             logger.warning("Unknown tutorial scenario requested: %s", name)
             return []
@@ -433,7 +435,7 @@ class TutorialDirector:
         # Same for claiming: elsewhere a claim would spoil the staging (e.g. the
         # trainee auto-running onto the ball in the third-dodgeball foul demo).
         self.room.claiming_enabled = name in CLAIM_SCENARIOS
-        if name in ('lineup_all_positions', 'flag_catch_intro', 'flag_catch_practice'):
+        if name in ('lineup_all_positions', 'flag_catch_intro', 'flag_catch_practice') or name in SEEKER_SCENES:
             self.flag_seeker_phase_override = True
         elif name == 'free_play':
             self.flag_seeker_phase_override = None
@@ -445,10 +447,20 @@ class TutorialDirector:
         logger.info("Tutorial scenario started: %s (room=%s)", name, self.room.room_id)
         return events
 
+    def _handler(self, kind: str, name: str):
+        """The method that stages (`kind` 'setup') or watches ('check') a scenario, None if there is none."""
+        if name in MOVE_SCENES:
+            name = 'move_scene'
+        elif name in DEFENCE_SCENES:
+            name = 'defence_scene'
+        elif name in SEEKER_SCENES:
+            name = 'seeker_scene'
+        return getattr(self, f'_{kind}_{name}', None)
+
     def _retry(self, detail: str = 'retry') -> List[dict]:
         """Re-stage the active scenario (e.g. after the practice ball went out of bounds)."""
         name = self.scenario
-        setup = getattr(self, f'_setup_{name}')
+        setup = self._handler('setup', name)
         self._phase = 0
         self._baseline = {}
         self._common_reset()
@@ -519,7 +531,7 @@ class TutorialDirector:
         self._apply_flag_seeker_phase()
         if self.scenario is None:
             return []
-        checker = getattr(self, f'_check_{self.scenario}', None)
+        checker = self._handler('check', self.scenario)
         if checker is None:
             return []
         try:
@@ -528,11 +540,12 @@ class TutorialDirector:
             logger.exception("Tutorial scenario check failed: %s", self.scenario)
             return []
 
-    def _success(self, outcome: str = 'default') -> List[dict]:
-        """Complete the active scenario. `outcome` lets the client pick an alternative message."""
+    def _success(self, outcome: str = 'default', stops_ai: bool = True) -> List[dict]:
+        """Complete the active scenario. `outcome` lets the client pick an alternative message. `stops_ai` False: the computer players go on."""
         step = self.scenario
         self.scenario = None
-        self._set_ai('idle')
+        if stops_ai:
+            self._set_ai('idle')
         return [{"type": "tutorial_event", "event": "success", "step": step, "outcome": outcome}]
 
     def _progress(self, detail: str) -> dict:

@@ -1,18 +1,24 @@
 // The parts of the tutorial that the tutorial room (/tutorial) offers. Each one plays some of
-// the sections of the complete tutorial; there are no steps of its own.
+// the sections of the beginner or the advanced tutorial; there are no steps of its own.
 
-export const COMPLETE = 'complete';
+export const BEGINNER = 'beginner';
 
 /**
  * Part id -> { label, text (for the tutorial room, in English),
  *   sections (in playing order), page ('room' | 'game': where the first one is played) }
  */
 export const PARTS = {
-    complete: {
-        label: 'Complete tutorial',
-        text: 'All parts, one after the other.',
+    beginner: {
+        label: 'Beginner tutorial',
+        text: 'Everything for your first game, step by step.',
         sections: ['game_room', 'controls', 'startup', 'rules'],
         page: 'room',
+    },
+    advanced: {
+        label: 'Advanced tutorial',
+        text: 'Special rules, and tactics and moves for your team.',
+        sections: ['advanced_rules', 'tactics'],
+        page: 'game',
     },
     game_room: {
         label: 'Game Room',
@@ -34,8 +40,20 @@ export const PARTS = {
     },
     rules: {
         label: 'Game - Rules',
-        text: 'Positions, beats, fouls and the flag runner.',
+        text: 'Positions, beats, the keeper and the flag runner.',
         sections: ['rules'],
+        page: 'game',
+    },
+    advanced_rules: {
+        label: 'Advanced - Rules',
+        text: 'Stalled ball, delay of game, resets and the third dodgeball.',
+        sections: ['advanced_rules'],
+        page: 'game',
+    },
+    tactics: {
+        label: 'Advanced - Tactics',
+        text: 'Choose how your team defends and ask for attack moves.',
+        sections: ['tactics'],
         page: 'game',
     },
 };
