@@ -2,7 +2,8 @@
 // cheer for a goal or a flag-runner catch, the referee's voice (speak) and the mute button.
 // setBackground() says what should play; while the browser blocks audio it starts with the next gesture.
 //
-// A beat makes the crowd swell: the bed jumps to 1.75x and fades back over 1s.
+// A beat makes the crowd swell: the bed jumps to 1.75x and fades back over 1s. A beater catching an
+// opponent dodgeball does the same with 1.5x.
 //
 // One atmosphere track plays at half volume; 1.5s before it ends a different one
 // starts, so the two overlap briefly and the bed never drops to silence.
@@ -13,6 +14,7 @@
 
 import { buttonStyle } from './player_switch.js';
 import { onActivate } from './utils.js';
+import { flyingDodgeballTeam, isCaughtByOpponent } from './palette.js';
 
 const ATMOSPHERE_TRACKS = [
   '/client/assets/sound_effects/pitch_atmosphere/itmightgetloud-1.mp3',
@@ -38,7 +40,8 @@ const WHISTLE_VOLUME = 0.5;
 const WHISTLE_SECONDS = 0.55;
 const CROSSFADE_LEAD_SECONDS = 1.5;
 const BEAT_SWELL_FACTOR = 1.75;
-const BEAT_SWELL_FADE_MS = 1000;
+const CATCH_SWELL_FACTOR = 1.5;
+const SWELL_FADE_MS = 1000;
 // A third-dodgeball interference penalty also knocks a player out. Its
 // penalty_turnover message is broadcast just before the state that shows the
 // knockout, so knockouts this soon after one are not taken for a beat.
@@ -76,7 +79,10 @@ let muteButton = null;
 let lastScoreTotal = null;
 // is_knocked_out per player id as of the previous state, to spot new knockouts.
 const lastKnockedOut = new Map();
+// Team of each dodgeball in flight (id -> letter or null) as of the previous state, to spot catches.
+const lastFlyingTeam = new Map();
 let swellStartMs = null;
+let swellPeak = BEAT_SWELL_FACTOR;
 let swellFrame = null;
 let interferenceAtMs = -Infinity;
 
@@ -98,20 +104,23 @@ function baseAtmosphereVolume() {
   return ATMOSPHERE_VOLUME * masterVolume;
 }
 
-/** Bed volume right now: the base level, raised while a beat swell fades out. */
+/** How much louder than usual the bed is right now, 1 without a swell. */
+function swellFactor() {
+  if (swellStartMs === null) return 1;
+  const progress = (performance.now() - swellStartMs) / SWELL_FADE_MS;
+  return progress >= 1 ? 1 : swellPeak + (1 - swellPeak) * progress;
+}
+
+/** Bed volume right now: the base level, raised while a swell fades out. */
 function atmosphereVolume() {
-  if (swellStartMs === null) return baseAtmosphereVolume();
-  const progress = (performance.now() - swellStartMs) / BEAT_SWELL_FADE_MS;
-  if (progress >= 1) return baseAtmosphereVolume();
-  const factor = BEAT_SWELL_FACTOR + (1 - BEAT_SWELL_FACTOR) * progress;
-  return Math.min(1, baseAtmosphereVolume() * factor);
+  return Math.min(1, baseAtmosphereVolume() * swellFactor());
 }
 
 /** Set the bed's volume once per animation frame until the swell has faded out. */
 function applySwellFrame() {
   const volume = atmosphereVolume();
   for (const element of liveTracks) element.volume = volume;
-  if (volume === baseAtmosphereVolume()) {
+  if (swellFactor() === 1) {
     swellStartMs = null;
     swellFrame = null;
     return;
@@ -119,8 +128,10 @@ function applySwellFrame() {
   swellFrame = requestAnimationFrame(applySwellFrame);
 }
 
-/** Jump the bed to 1.75x and fade it back to normal over 1s; a new beat restarts it. */
-export function swellAtmosphere() {
+/** Jump the bed to `peak` times its volume and fade it back to normal over 1s; a new swell restarts it, unless the last one is still louder. */
+export function swellAtmosphere(peak = BEAT_SWELL_FACTOR) {
+  if (swellFactor() > peak) return;
+  swellPeak = peak;
   swellStartMs = performance.now();
   if (swellFrame === null) applySwellFrame();
   else for (const element of liveTracks) element.volume = atmosphereVolume();
@@ -350,6 +361,22 @@ export function noteKnockouts(players) {
     lastKnockedOut.set(id, knockedOut);
   }
   if (beaten && performance.now() - interferenceAtMs > INTERFERENCE_SUPPRESS_MS) swellAtmosphere();
+}
+
+/** The smaller swell for a beater catching an opponent dodgeball. */
+export function swellForCatch() {
+  swellAtmosphere(CATCH_SWELL_FACTOR);
+}
+
+/** Swell the crowd whenever a beater caught an opponent dodgeball. The first state only sets the baseline. */
+export function noteDodgeballCatches(balls) {
+  if (!balls) return;
+  let caught = false;
+  for (const [id, ball] of Object.entries(balls)) {
+    if (isCaughtByOpponent(lastFlyingTeam.has(id) ? lastFlyingTeam.get(id) : null, ball)) caught = true;
+    lastFlyingTeam.set(id, flyingDodgeballTeam(ball));
+  }
+  if (caught) swellForCatch();
 }
 
 // Referee voice (penalty turnovers, inbounding, flag catch verdict).

@@ -196,6 +196,7 @@ export function handleMessage(message) {
     // Baseline only, so joining a running game does not replay its goals.
     Audio.noteScore(State.gameState && State.gameState.score);
     Audio.noteKnockouts(State.gameState && State.gameState.players);
+    Audio.noteDodgeballCatches(State.gameState && State.gameState.balls);
   } else if (message.type === 'penalty_turnover') {
     Audio.notePenaltyTurnover(message.rule);
     handlePenaltyTurnover(message);
@@ -317,6 +318,8 @@ export function handleMessage(message) {
     Audio.noteScore(State.gameState && State.gameState.score);
     // Crowd swell for a beat, which shows up here as a new knockout.
     Audio.noteKnockouts(State.gameState && State.gameState.players);
+    // A smaller one for a beater catching an opponent dodgeball.
+    Audio.noteDodgeballCatches(State.gameState && State.gameState.balls);
     updateClaimButton();
     noteState(State.gameState, State.localPlayerId);
   }

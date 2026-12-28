@@ -42,6 +42,18 @@ export function isVolleyball(ball) {
   return ball.ball_type === 'volleyball' || ball.ball_type === 'VOLLEYBALL' || ball.ball_type === 'quaffle';
 }
 
+/** Team ('A' | 'B' | null) whose dodgeball flies free right now and can beat the others. */
+export function flyingDodgeballTeam(ball) {
+  if (!isDodgeball(ball) || isHeld(ball) || ball.is_in_turnover) return null;
+  return ball.possession_team !== undefined && ball.possession_team !== null ? teamLetter(ball.possession_team) : null;
+}
+
+/** Whether a dodgeball that belonged to `flyingTeam` (flyingDodgeballTeam) a moment ago is now in the hands of an opponent, who caught it. */
+export function isCaughtByOpponent(flyingTeam, ball) {
+  return flyingTeam !== null && isHeld(ball) && ball.possession_team !== undefined && ball.possession_team !== null
+    && teamLetter(ball.possession_team) !== flyingTeam;
+}
+
 /** True for both forms of holder_id: a player id (full state) or true (binary state). */
 export function isHeld(ball) {
   return ball.holder_id !== undefined && ball.holder_id !== null && ball.holder_id !== false;

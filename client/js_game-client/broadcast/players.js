@@ -50,6 +50,18 @@ const CATCH_MISS = 0.8; // m, balls passing further away are left alone
 const CATCH_HOLD = 0.45; // s both hands stay at a ball just caught
 const HANDS_APART = 0.15; // m from the ball's centre to each of two hands
 
+// A beater catching an opponent dodgeball: it flies on against the chest, both hands cover it there, and
+// after a moment it is carried like any other ball.
+const HUG_MAX_FLIGHT = 0.1; // s from the hands' reach to the chest at most
+const HUG_BOUNCE = 0.05; // m it comes off the chest before the hands are there
+const HUG_BOUNCE_TIME = 0.18; // s
+const HUG_COVER_TIME = 0.2; // s after the hit until both hands press it against the chest
+const HUG_SECONDS = 0.8; // from the hit until the hands bring it forward ...
+const HUG_RELEASE_TIME = 0.3; // ... which takes this long
+const HUG_Y = 0.33; // above the hip pivot, the ball's centre
+const CHEST_FRONT = 0.139; // m from the spine to the front of the jersey
+const HUG_SQUASH = 0.012; // m the ball sinks into it
+
 // Walking and running. Speeds in m/s real.
 const GAIT_TAU = 0.12; // s, smooths the 20 Hz velocity steps that drive the legs
 const HEADING_TAU = 0.1; // s, long enough that one flipped tick does not turn the figure
@@ -453,6 +465,8 @@ export function createFigure() {
     holdSide: 1, holdTarget: new THREE.Vector3(0, 1.2, 0.5), holdValid: false,
     stickSide: 1, riding: false, // the hand for the stick (1 left, -1 right); fast enough to hold it
     twoHands: 0, caughtTimer: 0, hadBall: false,
+    // Ball caught with the chest: s since the catch (-1: none), s until the hit, where it was drawn at the catch.
+    hugTime: -1, hugFlight: 0, hugFrom: new THREE.Vector3(),
     catching: 0, catchPoint: new THREE.Vector3(), // hands on their way to a ball, and where it is
     // Tackle: partner is the other figure, for the tackler as well as for the tackled.
     partner: null, tackling: 0, tacklingTimer: 0, tackled: 0, tackledTimer: 0,
@@ -580,6 +594,7 @@ const _qIk = new THREE.Quaternion();
 const _qBend = new THREE.Quaternion();
 const _qTorso = new THREE.Quaternion();
 const _grip = new THREE.Vector3();
+const _hug = new THREE.Vector3();
 const _euler = new THREE.Euler();
 const _xAxis = new THREE.Vector3(1, 0, 0);
 const _footZ = [0, 0];
@@ -598,6 +613,7 @@ const pose = {
   evade: 0, evadeSide: 1, // the flag runner's arm on this side makes room for a seeker coming past
   runs: 0, // 0 walking .. 1 running
   ready: 0, // free hands in front of the body
+  hug: 0, hugHands: 0, hugBounce: 0, // ball at the chest (0..1), hands over it (0..1), just hit and coming off it (0..1)
   start: 0, startSet: 0, startRest: 0, // start of the game; startRest: stick hand on the knee
 };
 
@@ -830,6 +846,48 @@ function updateCatch(figure, player, held, ctx, frame, dt, timeRatio) {
   return found;
 }
 
+/** Starts and advances a catch with the chest (`held.caught`, see balls.js) and sets its weights in `pose`. */
+function updateHug(figure, held, frame, dt) {
+  pose.hug = 0;
+  pose.hugHands = 0;
+  pose.hugBounce = 0;
+  if (frame.restart) figure.hugTime = -1;
+  if (held && held.caught) {
+    const { x, height, y, speed } = held.caught;
+    const way = Math.hypot(x - figure.root.position.x, y - figure.root.position.z) - CHEST_FRONT * figure.scale - held.radius;
+    figure.hugFrom.set(x, height, y);
+    figure.hugFlight = clamp(way / Math.max(speed, 1), 0.02, HUG_MAX_FLIGHT);
+    figure.hugTime = 0;
+    figure.caughtTimer = figure.hugFlight + HUG_SECONDS + HUG_RELEASE_TIME; // no hand goes back to the stick before
+  } else if (figure.hugTime >= 0) {
+    figure.hugTime += dt;
+  }
+  if (figure.hugTime < 0) return;
+  // Thrown or lost: the hands open at once.
+  if (!held) figure.hugTime = Math.max(figure.hugTime, figure.hugFlight + HUG_SECONDS);
+  const sinceHit = figure.hugTime - figure.hugFlight;
+  if (sinceHit >= HUG_SECONDS + HUG_RELEASE_TIME) {
+    figure.hugTime = -1;
+    return;
+  }
+  pose.hug = 1 - ramp(HUG_SECONDS, HUG_SECONDS + HUG_RELEASE_TIME, sinceHit);
+  pose.hugHands = pose.hug * ramp(0, HUG_COVER_TIME, sinceHit);
+  if (sinceHit > 0 && sinceHit < HUG_BOUNCE_TIME) pose.hugBounce = Math.sin(Math.PI * sinceHit / HUG_BOUNCE_TIME);
+}
+
+/** Point (torso space, into _hug) of the centre of a ball caught with the chest. */
+function hugPoint(figure, held) {
+  return _hug.set(0, HUG_Y, CHEST_FRONT - HUG_SQUASH + held.radius / figure.scale + HUG_BOUNCE * pose.hugBounce);
+}
+
+/** Moves the drawn ball to the chest: from where it was at the catch, and in the end to where it is carried. */
+function placeHuggedBall(figure, held) {
+  hugPoint(figure, held).applyMatrix4(figure.torso.matrixWorld);
+  const flown = Math.min(1, figure.hugTime / figure.hugFlight);
+  _target.copy(figure.hugFrom).lerp(_hug, flown);
+  held.mesh.position.lerp(_target, pose.hug);
+}
+
 /** Advances the poses of the start of the game. frame.startCall: 1 after "Sticks down!", 2 after "Ready!", else 0. */
 function updateStart(figure, frame, dt) {
   const call = frame.startCall || 0;
@@ -891,8 +949,12 @@ function poseBallHandling(figure, held) {
   }
   if (held && figure.twoHands > 0) {
     const angle = wrapAngle(yawOf(held.x - figure.root.position.x, held.y - figure.root.position.z) - figure.yaw);
-    pose.twist += clamp(angle, -1, 1) * ramp(0, 1, figure.twoHands);
+    // a hit turns the chest to the ball at once
+    pose.twist += clamp(angle, -1, 1) * Math.max(ramp(0, 1, figure.twoHands), pose.hug * Math.min(1, figure.hugTime / 0.08));
   }
+  // Knocked back a little by the hit, then bent over the ball.
+  pose.leanX += 0.2 * pose.hugHands - 0.16 * pose.hugBounce;
+  pose.squat += 0.1 * pose.hugHands + 0.1 * pose.hugBounce;
 }
 
 function poseTackler(figure) {
@@ -1314,6 +1376,7 @@ function poseArms(figure, held, reaching, run, moveF, ctx, dt) {
     figure.holdTarget.set(held.x, held.height, held.y).applyMatrix4(_toTorso);
     if (!figure.holdValid || Math.abs(figure.holdTarget.x) > 0.12) figure.holdSide = figure.holdTarget.x >= 0 ? 1 : -1;
     figure.holdValid = true;
+    if (pose.hug > 0) placeHuggedBall(figure, held);
   }
   updateGrips(figure, held, reaching, dt);
   if (figure.isFlagRunner) updatePush(figure, ctx, dt);
@@ -1431,13 +1494,22 @@ function poseArms(figure, held, reaching, run, moveF, ctx, dt) {
     }
     if (arm.hold > 0 && figure.holdValid) {
       // Elbow outward, down and a little back. One hand under the ball's near side, two at its sides.
-      const holdT = ramp(0, 1, arm.hold);
+      const holdT = ramp(0, 1, arm.hold) * (1 - pose.hug);
       const both = ramp(0, 1, figure.twoHands);
       _target.copy(figure.holdTarget);
       _target.x += side * HANDS_APART * both;
       const bend = solveReach(arm, _target, BALL_REACH_GAP * (1 - both), 0.7, -1, -0.3);
       arm.shoulder.quaternion.slerp(_qIk, holdT);
       elbow += (bend - elbow) * holdT;
+    }
+    if (pose.hugHands > 0 && held) {
+      // Over the front of the ball from both sides, one hand a little higher than the other.
+      const r = held.radius / figure.scale + 0.035;
+      hugPoint(figure, held);
+      _target.set(side * 0.4 * r, _hug.y + side * 0.3 * r, _hug.z + 0.87 * r);
+      const bend = solveReach(arm, _target, 0, 1, -0.5, 0.1);
+      arm.shoulder.quaternion.slerp(_qIk, pose.hugHands);
+      elbow += (bend - elbow) * pose.hugHands;
     }
     arm.elbow.rotation.x = -elbow;
   }
@@ -1500,6 +1572,7 @@ export function updateFigure(figure, player, frame, isFlagRunner, ctx) {
   if (isSeeker) updateAttempt(figure, player, ctx, dt, frame.grab);
   const held = frame.held && player.id !== undefined ? frame.held.get(player.id) || null : null;
   const reaching = !isFlagRunner && updateCatch(figure, player, held, ctx, frame, dt, timeRatio);
+  updateHug(figure, held, frame, dt);
   updateHeading(figure, player, held, frame, ctx, dt, timeRatio);
   const sinYaw = Math.sin(figure.yaw);
   const cosYaw = Math.cos(figure.yaw);

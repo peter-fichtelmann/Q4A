@@ -2,7 +2,7 @@
 // invented for looks; the blob shadow and team ring on the grass always mark its true 2D position.
 import * as THREE from './three.js';
 import { Config } from '../config.js';
-import { isDodgeball, isHeld, dodgeballTeam } from '../palette.js';
+import { isDodgeball, isHeld, dodgeballTeam, flyingDodgeballTeam, isCaughtByOpponent } from '../palette.js';
 
 // Held balls: for a figure of size 1, others hold them higher or lower (frame.scaleOf).
 const HAND_HEIGHT = 1.15;
@@ -141,7 +141,10 @@ export function createBalls() {
       vh: 0, falling: false, // dodgeballs: vertical speed (m/s, up), falling or on the grass
       lift: 1, // share of the hoop lift that applies
       seen: 0, dead: null, ballColor: '', ringColor: '',
-      heldInfo: { x: 0, y: 0, height: 0 },
+      flyingTeam: null, flyingSpeed: 0, // the last time it was seen flying at the opponents, m/s
+      // What the figure holding it needs. caught: only in the frame in which an opponent of the thrower caught it,
+      // { x, height, y } where it was drawn before and its speed (m/s). The figure may move the mesh.
+      heldInfo: { x: 0, y: 0, height: 0, radius: 0, mesh, caught: null },
     };
   }
 
@@ -204,7 +207,7 @@ export function createBalls() {
     const ease = 1 - Math.exp(-dt / HEIGHT_TAU);
     const timeRatio = frame.timeRatio || 1;
     const holders = frame.holders;
-    if (frame.restart || (lastMs !== null && frame.nowMs - lastMs > GAP_MS)) for (const e of pool.values()) e.h = -1;
+    if (frame.restart || (lastMs !== null && frame.nowMs - lastMs > GAP_MS)) for (const e of pool.values()) { e.h = -1; e.flyingTeam = null; }
     lastMs = frame.nowMs;
 
     if (balls) {
@@ -260,6 +263,18 @@ export function createBalls() {
         hoopBlend(px, py, frame.hoops, blend);
         const h = e.h + (blend.h - e.h) * blend.w * e.lift;
 
+        e.heldInfo.caught = null;
+        if (!holding) {
+          e.flyingTeam = flyingDodgeballTeam(ball);
+          e.flyingSpeed = speed;
+        } else if (holderId !== undefined) {
+          if (isCaughtByOpponent(e.flyingTeam, ball)) {
+            const from = e.mesh.position;
+            e.heldInfo.caught = { x: from.x, height: from.y, y: from.z, speed: e.flyingSpeed };
+          }
+          e.flyingTeam = null;
+        }
+
         e.mesh.position.set(px, h, py);
         e.mesh.scale.setScalar(r);
 
@@ -302,7 +317,7 @@ export function createBalls() {
 
         if (holderId !== undefined && holderId !== true) {
           const info = e.heldInfo;
-          info.x = px; info.y = py; info.height = h;
+          info.x = px; info.y = py; info.height = h; info.radius = r;
           held.set(holderId, info);
         }
       }

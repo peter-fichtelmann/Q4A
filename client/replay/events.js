@@ -2,6 +2,7 @@
 
 import { State } from '../js_game-client/state.js';
 import * as Audio from '../js_game-client/audio.js';
+import { flyingDodgeballTeam, isCaughtByOpponent } from '../js_game-client/palette.js';
 import {
   handlePenaltyTurnover, handleReset, handleInbounding, handleDelayWarning, ruleLabel,
 } from '../js_game-client/penalty_announcements.js';
@@ -43,10 +44,13 @@ export function announceEvent(event, speed) {
   else if (event.type === 'inbounding') handleInbounding(event);
 }
 
-/** Swell the crowd when somebody was beaten between these two ticks. */
+/** Swell the crowd when somebody was beaten, or caught an opponent dodgeball, between these two ticks. */
 export function announceBeats(before, now, speed) {
   if (speed > MAX_CHEER_SPEED) return;
   for (const id in now.players) {
     if (now.players[id].is_knocked_out && !before.players[id].is_knocked_out) { Audio.swellAtmosphere(); return; }
+  }
+  for (const id in now.balls) {
+    if (isCaughtByOpponent(flyingDodgeballTeam(before.balls[id]), now.balls[id])) { Audio.swellForCatch(); return; }
   }
 }
