@@ -102,7 +102,8 @@ class Player:
     flag_runner_interaction_time: float = 0.0  # only for seekers: game seconds of unbroken contact with the flag runner since the last catch attempt
     is_claiming: bool = False  # only for beaters: True while claiming the third dodgeball (runs to it, immune, free way)
     is_holding_tackle: bool = False  # True while the player tries to tackle every frame (CPU: set on CPU moves, human: while the tackle action is held)
-    min_throw_velocity: float = 2     # Meters per game second of an uncharged throw (last: the room log reads the fields by their order)
+    min_throw_velocity: float = 2     # Meters per game second of an uncharged throw
+    is_tackled: bool = False  # True if the player holds a ball and was tackled in the last tick: throws at half velocity (new fields last: the room log reads the fields by their order)
 
     def serialize(self) -> dict:
         """Convert player to JSON-serializable dict for the clients (GameState.serialize_to_broadcast)."""
@@ -171,7 +172,8 @@ class Player:
             is_receiving_turnover_ball=self.is_receiving_turnover_ball,
             flag_runner_interaction_time=self.flag_runner_interaction_time,
             is_claiming=self.is_claiming,
-            is_holding_tackle=self.is_holding_tackle
+            is_holding_tackle=self.is_holding_tackle,
+            is_tackled=self.is_tackled
         )
 
     def __copy__(self) -> 'Player':

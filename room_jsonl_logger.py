@@ -142,6 +142,7 @@ def _decode_player_full_payload(payload) -> Player:
         is_claiming=bool(payload[23]) if len(payload) > 23 else False,
         # older logs: an uncharged throw left at max speed
         min_throw_velocity=float(payload[25]) if len(payload) > 25 else float(payload[10]),
+        is_tackled=bool(payload[26]) if len(payload) > 26 else False,
     )
 
 

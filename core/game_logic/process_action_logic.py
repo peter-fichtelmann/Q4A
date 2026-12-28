@@ -233,8 +233,13 @@ class ProcessActionLogic:
 
     @staticmethod
     def effective_throw_velocity(player: Player) -> float:
-        """Throw velocity of `player` right now: tackled players throw at half velocity."""
-        if player.tackling_player_ids:
+        """
+        Throw velocity of `player` right now: tackled players throw at half velocity.
+
+        `tackling_player_ids` only has the tackles since the last PhysicalContactLogic._enforce_tackle, which clears it
+        within each tick; charged throws leave after that, so `is_tackled` has those of the last tick.
+        """
+        if player.tackling_player_ids or player.is_tackled:
             return 0.5 * player.throw_velocity
         return player.throw_velocity
 

@@ -37,14 +37,15 @@ class PhysicalContactLogic:
         """
         Enforce tackling effects on players: no movement when tackling or being tackled.
 
-        Refills `tackling_ids` and `tackled_ids` and clears every player's
-        `tackling_player_ids`, so it has to run after everything that reads the
+        Refills `tackling_ids` and `tackled_ids`, sets `is_tackled` of every player and clears
+        their `tackling_player_ids`, so it has to run after everything that reads the
         tackles of this tick (e.g. the stalled volleyball check).
         """
         # TODO add player dependent tackle strength -> probability for enforcing tackle and stealing ball if close enough to steal
         self.tackling_ids.clear()
         self.tackled_ids.clear()
         for player in self.state.players.values():
+            player.is_tackled = len(player.tackling_player_ids) > 0 and bool(player.has_ball)
             if len(player.tackling_player_ids) > 0:
                 # only a player without a ball tackles, and only a ball carrier is tackled
                 (self.tackled_ids if player.has_ball else self.tackling_ids).add(player.id)
