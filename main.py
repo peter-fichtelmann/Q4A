@@ -281,6 +281,12 @@ class GameRoom:
         self.game_state.midline_x = Config.PITCH_LENGTH / 2
         self.game_state.seeker_floor_seconds = Config.SEEKER_FLOOR_SECONDS
         self.game_state.flag_runner_floor_seconds = Config.FLAG_RUNNER_FLOOR_SECONDS
+        self.game_state.flag_runner_fatigue_per_minute = Config.FLAG_RUNNER_FATIGUE_PER_MINUTE
+        self.game_state.flag_runner_midline_handicap_seconds = Config.FLAG_RUNNER_MIDLINE_HANDICAP_SECONDS
+        self.game_state.flag_runner_one_arm_handicap_seconds = Config.FLAG_RUNNER_ONE_ARM_HANDICAP_SECONDS
+        self.game_state.flag_runner_runner_line_handicap_seconds = Config.FLAG_RUNNER_RUNNER_LINE_HANDICAP_SECONDS
+        self.game_state.flag_runner_handicap_distance = Config.FLAG_RUNNER_HANDICAP_DISTANCE
+        self.game_state.volleyball_runner_starting_y = Config.VOLLEYBALL_RUNNER_STARTING_Y
         self.game_state.min_squared_distance_player_player_calculation = Config.MIN_SQUARED_DISTANCE_PLAYER_PLAYER_CALCULATION
         self.game_state.delay_of_game_time_limit = Config.DELAY_OF_GAME_TIME_LIMIT
         self.game_state.delay_of_game_velocity_x_threshold = Config.DELAY_OF_GAME_VELOCITY_X_THRESHOLD

@@ -92,6 +92,13 @@ class GameState:
     dodgeball_catch_max_velocity: float = 0.0                  # Meters per game second, an opponent dodgeball this fast is never caught by a beater; 0: no catches
     dodgeball_catch_max_angle_deg: float = 90.0                # Same for a dodgeball coming from at least this angle to the way the beater faces
     dodgeball_catch_velocity_exponent: float = 2.0             # Exponent of the velocity part of the catch probability (DodgeballLogic.catch_probability)
+    seekers_entered_time: Optional[float] = None               # Game time at which the seekers entered, None while they are not on pitch
+    flag_runner_fatigue_per_minute: float = 0.0                # Share of its speed and acceleration the flag runner loses (and of the catch probability it gains) per game minute with the seekers on pitch
+    flag_runner_midline_handicap_seconds: float = 300.0        # Game seconds after the seekers entered from which the flag runner stays close to the midline
+    flag_runner_one_arm_handicap_seconds: float = 600.0        # Same for using one arm only
+    flag_runner_runner_line_handicap_seconds: float = 900.0    # Same for also staying close to the volleyball runner starting line
+    flag_runner_handicap_distance: float = 1.5                 # m, how far "close" is
+    volleyball_runner_starting_y: float = 8.25                 # y of the volleyball runner starting line
     
     def add_player(self, player: Player) -> None:
         """Add a player to the game state. A keeper also becomes the keeper of their team."""
@@ -202,6 +209,20 @@ class GameState:
             self.flag_runner_on_pitch = True
         if self.game_time >= self.seeker_floor_seconds:
             self.seeker_on_pitch = True
+        if not self.seeker_on_pitch:
+            self.seekers_entered_time = None
+        elif self.seekers_entered_time is None:
+            self.seekers_entered_time = self.game_time
+
+    def seeker_phase_seconds(self) -> float:
+        """Game seconds since the seekers entered, 0 while they are not on pitch."""
+        if not self.seeker_on_pitch or self.seekers_entered_time is None:
+            return 0.0
+        return max(0.0, self.game_time - self.seekers_entered_time)
+
+    def is_flag_runner_one_armed(self) -> bool:
+        """Whether the flag runner may use one arm only by now."""
+        return self.flag_runner_on_pitch and self.seeker_phase_seconds() >= self.flag_runner_one_arm_handicap_seconds
 
     def update_player(self, player: Player) -> None:
         """
@@ -284,7 +305,14 @@ class GameState:
             flag_catch_continue_timer_total=self.flag_catch_continue_timer_total,
             dodgeball_catch_max_velocity=self.dodgeball_catch_max_velocity,
             dodgeball_catch_max_angle_deg=self.dodgeball_catch_max_angle_deg,
-            dodgeball_catch_velocity_exponent=self.dodgeball_catch_velocity_exponent
+            dodgeball_catch_velocity_exponent=self.dodgeball_catch_velocity_exponent,
+            seekers_entered_time=self.seekers_entered_time,
+            flag_runner_fatigue_per_minute=self.flag_runner_fatigue_per_minute,
+            flag_runner_midline_handicap_seconds=self.flag_runner_midline_handicap_seconds,
+            flag_runner_one_arm_handicap_seconds=self.flag_runner_one_arm_handicap_seconds,
+            flag_runner_runner_line_handicap_seconds=self.flag_runner_runner_line_handicap_seconds,
+            flag_runner_handicap_distance=self.flag_runner_handicap_distance,
+            volleyball_runner_starting_y=self.volleyball_runner_starting_y
         )
 
     def __copy__(self) -> 'GameState':

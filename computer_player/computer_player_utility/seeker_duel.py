@@ -31,6 +31,11 @@ class SeekerDuel:
         """Start from the current positions in the game `state`, which is not changed. Use `at_flag` to get one."""
         self.state = state
         self.flag_runner = self._copy(state.flag_runner)
+        # its fatigue and its zone now, they hardly change within a prediction
+        stamina = FlagRunnerLogic.stamina(state)
+        self.flag_runner.max_speed *= stamina
+        self.flag_runner.acceleration *= stamina
+        self.zone = FlagRunnerLogic.zone(state)
         seekers = [player for player in state.players.values() if player.role == PlayerRole.SEEKER and not player.is_knocked_out]
         self.seekers = [self._copy(seeker) for seeker in seekers]
         self.chasing = {seeker.id: self.is_close(state, seeker) for seeker in seekers}
@@ -126,6 +131,7 @@ class SeekerDuel:
             for other in [runner, *self.seekers[i + 1:]]:
                 if UtilityLogic._squared_distance(entity.position, other.position) < (entity.radius + other.radius) ** 2:
                     UtilityLogic._resolve_elastic_entity_collisions(entity, other)
+        FlagRunnerLogic.hold_in_zone(self.zone, runner, TICK_DT)
         for entity in entities:
             entity.position.x += entity.velocity.x * TICK_DT
             entity.position.y += entity.velocity.y * TICK_DT

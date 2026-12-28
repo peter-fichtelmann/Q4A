@@ -99,7 +99,7 @@ def _rare_values(gs: GameState, stalled_countdown: int) -> bytes:
         min(255, int(gs.score[1])),
         _delay_bin(gs),
         _team_code(gs.volleyball.possession_team) if gs.volleyball is not None else 0,
-        bool(gs.flag_runner_on_pitch) | bool(gs.seeker_on_pitch) << 1,
+        bool(gs.flag_runner_on_pitch) | bool(gs.seeker_on_pitch) << 1 | bool(gs.is_flag_runner_one_armed()) << 2,
         bool(gs.is_game_live) | bool(gs.is_game_over) << 1 | bool(gs.is_overtime) << 2,
         _team_code(gs.flag_catched_team),
         # 255 stands for "no set score yet"; a real set score is the other team's score at the flag catch plus 3.
@@ -127,7 +127,7 @@ class StateEncoder:
       prediction factors of figures and balls, uint16 length of a tick (TIME_UNITS)
     - rare values, if bit1: in a full frame all 13 bytes, else uint16 with a bit per changed byte, then those bytes.
         score of team 0, score of team 1; delay-of-game bin (0-7); volleyball possession;
-        phase (bit0 = flag runner on pitch, bit1 = seekers on pitch);
+        phase (bit0 = flag runner on pitch, bit1 = seekers on pitch, bit2 = flag runner uses one arm only, for looks);
         match (bit0 = is_game_live, bit1 = is_game_over, bit2 = is_overtime);
         flag_catched_team; set score (255 = None); third dodgeball team; its index into balls_order (255 = None);
         stalled volleyball countdown (whole game seconds left, 0 = none);

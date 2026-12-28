@@ -271,6 +271,7 @@ export function handleMessage(message) {
         const existingFlagRunner = State.gameState.flag_runner || {};
         existingFlagRunner.position = incoming.flag_runner.position || existingFlagRunner.position;
         existingFlagRunner.velocity = incoming.flag_runner.velocity || existingFlagRunner.velocity;
+        existingFlagRunner.is_one_armed = !!incoming.flag_runner.is_one_armed;
         State.gameState.flag_runner = existingFlagRunner;
       }
       if (incoming.flag_runner_on_pitch !== undefined) State.gameState.flag_runner_on_pitch = incoming.flag_runner_on_pitch;

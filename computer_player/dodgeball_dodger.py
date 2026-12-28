@@ -20,7 +20,8 @@ class DodgeballDodger:
 
     A dodgeball is a threat while nobody holds it and it still belongs to the throwing team
     (it loses its possession team when it slows down to dead or is reflected off a teammate of the thrower
-    or an immune player; after a beat it stays a threat). Knocked out and immune players do not dodge.
+    or an immune player; after a beat it stays a threat). A dodgeball in turnover is none: it cannot beat, and its
+    receiver would run away from it forever. Knocked out and immune players do not dodge.
 
     A beater without a ball runs straight against the dodgeball instead, to catch it, if that succeeds with a
     probability of at least `catch_threshold` (DodgeballLogic.catch_probability at the predicted contact).
@@ -49,7 +50,7 @@ class DodgeballDodger:
             return
         threats = [
             dodgeball for dodgeball in self.logic.state.dodgeballs
-            if dodgeball.holder_id is None and dodgeball.possession_team is not None
+            if dodgeball.holder_id is None and dodgeball.possession_team is not None and dodgeball.turnover_to_player is None
             and (dodgeball.velocity.x != 0 or dodgeball.velocity.y != 0)
         ]
         for team, skill in self.skills.items():

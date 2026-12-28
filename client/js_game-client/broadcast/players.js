@@ -117,6 +117,16 @@ const GRAB_SHORT = 0.35; // m the seeker's hips stop before the runner's
 const GRAB_WAY_BESIDE = 0.8; // m beside the runner's centre the hand goes past
 const EVADE_SHIFT = 0.18; // m the runner's body gives way to the other side
 const EVADE_TAU = 0.07; // s
+// The flag runner's hands keep the seekers off at their shoulders.
+const PUSH_FAR = 1.7; // from here on the hands go to the seeker's shoulders ...
+const PUSH_NEAR = 1.15; // ... and are there
+const PUSH_TAU = 0.08; // s
+const PUSH_GAP = 0.06; // m from the hand's centre to the shoulder
+const PUSH_BACK = 0.09; // m a hand draws back between two shoves
+const PUSH_RATE = 9; // rad/s, left and right take turns
+const PUSH_LEAN = 0.16; // rad a seeker is bent back by a shove
+const BACK_ARM_SIDE = -1; // the arm the flag runner has at the back with the one arm handicap: the right one
+const BACK_ARM_TIME = 0.5; // s to put it there
 const MAX_SEPARATION = 0.6; // m a seeker's body is moved off the runner's at most
 const SEPARATION_TAU = 0.04; // s
 const SEPARATION_SPEED = 4; // m/s at most
@@ -386,8 +396,8 @@ export function createFigure() {
     shoulder.add(elbow);
     part(GEO.forearm, 'skin', elbow, 0, -0.13, 0, true);
     const hand = part(GEO.hand, 'skin', elbow, 0, -FOREARM_LEN, 0);
-    // grip, hold: how much the hand is at the stick and at a held ball, 0..1
-    return { shoulder: shoulder, elbow: elbow, hand: hand, side: side, grip: 0, hold: 0 };
+    // grip, hold, push: how much the hand is at the stick, at a held ball and at a seeker's shoulder (pushAt, in torso space), 0..1
+    return { shoulder: shoulder, elbow: elbow, hand: hand, side: side, grip: 0, hold: 0, push: 0, pushAt: new THREE.Vector3() };
   }
 
   function leg(side) {
@@ -437,6 +447,7 @@ export function createFigure() {
     yaw: 0, headingSet: false, headX: 0, headY: 0, gaitX: 0, gaitY: 0, phase: 0, running: false, runBlend: 0, idle: 0,
     near: 0, // smoothed closeness of the duel flag runner <-> seeker, 0..1
     close: 0, // the same for body contact
+    backArm: 0, // 0..1, the flag runner has one arm at the back
     evade: 0, // -1..1, the flag runner's body gives way to a seeker
     separation: 0, // m the body is moved off the flag runner's
     holdSide: 1, holdTarget: new THREE.Vector3(0, 1.2, 0.5), holdValid: false,
@@ -535,6 +546,13 @@ function clamp(v, lo, hi) {
 function ramp(e0, e1, v) {
   const t = clamp((v - e0) / (e1 - e0), 0, 1);
   return t * t * (3 - 2 * t);
+}
+
+/** Squared distance (m²) between two figures. */
+function distanceSq(a, b) {
+  const dx = a.root.position.x - b.root.position.x;
+  const dz = a.root.position.z - b.root.position.z;
+  return dx * dx + dz * dz;
 }
 
 /** Yaw of a figure that looks along (dx, dy) on the pitch. */
@@ -981,6 +999,60 @@ function poseEvade(figure, seeker, dt) {
   pose.evadeSide = figure.evade > 0 ? -1 : 1;
 }
 
+/** How far (0..1) the flag runner's hand on this side (1 left, -1 right) is drawn back between two shoves. */
+function drawnBack(figure, side) {
+  return 0.5 + 0.5 * Math.sin(figure.idle * PUSH_RATE + (side > 0 ? 0 : Math.PI));
+}
+
+/** Whether `seeker` is close enough to the flag runner `figure` to be kept off, and not behind them. */
+function isPushable(figure, seeker) {
+  if (!seeker) return false;
+  const dx = seeker.root.position.x - figure.root.position.x;
+  const dz = seeker.root.position.z - figure.root.position.z;
+  return dx * dx + dz * dz < PUSH_FAR * PUSH_FAR && dx * Math.sin(figure.yaw) + dz * Math.cos(figure.yaw) > 0;
+}
+
+const _shoulders = [new THREE.Vector3(), new THREE.Vector3()];
+
+/**
+ * The flag runner's hands go to the shoulders of the seeker in front; with the other seeker there too,
+ * each arm keeps off the one on its side. The arm at the back does nothing. Needs _toTorso.
+ */
+function updatePush(figure, ctx, dt) {
+  const first = ctx && isPushable(figure, ctx.seeker) ? ctx.seeker : null;
+  const second = first && figure.backArm === 0 && isPushable(figure, ctx.otherSeeker) ? ctx.otherSeeker : null;
+  let secondSide = 0;
+  if (second) {
+    const cos = Math.cos(figure.yaw);
+    const sin = Math.sin(figure.yaw);
+    const across = (seeker) => (seeker.root.position.x - figure.root.position.x) * cos - (seeker.root.position.z - figure.root.position.z) * sin;
+    secondSide = across(second) > across(first) ? 1 : -1;
+  }
+  const blend = 1 - Math.exp(-dt / PUSH_TAU);
+  for (const arm of figure.arms) {
+    const seeker = arm.side === BACK_ARM_SIDE && figure.backArm > 0 ? null : (arm.side === secondSide ? second : first);
+    let wanted = 0;
+    if (seeker) {
+      seeker.torso.updateWorldMatrix(true, false);
+      for (let i = 0; i < 2; i++) {
+        _shoulders[i].set(i === 0 ? SHOULDER_X : -SHOULDER_X, SHOULDER_Y - 0.03, 0.05).applyMatrix4(seeker.torso.matrixWorld).applyMatrix4(_toTorso);
+      }
+      // Both hands on one seeker: each to the shoulder on its side; a single hand to the nearer one.
+      const [a, b] = _shoulders;
+      const own = SHOULDER_X * arm.side;
+      const isPair = !second && figure.backArm === 0;
+      const takesA = isPair ? (a.x - b.x) * arm.side > 0 : Math.abs(a.x - own) + Math.abs(a.z) < Math.abs(b.x - own) + Math.abs(b.z);
+      const at = takesA ? a : b;
+      const dist = Math.sqrt(distanceSq(figure, seeker));
+      wanted = ramp(PUSH_FAR, PUSH_NEAR, dist);
+      if (arm.push < 0.02) arm.pushAt.copy(at);
+      else arm.pushAt.lerp(at, blend);
+    }
+    arm.push += (wanted - arm.push) * blend;
+    if (arm.push < 0.001) arm.push = 0;
+  }
+}
+
 // Spheres that stand for a body without its arms: [part, height in it (m), radius (m)], before scaling.
 const BODY_SPHERES = [
   ['hips', 0, 0.17], ['torso', 0.17, 0.18], ['torso', 0.31, 0.19], ['torso', 0.45, 0.18], ['head', 0.04, 0.17],
@@ -1226,15 +1298,15 @@ function poseStick(figure) {
 }
 
 /**
- * Arms: running swing, blended over by a hand at the stick, guard, wrap, grab, catching and
- * holding a ball (`held`: its position, or null).
+ * Arms: running swing, blended over by a hand at the stick, guard, keeping seekers off, an arm at the
+ * back, wrap, grab, catching and holding a ball (`held`: its position, or null).
  */
-function poseArms(figure, held, reaching, run, moveF, dt) {
+function poseArms(figure, held, reaching, run, moveF, ctx, dt) {
   const s = Math.sin(figure.phase);
   const still = 1 - run;
   const breathe = Math.sin(figure.idle * 2.2);
   // World targets need the torso's inverse; most figures just swing their arms.
-  if (pose.wrap > 0 || pose.grab > 0 || figure.catching > 0 || held) {
+  if (pose.wrap > 0 || pose.grab > 0 || figure.catching > 0 || held || figure.isFlagRunner) {
     figure.torso.updateWorldMatrix(true, false);
     _toTorso.copy(figure.torso.matrixWorld).invert();
   }
@@ -1244,7 +1316,8 @@ function poseArms(figure, held, reaching, run, moveF, dt) {
     figure.holdValid = true;
   }
   updateGrips(figure, held, reaching, dt);
-  if (!figure.isFlagRunner) poseStick(figure);
+  if (figure.isFlagRunner) updatePush(figure, ctx, dt);
+  else poseStick(figure);
 
   let backX = 0;
   let backY = 0;
@@ -1289,6 +1362,18 @@ function poseArms(figure, held, reaching, run, moveF, dt) {
       const bend = solveReach(arm, _target, 0, 1, -0.6, -0.4);
       arm.shoulder.quaternion.slerp(_qIk, pose.guard);
       elbow += (bend - elbow) * pose.guard;
+    }
+    if (arm.push > 0) {
+      const bend = solveReach(arm, arm.pushAt, PUSH_GAP + PUSH_BACK * drawnBack(figure, side), 0.8, -1, -0.2);
+      arm.shoulder.quaternion.slerp(_qIk, arm.push);
+      elbow += (bend - elbow) * arm.push;
+    }
+    if (figure.backArm > 0 && side === BACK_ARM_SIDE) {
+      const weight = ramp(0, 1, figure.backArm);
+      _target.set(side * 0.04, 0.16, -0.21); // the small of the back, above the flag
+      const bend = solveReach(arm, _target, 0, 1, -0.2, -0.9);
+      arm.shoulder.quaternion.slerp(_qIk, weight);
+      elbow += (bend - elbow) * weight;
     }
     if (grip > 0) {
       const bend = solveReach(arm, _grip, 0, 1, -0.2, -0.7);
@@ -1387,7 +1472,7 @@ function updateMarkers(figure, player, frame, dt) {
 
 /**
  * Poses one figure from a player (or the flag runner) for this frame. ctx (optional):
- * { runner, seeker: figures or null, flag: world position of the runner's flag, runnerSpheres: the
+ * { runner, seeker (the closest one), otherSeeker: figures or null, flag: world position of the runner's flag, runnerSpheres: the
  * runner's body (placeBodySpheres), balls: of the game state }.
  */
 export function updateFigure(figure, player, frame, isFlagRunner, ctx) {
@@ -1481,11 +1566,18 @@ export function updateFigure(figure, player, frame, isFlagRunner, ctx) {
     pose.leanX += 0.42 * figure.near - 0.24 * figure.close;
     pose.guard = ramp(0, 0.6, figure.near);
     poseEvade(figure, ctx && ctx.seeker, dt);
+    figure.backArm = blendWeight(figure.backArm, !!player.is_one_armed, dt, BACK_ARM_TIME, BACK_ARM_TIME);
   } else if (isSeeker) {
     pose.squat = 0.35 * figure.near;
     pose.wide = 0.35 * figure.near;
     pose.leanX += 0.2 * figure.near - 0.15 * figure.close;
     pose.guard = 0.8 * figure.near;
+    const runner = ctx && ctx.runner;
+    if (runner && !figure.attempt) {
+      // bent back by the hand at the shoulder
+      const push = Math.max(runner.arms[0].push * (1 - drawnBack(runner, 1)), runner.arms[1].push * (1 - drawnBack(runner, -1)));
+      pose.leanX -= PUSH_LEAN * push * figure.close;
+    }
     poseAttempt(figure);
   }
   poseTackled(figure);
@@ -1518,7 +1610,7 @@ export function updateFigure(figure, player, frame, isFlagRunner, ctx) {
     const duel = figure.runnerDist >= 0 && figure.runnerDist < SEEKER_FACE_RANGE && !player.is_knocked_out;
     separateFromRunner(figure, duel ? ctx.runnerSpheres : null, dt);
   }
-  poseArms(figure, held, reaching, run, moveF, dt);
+  poseArms(figure, held, reaching, run, moveF, ctx, dt);
   updateMarkers(figure, player, frame, dt);
 }
 
@@ -1534,7 +1626,7 @@ export function createPlayers() {
   group.name = 'players';
   const pool = new Map();
   const active = []; // figures on the pitch this frame, without the flag runner
-  const ctx = { runner: null, seeker: null, flag: new THREE.Vector3(), runnerSpheres: createBodySpheres(), balls: null };
+  const ctx = { runner: null, seeker: null, otherSeeker: null, flag: new THREE.Vector3(), runnerSpheres: createBodySpheres(), balls: null };
   let frameNo = 0;
 
   /** Pooled figure of a player, already standing at this frame's position. */
@@ -1551,12 +1643,6 @@ export function createPlayers() {
     figure.seen = frameNo;
     figure.player = player;
     return figure;
-  }
-
-  function distanceSq(a, b) {
-    const dx = a.root.position.x - b.root.position.x;
-    const dz = a.root.position.z - b.root.position.z;
-    return dx * dx + dz * dz;
   }
 
   /** Links every tackler with the nearest opponent who is being tackled. */
@@ -1598,6 +1684,7 @@ export function createPlayers() {
     active.length = 0;
     ctx.runner = null;
     ctx.seeker = null;
+    ctx.otherSeeker = null;
     ctx.balls = (gs && gs.balls) || null;
     if (gs && gs.players) {
       const players = gs.players;
@@ -1627,7 +1714,7 @@ export function createPlayers() {
       for (let i = 0; i < active.length; i++) {
         if (roleName(active[i].player) !== 'seeker' || active[i].player.is_knocked_out) continue;
         const d = distanceSq(active[i], runner);
-        if (d < bestDistance) { bestDistance = d; ctx.seeker = active[i]; }
+        if (d < bestDistance) { bestDistance = d; ctx.otherSeeker = ctx.seeker; ctx.seeker = active[i]; } else ctx.otherSeeker = active[i];
       }
       updateFigure(runner, gs.flag_runner, frame, true, ctx);
       runner.flagPivot.updateWorldMatrix(true, false);

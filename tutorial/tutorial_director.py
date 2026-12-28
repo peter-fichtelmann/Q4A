@@ -507,6 +507,7 @@ class TutorialDirector:
             self.state.volleyball.delay_of_game_timer = 0.0
         self.state.delay_of_game_warnings = {0: 0, 1: 0}
         self._reset_match_end_state()
+        self.state.seekers_entered_time = None # the flag runner is fresh again
         self._restore_flag_runner_tuning()
 
     def tick(self) -> List[dict]:

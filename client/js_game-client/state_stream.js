@@ -135,7 +135,8 @@ export function toGameState({ players: playerCount, balls: ballCount, entities, 
   const state = {
     players, balls, game_time: time / TIME_UNITS, score: [rare[0], rare[1]],
     delay_bin: rare[2], possession_code: rare[3],
-    flag_runner: { position: position(runner), velocity: velocity(runner, FIGURE_VELOCITY_UNITS) },
+    // is_one_armed: a handicap late in the game
+    flag_runner: { position: position(runner), velocity: velocity(runner, FIGURE_VELOCITY_UNITS), is_one_armed: !!(rare[4] & 4) },
     flag_runner_on_pitch: !!(rare[4] & 1), seeker_on_pitch: !!(rare[4] & 2),
     is_game_live: !!(rare[5] & 1), is_game_over: !!(rare[5] & 2), is_overtime: !!(rare[5] & 4),
     flag_catched_team: teamOf(rare[6]),

@@ -8,9 +8,15 @@ from core.game_logic.utility_logic import UtilityLogic
 
 BASE_LOGGER = logging.getLogger('quadball.game_logic')
 
+ZONE_MARGIN = 0.5 # m inside the limits of its zone (FlagRunnerLogic.zone) from which the flag runner turns back
+ZONE_PULL = 4.0 # length of that part of its direction at the limit, more than everything that pushes it out
+
 class FlagRunnerLogic:
     """
     Moves the flag runner, resolves the catch attempts of the seekers and decides how the game goes on after a catch.
+
+    The longer the seekers are on pitch, the easier the flag runner is to catch: it gets slower (`stamina`), the catch
+    probability rises (`catch_probability`) and it has to stay in a smaller and smaller `zone`.
 
     Attributes:
         state: Shared GameState instance; state.flag_runner must be set once state.flag_runner_on_pitch is True.
@@ -52,6 +58,48 @@ class FlagRunnerLogic:
         flag_runner.direction.y = direction.y
 
     @staticmethod
+    def stamina(state: GameState) -> float:
+        """Share (0..1) of its max speed and acceleration the flag runner has left; it falls linearly while the seekers are on pitch."""
+        return max(0.0, 1.0 - state.flag_runner_fatigue_per_minute * state.seeker_phase_seconds() / 60)
+
+    @staticmethod
+    def catch_probability(state: GameState) -> float:
+        """
+        Probability that a catch attempt succeeds now: the original one of the flag runner, plus its share for the
+        fatigue, plus the original one once more while the flag runner uses one arm only.
+        """
+        factor = 1.0 + state.flag_runner_fatigue_per_minute * state.seeker_phase_seconds() / 60
+        if state.is_flag_runner_one_armed():
+            factor += 1.0
+        return min(1.0, state.flag_runner.catch_probability * factor)
+
+    @staticmethod
+    def zone(state: GameState) -> list:
+        """
+        Where the flag runner has to stay by the handicaps so far, as (axis, lower limit, upper limit) for each limited
+        axis ('x' or 'y'). Empty before the seekers enter.
+        """
+        if not state.seeker_on_pitch:
+            return []
+        seconds = state.seeker_phase_seconds()
+        distance = state.flag_runner_handicap_distance
+        if seconds < state.flag_runner_midline_handicap_seconds:
+            return [('x', state.keeper_zone_x_0, state.keeper_zone_x_1)]
+        limits = [('x', state.midline_x - distance, state.midline_x + distance)]
+        if seconds >= state.flag_runner_runner_line_handicap_seconds:
+            limits.append(('y', state.volleyball_runner_starting_y - distance, state.volleyball_runner_starting_y + distance))
+        return limits
+
+    @staticmethod
+    def hold_in_zone(zone: list, flag_runner: FlagRunner, dt: float) -> None:
+        """Stop the flag runner where it would run or be pushed out of its `zone`. Outside already, it can still come back."""
+        for axis, low, high in zone:
+            velocity = getattr(flag_runner.velocity, axis)
+            position = getattr(flag_runner.position, axis) + velocity * dt
+            if (position < low and velocity < 0) or (position > high and velocity > 0):
+                setattr(flag_runner.velocity, axis, 0.0)
+
+    @staticmethod
     def steering(state: GameState, flag_runner: FlagRunner, seekers: list, dt: float, random_direction: Vector2 = Vector2(0, 0)) -> Vector2:
         """
         Direction of the flag runner, also used to predict it (computer_player_utility/seeker_duel.py). It is the sum of:
@@ -59,6 +107,7 @@ class FlagRunnerLogic:
         - a pull to the midline (length: the x distance to it in m, at most 1)
         - a push away from each of the `seekers` (on stick), proportional to 1 / distance to their next position
         - a push away from each pitch boundary, proportional to 1 / squared distance
+        - a pull back into its `zone`, from ZONE_MARGIN before the limits on
 
         Args:
             state: Game state, only read for the pitch
@@ -92,15 +141,21 @@ class FlagRunnerLogic:
         y_avoidance = 1 / ((flag_runner.position.y - state.boundaries_y[0])**2 + boundary_epsilon) - 1 / ((flag_runner.position.y - state.boundaries_y[1])**2 + boundary_epsilon)
         boundary_avoid_direction = Vector2(x_avoidance * flag_runner.boundary_avoidance_factor, y_avoidance * flag_runner.boundary_avoidance_factor)
 
-        return Vector2(random_direction.x + midline_x_direction + seeker_avoid_direction.x + boundary_avoid_direction.x,
-                       random_direction.y + seeker_avoid_direction.y + boundary_avoid_direction.y)
+        zone_direction = Vector2(0, 0)
+        for axis, low, high in FlagRunnerLogic.zone(state):
+            position = getattr(flag_runner.position, axis)
+            too_low, too_high = low + ZONE_MARGIN - position, position - (high - ZONE_MARGIN)
+            setattr(zone_direction, axis, ZONE_PULL / ZONE_MARGIN * (max(0.0, too_low) - max(0.0, too_high)))
+
+        return Vector2(random_direction.x + midline_x_direction + seeker_avoid_direction.x + boundary_avoid_direction.x + zone_direction.x,
+                       random_direction.y + seeker_avoid_direction.y + boundary_avoid_direction.y + zone_direction.y)
 
     def update_flag_runner_velocity(self, dt: float) -> None:
         """
         Update the flag runner's velocity based on its current direction and movement parameters.
 
         Same integration as BasicLogic.update_player_velocity: a direction longer than 1 is normalized,
-        one shorter than min_dir counts as none.
+        one shorter than min_dir counts as none. Max speed and acceleration are reduced by the fatigue (`stamina`).
 
         Args:
             dt: Delta game time (game time since last frame) in seconds
@@ -108,6 +163,8 @@ class FlagRunnerLogic:
         if not self.state.flag_runner_on_pitch:
             return
         flag_runner = self.state.flag_runner
+        stamina = self.stamina(self.state)
+        max_speed, acceleration = stamina * flag_runner.max_speed, stamina * flag_runner.acceleration
         mag_dir = UtilityLogic._magnitude(flag_runner.direction)
         if mag_dir > 1:
             flag_runner.direction.x = flag_runner.direction.x / mag_dir
@@ -115,11 +172,11 @@ class FlagRunnerLogic:
         elif mag_dir < flag_runner.min_dir:
             flag_runner.direction.x = 0
             flag_runner.direction.y = 0
-        flag_runner.velocity.x = flag_runner.velocity.x + ( - flag_runner.deacceleration_rate * flag_runner.velocity.x + flag_runner.direction.x * flag_runner.acceleration) * dt
-        flag_runner.velocity.y = flag_runner.velocity.y + ( - flag_runner.deacceleration_rate * flag_runner.velocity.y + flag_runner.direction.y * flag_runner.acceleration) * dt
+        flag_runner.velocity.x = flag_runner.velocity.x + ( - flag_runner.deacceleration_rate * flag_runner.velocity.x + flag_runner.direction.x * acceleration) * dt
+        flag_runner.velocity.y = flag_runner.velocity.y + ( - flag_runner.deacceleration_rate * flag_runner.velocity.y + flag_runner.direction.y * acceleration) * dt
         speed = UtilityLogic._magnitude(flag_runner.velocity)
-        if speed > flag_runner.max_speed:
-            scale = flag_runner.max_speed / speed
+        if speed > max_speed:
+            scale = max_speed / speed
             flag_runner.velocity.x = flag_runner.velocity.x * scale
             flag_runner.velocity.y = flag_runner.velocity.y * scale
         elif (speed < flag_runner.min_speed) and (mag_dir < flag_runner.min_dir):
@@ -128,7 +185,7 @@ class FlagRunnerLogic:
 
     def update_flag_runner_position(self, dt: float) -> None:
         """
-        Update the flag runner's position based on its current velocity and the time delta.
+        Update the flag runner's position based on its current velocity and the time delta. It does not leave its `zone`.
 
         Args:
             dt: Delta game time (game time since last frame) in seconds
@@ -136,6 +193,7 @@ class FlagRunnerLogic:
         if not self.state.flag_runner_on_pitch:
             return
         flag_runner = self.state.flag_runner
+        self.hold_in_zone(self.zone(self.state), flag_runner, dt)
         flag_runner.position.x = flag_runner.position.x + flag_runner.velocity.x * dt
         flag_runner.position.y = flag_runner.position.y + flag_runner.velocity.y * dt
 
@@ -149,7 +207,7 @@ class FlagRunnerLogic:
         While a seeker is in contact with the flag runner: count the interaction time. It is reset without contact
         or when the seeker is knocked out.
 
-        If the interaction time exceeds the threshold, a catch attempt is made based on the catch probability.
+        If the interaction time exceeds the threshold, a catch attempt is made based on the catch probability (`catch_probability`).
         If the catch attempt is successful, the flag is caught and the game state is updated accordingly.
         After every attempt the interaction time starts again at 0.
 
@@ -180,7 +238,7 @@ class FlagRunnerLogic:
                 # seeker has been in contact with the flag runner for long enough to "catch" it
                 self.logger.info(f'Seeker {seeker.id} starts a catch attempt trial after {seeker.flag_runner_interaction_time:.2f} seconds of contact.')
                 # sample random number to determine if the seeker catches the flag runner
-                if random.random() < flag_runner.catch_probability:
+                if random.random() < self.catch_probability(self.state):
                     self.logger.info(f'Seeker {seeker.id} successfully caught the flag runner after {seeker.flag_runner_interaction_time:.2f} seconds of contact.')
                     self.resolve_flag_catch(seeker)
                 seeker.flag_runner_interaction_time = 0.0

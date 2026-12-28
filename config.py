@@ -143,6 +143,13 @@ class Config:
     FLAG_RUNNER_BOUNDARY_EPSILON = 1e-5  # prevents division by zero in boundary avoidance
     FLAG_RUNNER_INTERACTION_TIME_THRESHOLD = 2.0  # game seconds of unbroken contact with the flag runner a seeker needs for one catch attempt
     FLAG_RUNNER_CATCH_PROBABILITY = 1 / 20 # probability that a catch attempt succeeds; after a failed one the contact time starts again at 0
+    # The flag runner gets easier to catch the longer the seekers are on pitch (FlagRunnerLogic)
+    FLAG_RUNNER_FATIGUE_PER_MINUTE = 0.03  # per game minute with the seekers on pitch: loss of max speed and acceleration and gain of catch probability, relative to the values above (linear)
+    # Handicaps of the rulebook, cumulative: game seconds after the seekers entered (rulebook: 25, 30 and 35 minutes with seekers from 20 minutes on); from their entry on it stays between the keeper zone lines
+    FLAG_RUNNER_MIDLINE_HANDICAP_SECONDS = 5 * 60  # stays within FLAG_RUNNER_HANDICAP_DISTANCE of the midline
+    FLAG_RUNNER_ONE_ARM_HANDICAP_SECONDS = 10 * 60  # uses one arm only: FLAG_RUNNER_CATCH_PROBABILITY is added once more
+    FLAG_RUNNER_RUNNER_LINE_HANDICAP_SECONDS = 15 * 60  # stays also within FLAG_RUNNER_HANDICAP_DISTANCE of the volleyball runner starting line
+    FLAG_RUNNER_HANDICAP_DISTANCE = 1.5  # m
     FLAG_CATCH_CONTINUE_TIMER_REAL_SECONDS = 20.0  # real seconds the game pauses after a flag catch before it continues (overtime) or ends, to show an information message; the first half also has to fit the 9 s slow motion replay (client/js_game-client/match_replay.js)
     FLAG_CATCH_CONTINUE_TIMER = FLAG_CATCH_CONTINUE_TIMER_REAL_SECONDS * GAME_TIME_TO_REAL_TIME_RATIO
     # Tutorial only, restored when the next scenario starts. The elastic collision
