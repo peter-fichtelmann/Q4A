@@ -302,6 +302,7 @@ class Config:
             'sure_reach_margin': 1.0, # game s, a free dodgeball the passer reaches this much before every opponent beater is fetched beyond fetch_distance too (None: off)
             'max_fetch_time': 8.0, # game s, the passer reaches such a farther dodgeball within this time
             'own_hoop_drop_offset': 2.0, # m in front of the own centre hoop, where the dodgeball is thrown for a knocked out teammate (None: only passes to teammates on pitch)
+            'min_seeker_distance': 5.0, # m, with a seeker focus only a passer at least this far from the opponent seeker (its target, see throw_distance of the seeker focus) goes for a second dodgeball (None: no pass and fetch with a seeker focus)
         },
         'beater_throw_threshold_volleyball_holder': 5, # distance in m for beater to throw at volleyball holder
         'beater_throw_threshold_loaded_beater': 4, # distance in m for beater to throw at loaded opponent beater

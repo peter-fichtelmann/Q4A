@@ -34,7 +34,8 @@ class DodgeballPassFetch:
     out, and fetches a free dodgeball, so the team gets a second dodgeball instead of leaving it to the opponents.
 
     Started (both teams, no random draw) for a CPU steered loaded beater with a CPU steered unloaded teammate when
-        - there is no third dodgeball situation and the team plays no seeker focus,
+        - there is no third dodgeball situation,
+        - with a seeker focus, the passer is at least `min_seeker_distance` away from the opponent seeker on stick, its target,
         - a free dodgeball (dead, or a missed throw of the team) comes to rest within the fetch distance of the passer
           (a rolling dodgeball would pass the passer while it still charges the pass, holding its dodgeball),
         - the passer reaches it `reach_margin` game seconds before the teammate (else the teammate fetches it) and
@@ -69,8 +70,9 @@ class DodgeballPassFetch:
                  sure_reach_margin: Optional[float] = None, # game s, lead over every opponent beater for a fetch beyond the fetch distance; None: off
                  max_fetch_time: float = 8.0, # game s, the passer reaches a dodgeball beyond the fetch distance within this time
                  own_hoop_drop_offset: Optional[float] = None, # m in front of the own centre hoop, throw target for a knocked out teammate; None: off
+                 min_seeker_distance: Optional[float] = None, # m, passer at least this far from the opponent seeker while the team plays a seeker focus; None: no pass and fetch with a seeker focus
                  logger: Optional[logging.Logger] = None):
-        """Bind game logic, the interception model, the throw decider, the assigner (missed throw check) and the seeker focus (no start while it is played)."""
+        """Bind game logic, the interception model, the throw decider, the assigner (missed throw check) and the seeker focus."""
         self.logic = logic
         self.interception_calculator = interception_calculator
         self.throw_decider = throw_decider
@@ -84,6 +86,7 @@ class DodgeballPassFetch:
         self.sure_reach_margin = sure_reach_margin
         self.max_fetch_time = max_fetch_time
         self.own_hoop_drop_offset = own_hoop_drop_offset
+        self.min_seeker_distance = min_seeker_distance
         self.logger = logger or logging.getLogger("computer_player")
         state = self.logic.state
         self.beater_ids = {team: [player.id for player in state.players.values() if player.role == PlayerRole.BEATER and player.team == team]
@@ -144,15 +147,26 @@ class DodgeballPassFetch:
         state = self.logic.state
         return state.third_dodgeball == dodgeball.id and state.third_dodgeball_team != team
 
+    def _close_to_opponent_seeker(self, beater: Player) -> bool:
+        """Whether `beater` is closer than `min_seeker_distance` to the opponent seeker on stick, which it should beat."""
+        return any(player.team != beater.team and player.role == PlayerRole.SEEKER and not player.is_knocked_out
+                   and UtilityLogic._squared_distance(beater.position, player.position) < self.min_seeker_distance ** 2
+                   for player in self.logic.state.players.values())
+
     def _try_start(self, ctx: StepContext, team: int, startable_id_set: Set[str], chased_dodgeball_ids: Set[str]) -> Optional[PassFetch]:
         """Start a pass and fetch for `team` if its start conditions hold (see the class docstring)."""
         state = self.logic.state
-        if state.third_dodgeball_team is not None or self.beater_seeker_focus.uses_seeker_focus(team):
+        if state.third_dodgeball_team is not None:
+            return None
+        uses_seeker_focus = self.beater_seeker_focus.uses_seeker_focus(team)
+        if uses_seeker_focus and self.min_seeker_distance is None:
             return None
         beaters = [state.players[player_id] for player_id in self.beater_ids[team]]
         beaters = [beater for beater in beaters if beater.id in startable_id_set and not beater.is_claiming]
         passers = [beater for beater in beaters if beater.has_ball and not beater.is_knocked_out and not self.logic.process_action_logic.is_charging_throw(beater.id)]
         receivers = [beater for beater in beaters if not beater.has_ball and not beater.is_knocked_out]
+        if uses_seeker_focus:
+            passers = [beater for beater in passers if not self._close_to_opponent_seeker(beater)]
         if not receivers and self.own_hoop_drop_offset is not None:
             receivers = [beater for beater in beaters if beater.is_knocked_out]
         if not passers or not receivers:
