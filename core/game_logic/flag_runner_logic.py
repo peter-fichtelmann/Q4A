@@ -15,8 +15,8 @@ class FlagRunnerLogic:
     """
     Moves the flag runner, resolves the catch attempts of the seekers and decides how the game goes on after a catch.
 
-    The longer the seekers are on pitch, the easier the flag runner is to catch: it gets slower (`stamina`), the catch
-    probability rises (`catch_probability`) and it has to stay in a smaller and smaller `zone`.
+    The longer the seekers are on pitch, the easier the flag runner is to catch: the catch probability
+    rises (`catch_probability`) and it has to stay in a smaller and smaller `zone`.
 
     Attributes:
         state: Shared GameState instance; state.flag_runner must be set once state.flag_runner_on_pitch is True.
@@ -56,11 +56,6 @@ class FlagRunnerLogic:
         direction = self.steering(self.state, flag_runner, seekers if self.state.seeker_on_pitch else [], dt, random_direction)
         flag_runner.direction.x = direction.x
         flag_runner.direction.y = direction.y
-
-    @staticmethod
-    def stamina(state: GameState) -> float:
-        """Share (0..1) of its max speed and acceleration the flag runner has left; it falls linearly while the seekers are on pitch."""
-        return max(0.0, 1.0 - state.flag_runner_fatigue_per_minute * state.seeker_phase_seconds() / 60)
 
     @staticmethod
     def catch_probability(state: GameState) -> float:
@@ -155,7 +150,7 @@ class FlagRunnerLogic:
         Update the flag runner's velocity based on its current direction and movement parameters.
 
         Same integration as BasicLogic.update_player_velocity: a direction longer than 1 is normalized,
-        one shorter than min_dir counts as none. Max speed and acceleration are reduced by the fatigue (`stamina`).
+        one shorter than min_dir counts as none.
 
         Args:
             dt: Delta game time (game time since last frame) in seconds
@@ -163,8 +158,6 @@ class FlagRunnerLogic:
         if not self.state.flag_runner_on_pitch:
             return
         flag_runner = self.state.flag_runner
-        stamina = self.stamina(self.state)
-        max_speed, acceleration = stamina * flag_runner.max_speed, stamina * flag_runner.acceleration
         mag_dir = UtilityLogic._magnitude(flag_runner.direction)
         if mag_dir > 1:
             flag_runner.direction.x = flag_runner.direction.x / mag_dir
@@ -172,11 +165,11 @@ class FlagRunnerLogic:
         elif mag_dir < flag_runner.min_dir:
             flag_runner.direction.x = 0
             flag_runner.direction.y = 0
-        flag_runner.velocity.x = flag_runner.velocity.x + ( - flag_runner.deacceleration_rate * flag_runner.velocity.x + flag_runner.direction.x * acceleration) * dt
-        flag_runner.velocity.y = flag_runner.velocity.y + ( - flag_runner.deacceleration_rate * flag_runner.velocity.y + flag_runner.direction.y * acceleration) * dt
+        flag_runner.velocity.x = flag_runner.velocity.x + ( - flag_runner.deacceleration_rate * flag_runner.velocity.x + flag_runner.direction.x * flag_runner.acceleration) * dt
+        flag_runner.velocity.y = flag_runner.velocity.y + ( - flag_runner.deacceleration_rate * flag_runner.velocity.y + flag_runner.direction.y * flag_runner.acceleration) * dt
         speed = UtilityLogic._magnitude(flag_runner.velocity)
-        if speed > max_speed:
-            scale = max_speed / speed
+        if speed > flag_runner.max_speed:
+            scale = flag_runner.max_speed / speed
             flag_runner.velocity.x = flag_runner.velocity.x * scale
             flag_runner.velocity.y = flag_runner.velocity.y * scale
         elif (speed < flag_runner.min_speed) and (mag_dir < flag_runner.min_dir):

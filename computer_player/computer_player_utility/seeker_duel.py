@@ -31,11 +31,7 @@ class SeekerDuel:
         """Start from the current positions in the game `state`, which is not changed. Use `at_flag` to get one."""
         self.state = state
         self.flag_runner = self._copy(state.flag_runner)
-        # its fatigue and its zone now, they hardly change within a prediction
-        stamina = FlagRunnerLogic.stamina(state)
-        self.flag_runner.max_speed *= stamina
-        self.flag_runner.acceleration *= stamina
-        self.zone = FlagRunnerLogic.zone(state)
+        self.zone = FlagRunnerLogic.zone(state) # hardly changes within a prediction
         seekers = [player for player in state.players.values() if player.role == PlayerRole.SEEKER and not player.is_knocked_out]
         self.seekers = [self._copy(seeker) for seeker in seekers]
         self.chasing = {seeker.id: self.is_close(state, seeker) for seeker in seekers}

@@ -105,7 +105,7 @@ The settings menu has the language, the volume, the throw assist (turns your thr
 	- Movement with acceleration and deceleration, player collisions and tackles
 	- Volleyball: passing, charged throws, interceptions, goals and inbounding
 	- Dodgeballs: beats, catches by beaters without a dodgeball (the slower and the more head-on the throw, the likelier), keeper immunity, claiming the third dodgeball
-	- Seekers and a flag runner, who enter after 20 and 19 minutes of game time (10 or 5 minutes for a shorter game, set in the room); flag catches and overtime. While the seekers are on the pitch, the flag runner gets slower and easier to catch, and gets the handicaps of the rulebook: between the keeper zone lines, after 5 minutes close to the midline, after 10 minutes with one arm only, after 15 minutes also close to the volleyball runner starting line
+	- Seekers and a flag runner, who enter after 20 and 19 minutes of game time (10 or 5 minutes for a shorter game, set in the room); flag catches and overtime. While the seekers are on the pitch, the flag runner gets easier to catch and gets the handicaps of the rulebook: between the keeper zone lines, after 5 minutes close to the midline, after 10 minutes with one arm only, after 15 minutes also close to the volleyball runner starting line
 	- Delay of game, resets, stalled volleyball, protected keeper and third-dodgeball interference
 	- Pitch boundaries and hoop blockage against goaltending
 - **Computer players** fill every position without a human, with tactics for attack, defence, beaters and seekers. Each team can be set to low, medium or high skill.

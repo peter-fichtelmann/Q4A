@@ -93,7 +93,7 @@ class GameState:
     dodgeball_catch_max_angle_deg: float = 90.0                # Same for a dodgeball coming from at least this angle to the way the beater faces
     dodgeball_catch_velocity_exponent: float = 2.0             # Exponent of the velocity part of the catch probability (DodgeballLogic.catch_probability)
     seekers_entered_time: Optional[float] = None               # Game time at which the seekers entered, None while they are not on pitch
-    flag_runner_fatigue_per_minute: float = 0.0                # Share of its speed and acceleration the flag runner loses (and of the catch probability it gains) per game minute with the seekers on pitch
+    flag_runner_fatigue_per_minute: float = 0.0                # Share of the original catch probability that is added per game minute with the seekers on pitch
     flag_runner_midline_handicap_seconds: float = 300.0        # Game seconds after the seekers entered from which the flag runner stays close to the midline
     flag_runner_one_arm_handicap_seconds: float = 600.0        # Same for using one arm only
     flag_runner_runner_line_handicap_seconds: float = 900.0    # Same for also staying close to the volleyball runner starting line
