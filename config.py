@@ -317,7 +317,7 @@ class Config:
                 'split_at_centre_y': True, # the two box players in front of the hoops stay on their side of the centre hoop's y
             },
         },
-        'high_guard_probability': 0.5, # chance that a team may play the high guard in a defence, drawn each time it starts defending; it then replaces the hoop or box defence while its conditions hold (not for a defence tactic chosen by humans)
+        'high_guard_probability': 0.3, # chance that a team may play the high guard in a defence, drawn each time it starts defending; it then replaces the hoop or box defence while its conditions hold (not for a defence tactic chosen by humans)
         'high_guard_kwargs': { # aggressive defence with dodgeball control: beaters go for the volleyball carrier, chasers/keeper deny the passes; see also high_guard_* of the skill levels
             'conditions': { # HighGuardConditions
                 'min_players_behind': 3, # start: chasers/keepers on stick closer to their own hoops than the volleyball
