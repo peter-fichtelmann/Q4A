@@ -14,10 +14,12 @@ import * as Fullscreen from '../js_game-client/fullscreen.js';
 import * as PlayerSwitch from '../js_game-client/player_switch.js';
 import * as View from '../js_game-client/view.js';
 import { placeButtons } from '../js_game-client/button_column.js';
+import { closeStats } from '../js_game-client/match_stats.js';
 import { ensureViewButtons, enableMouseTurning } from '../js_game-client/view_buttons.js';
 import { loadRecording } from './recording.js';
 import { createPlayback } from './playback.js';
 import { createControls } from './controls.js';
+import { createReplayStats } from './stats.js';
 import { announceEvent, announceBeats } from './events.js';
 
 const STATUS_TEXTS = {
@@ -32,6 +34,7 @@ const LEAD_IN_FRAMES = 12;     // ticks played unseen after a jump, for figures 
 let recording = null;
 let playback = null;
 let controls = null;
+let stats = null;
 let lastMs = null;
 let was3d = false;
 
@@ -88,6 +91,7 @@ function loop(nowMs) {
   was3d = is3d;
   if (!jumped && to > from) announce(from, to);
   controls.update();
+  stats.update(nowMs);
   renderGame(nowMs);
   requestAnimationFrame(loop);
 }
@@ -112,6 +116,7 @@ function addButtons() {
     if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.target instanceof HTMLSelectElement) return;
     const key = e.key.toLowerCase();
     if (key === 'f') Fullscreen.toggle();
+    else if (key === 'escape') closeStats();
     else if (key === 'v') View.nextView();
     else if (key === 'q') PlayerSwitch.sendSwitch(PlayerSwitch.SAME_POSITION);
     else if (key === 'e') PlayerSwitch.sendSwitch(PlayerSwitch.NEXT_POSITION);
@@ -159,7 +164,8 @@ async function start() {
 
   const host = document.getElementById('replayControls');
   host.hidden = false;
-  controls = createControls(host, recording, playback);
+  stats = createReplayStats(recording, playback);
+  controls = createControls(host, recording, playback, stats.toggle);
   makeRoomFor(host);
   addButtons();
   // Nothing else to do with the mouse here, so the left button turns the camera as well.

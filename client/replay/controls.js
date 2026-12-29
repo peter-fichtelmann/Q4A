@@ -14,6 +14,7 @@ const ICONS = {
   next: 'M16.5 5H19v14h-2.5zM4 5v14l11-7z',
   backward: 'M18 4v16L5 12z',
   forward: 'M6 4v16l13-8z',
+  statistics: 'M4 11h4v9H4zM10 4h4v16h-4zM16 14h4v6h-4z',
   pause: 'M6 5h4v14H6zM14 5h4v14h-4z',
 };
 // Drawn in a box of 12 x 12
@@ -46,9 +47,9 @@ function setIcon(button, icon) {
 
 /**
  * Build the controls in `host`. Returns { update }, to be called on every frame.
- * Everything acts on `playback` (playback.js).
+ * Everything acts on `playback` (playback.js), except the button that calls `toggleStats`.
  */
-export function createControls(host, recording, playback) {
+export function createControls(host, recording, playback, toggleStats) {
   const { lastFrame, framesPerSecond } = recording;
   const leadFrames = LEAD_SECONDS * framesPerSecond;
   const events = recording.header.events.filter((event) => eventText(event) !== null);
@@ -68,7 +69,8 @@ export function createControls(host, recording, playback) {
   time.className = 'replay-time';
   const caption = document.createElement('span');
   caption.className = 'replay-caption';
-  row.append(previous, backward, forward, next, speed, time, caption);
+  const statistics = iconButton('replayStatistics', 'Statistics (S)', 'statistics');
+  row.append(previous, backward, forward, next, speed, statistics, time, caption);
 
   // ---- timeline ----
   const timeline = document.createElement('div');
@@ -157,6 +159,7 @@ export function createControls(host, recording, playback) {
   next.addEventListener('click', () => stepEvent(1));
   backward.addEventListener('click', () => playback.toggle(-1));
   forward.addEventListener('click', () => playback.toggle(1));
+  statistics.addEventListener('click', toggleStats);
   speed.addEventListener('change', () => { playback.speed = Number(speed.value); speed.blur(); });
 
   slider.addEventListener('input', () => playback.seek(Number(slider.value)));
@@ -184,6 +187,7 @@ export function createControls(host, recording, playback) {
       arrowdown: () => playback.changeSpeed(-1),
       ',': () => { playback.playing = false; playback.seek(Math.ceil(playback.position) - 1); },
       '.': () => { playback.playing = false; playback.seek(Math.floor(playback.position) + 1); },
+      s: toggleStats,
       home: () => playback.seek(0),
       end: () => playback.seek(lastFrame),
     };

@@ -269,6 +269,7 @@ window.I18N.register('de', {
 
         // ---- match statistics (match_stats.js) ----
         'Statistics': 'Statistik',
+        'Statistics (S)': 'Statistik (S)',
         'Teams': 'Teams',
         'Players': 'Spieler:innen',
         'Users': 'Personen',

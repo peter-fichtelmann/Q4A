@@ -121,7 +121,7 @@ The settings menu has the language, the volume, the throw assist (turns your thr
 - **Rooms**: create a room and share its invite link or ID. A public room is listed in the main lobby for everybody, a new room is private until its creator makes it public in the room settings. Drag your player to a team and position or to the spectators, and name your player and team. Names are checked for foul language. The browser remembers your name and look.
 - **Lost connections**: the computer takes over the player until you are back, and the page reconnects by itself.
 - **Rematch** after the game in a new room with the same teams, positions and settings.
-- **Statistics** while the game is paused and at its end, per team, per player on the pitch and per person who steered them: goals, catches, possession, throws and their accuracy, knockouts, distance, tackles and more.
+- **Statistics** while the game is paused, at its end and at every moment of its replay, per team, per player on the pitch and per person who steered them: goals, catches, possession, throws and their accuracy, knockouts, distance, tackles and more.
 - **Interactive tutorial** with Donatella as your guide, for beginners from the first steps to the flag catch, and for advanced players with special rules, tactics and moves.
 - **Appearance of the players** in the 3D views: the pen (`✎`) at each position in the room lobby opens a popup with a 3D preview, colours, hairstyles, beards, glasses, body height and a slider for every feature of the face. Body heights are normally distributed (170 ± 10 cm) and only change the picture, not the game. You can edit your own look and those of the computer players; everything else is random.
 - **Game room settings** (`⚙` on the left of the room lobby): your language, whether the room is public, when the seekers enter, and the time limit for choosing a starting position and being ready (20 seconds, can be switched off). All but the language are up to the room creator.
@@ -181,6 +181,7 @@ The message types are listed in the docstrings of the two WebSocket handlers in 
 - `room_cleanup.py` — removes abandoned rooms and keeps the logs and recordings below their size limit
 - `room_jsonl_logger.py` — writes and reads the per-room game logs
 - `game_replay.py` — rebuilds finished games from these logs for the replay room
+- `replay_stats.py` — counts the statistics of a logged game, for its replay
 - `state_broadcast.py` — binary state the clients get of each tick, in games and replays
 - `core/` — game state and rules
 	- `entities.py` — `Player`, `VolleyBall`, `DodgeBall`, `FlagRunner`, `Hoop`, `Vector2`, ...
@@ -242,7 +243,7 @@ The message types are listed in the docstrings of the two WebSocket handlers in 
 		- `voices.js` — picks the browser's speech voices, for the referee and Donatella
 		- `claim.js`, `player_switch.js`, `settings.js`, `fullscreen.js` — buttons and the settings menu
 		- `config.js`, `palette.js`, `viewport.js`, `utils.js` — sizes, colors, canvas size, helpers
-	- `replay/` — the replay room: loading a recording, playing it, timeline with the events
+	- `replay/` — the replay room: loading a recording, playing it, timeline with the events, statistics at the moment shown
 	- `tutorial/` — client side of the tutorial (Donatella and its voice in `donatella_voice.js`, speech bubbles, steps)
 	- `assets/` — the sounds, the music, Donatella's voice and the icons the game uses
 	- `vendor/three/` — vendored three.js build

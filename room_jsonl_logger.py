@@ -735,11 +735,16 @@ class RoomJsonlLogger:
     def _log_replay_events(self, room) -> None:
         """
         Log what the clients are shown beside the game state, whenever it changes: `names` (names of
-        teams and humans, looks of the players) and `extras` (tackles, stalled volleyball countdown).
+        teams and humans, looks of the players; for the statistics the lobby slots of the players at the
+        start and the ids of the users steering them) and `extras` (tackles, stalled volleyball countdown).
         """
         tackling_ids, tackled_ids, stalled_countdown = live_extras(room.game_state, room.game_logic)
         for event in (
-            {'type': 'names', 'team_names': list(room.team_names), 'human_names': room.human_names(), 'looks': room.looks},
+            {
+                'type': 'names', 'team_names': list(room.team_names), 'human_names': room.human_names(), 'looks': room.looks,
+                'slots': room.slot_by_entity,
+                'users': {entity_id: user_id for user_id, entity_id in room.controlled_player_by_player.items()},
+            },
             {'type': 'extras', 'tackling': sorted(tackling_ids), 'tackled': sorted(tackled_ids), 'stalled_countdown': stalled_countdown},
         ):
             if self._last_replay_events.get(event['type']) != event:

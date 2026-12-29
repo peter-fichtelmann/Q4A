@@ -1,6 +1,7 @@
 // The match statistics (core/match_stats.py): one panel with a tab for the teams, the players on the
 // pitch and the users who steered them. Opened from the settings menu, the notice that the game is
-// paused, and the game over box. The server sends the numbers only when asked, as `match_stats`.
+// paused, and the game over box. The server sends the numbers only when asked, as `match_stats`; in the
+// replay room they come from the recording (replay/stats.js).
 
 import { State } from './state.js';
 import { onActivate } from './utils.js';
@@ -8,7 +9,7 @@ import { getColors } from './palette.js';
 
 const PANEL_STYLE = 'position: fixed; inset: 0; z-index: 2050; display: flex; align-items: center; '
   + 'justify-content: center; background: rgba(0,0,0,0.65); font-family: sans-serif; color: white;';
-const CARD_STYLE = 'display: flex; flex-direction: column; width: min(640px, 96vw); height: min(720px, 94vh); '
+const CARD_STYLE = 'display: flex; flex-direction: column; width: min(640px, 96vw); height: min(720px, 94%); '
   + 'padding: 14px 18px; box-sizing: border-box; background: #1c2233; border: 2px solid rgba(255,255,255,0.25); '
   + 'border-radius: 12px; text-align: left; font-size: 15px; pointer-events: auto;';
 const BUTTON_STYLE = 'padding: 8px 12px; font: inherit; color: white; background: #2f3b5c; '
@@ -64,6 +65,7 @@ const STATISTIC_NOTES = {
 };
 
 let panel = null;
+let onClosed = null;
 let stats = null;
 let tab = 'teams';
 // Selected player and user id.
@@ -247,21 +249,34 @@ export function isStatsOpen() {
 }
 
 /** Open the panel and ask the server for the numbers of this moment. */
-export function openStats() {
+function openServerStats() {
   const socket = State.gameSocket;
-  if (panel || !socket || socket.readyState !== WebSocket.OPEN) return;
+  if (!socket || socket.readyState !== WebSocket.OPEN) return;
+  openStats({ request: () => socket.send(JSON.stringify({ type: 'get_match_stats' })) });
+}
+
+/**
+ * Open the panel. `request` has to get the numbers to handleMatchStats(), now or later. `bottomInset`:
+ * pixels at the bottom of the window that stay free. `onClose` is called when the panel is closed.
+ */
+export function openStats({ request, onClose = null, bottomInset = 0 }) {
+  if (panel) return;
   stats = null;
+  onClosed = onClose;
   panel = el('div', PANEL_STYLE);
   panel.id = 'statsPanel';
+  panel.style.bottom = `${bottomInset}px`;
   panel.addEventListener('click', (event) => { if (event.target === panel) closeStats(); });
   document.body.appendChild(panel);
   draw();
-  socket.send(JSON.stringify({ type: 'get_match_stats' }));
+  request();
 }
 
 export function closeStats() {
-  if (panel) panel.remove();
+  if (!panel) return;
+  panel.remove();
   panel = null;
+  if (onClosed) onClosed();
 }
 
 /** A button that opens the panel, with the look of its surroundings (CSS). */
@@ -270,7 +285,7 @@ export function statsButton(style) {
   node.type = 'button';
   node.className = 'stats-button';
   I18N.mark(node, { text: 'Statistics' });
-  onActivate(node, openStats);
+  onActivate(node, openServerStats);
   return node;
 }
 

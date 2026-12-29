@@ -104,8 +104,9 @@ class MatchStats:
         self.goals: Dict[int, int] = {team: 0 for team in teams}
         self.possession_time: Dict[int, float] = {team: 0.0 for team in teams}
         self.control_time: Dict[int, float] = {team: 0.0 for team in teams} # two dodgeballs
+        self._time = 0.0 # game seconds counted so far
         self._throws: Dict[str, _Throw] = {}                 # ball id -> its throw
-        self._tackle_times: Dict[Tuple[str, str], float] = {} # (tackler, carrier) -> game time of the last contact
+        self._tackle_times: Dict[Tuple[str, str], float] = {} # (tackler, carrier) -> _time of the last contact
         self._positions: Dict[str, Tuple[float, float]] = {}
 
     def _lines(self, player: Player) -> List[StatLine]:
@@ -174,7 +175,7 @@ class MatchStats:
         `tackler` tackles `carrier`. Holding on calls this every tick, which is one tackle, also with
         breaks as short as those of the stalled volleyball rule.
         """
-        now = self.state.game_time
+        now = self._time
         last = self._tackle_times.get((tackler.id, carrier.id))
         self._tackle_times[(tackler.id, carrier.id)] = now
         if last is not None and now - last <= self.state.stalled_volleyball_tackle_grace:
@@ -207,6 +208,7 @@ class MatchStats:
 
     def end_tick(self, dt: float) -> None:
         """Count times and distances, and end the throws of balls that are out of play now."""
+        self._time += dt
         state = self.state
         volleyball = state.volleyball
         for ball in ([volleyball] if volleyball is not None else []) + state.dodgeballs:

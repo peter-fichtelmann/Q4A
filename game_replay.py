@@ -11,10 +11,13 @@ so that it can jump to any of them. The header holds
     events           [{frame, type, ...}] in order of time. For the timeline: goal and catch (team, score),
                      flag_runner, seekers, overtime (set_score), game_over (score), penalty_turnover (rule).
                      reset, inbounding and delay_of_game_warning are only announced. Referee calls keep the fields sent to the clients.
+    stats            [{frame, teams: {0, 1}, players, users}], the statistics from that frame on: the numbers of
+                     GameRoom.stats_message, first all of them, then only the values that changed
     frame_count
 
 The recording ends when the game is over, and the pause after a flag catch, in which nothing moves,
 is cut to CATCH_PAUSE_SECONDS. Logs from before the event records have no names, referee calls or tackles.
+The statistics are counted from the states (replay_stats.py).
 
 Rebuilding takes seconds, so the server does it in a process of its own (python -m game_replay
 <state log> <recording>) and keeps the result in game_data/replays.
@@ -34,6 +37,7 @@ from typing import Dict, Optional
 
 from config import Config
 from room_jsonl_logger import RoomJsonlStateReader
+from replay_stats import ReplayStats, changed_values
 from state_broadcast import StateEncoder, client_config, tick_time_seconds
 
 logger = logging.getLogger('quadball')
@@ -41,11 +45,12 @@ logger = logging.getLogger('quadball')
 LOGS_DIR = Path('game_data') / 'logs'
 REPLAYS_DIR = Path('game_data') / 'replays'
 # Part of the file names: raise it when the format changes, so that older recordings are rebuilt.
-FORMAT_VERSION = 2
+FORMAT_VERSION = 3
 CATCH_PAUSE_SECONDS = 2.0  # real seconds
 # Game seconds the clock may be off. The logs have the time in steps of up to 1 s, so without this it would
 # have to be sent with nearly every frame.
 TIME_TOLERANCE = 0.6
+STATS_INTERVAL_SECONDS = 1.0  # real seconds, between the statistics while nothing but times and distances changes
 BUILD_TIMEOUT_SECONDS = 300
 EXIT_CODE_NOT_OVER = 3
 ROOM_ID_RE = re.compile(r'[0-9a-f]{8}')
@@ -120,6 +125,10 @@ def build_replay(log_path) -> bytes:
     facts = None
     held_frames = 0  # ticks the match has been stopped for
     events_read = 0
+    stats: Optional[ReplayStats] = None
+    stats_changes: list[dict] = []
+    last_numbers = None
+    stats_interval = round(STATS_INTERVAL_SECONDS * Config.FPS)
 
     for _, state in reader.iter_game_states():
         if initial is None:
@@ -132,6 +141,7 @@ def build_replay(log_path) -> bytes:
             }
             # the serialized entities refer to values that go on changing
             initial = json.loads(json.dumps(initial))
+            stats = ReplayStats(state)
 
         previous_facts, facts = facts, _event_facts(state)
         held_frames = 0 if facts['live'] else held_frames + 1
@@ -142,13 +152,22 @@ def build_replay(log_path) -> bytes:
         for _, event in reader.events[events_read:]:
             if event['type'] == 'extras':
                 extras = event
+                stats.has_tackles = True
             elif event['type'] == 'names':
                 looks = event['looks']
+                stats.set_names(event)
                 names.append({'frame': frame, 'team_names': event['team_names'], 'human_names': event['human_names']})
             else:
                 events.append({**event, 'frame': frame})
         events_read = len(reader.events)
         events.extend({**event, 'frame': frame} for event in _state_events(previous_facts, facts))
+
+        has_counted = stats.tick(state, extras['tackling'], extras['tackled'])
+        if last_numbers is None or has_counted or facts['over'] or frame - stats_changes[-1]['frame'] >= stats_interval:
+            message = stats.message()
+            numbers = {'teams': dict(enumerate(message['teams'])), 'players': message['players'], 'users': message['users']}
+            stats_changes.append({'frame': frame, **changed_values(last_numbers, numbers)})
+            last_numbers = numbers
 
         if is_kept:
             changes, _ = encoder.encode(state, extras['tackling'], extras['tackled'], extras['stalled_countdown'])
@@ -163,7 +182,7 @@ def build_replay(log_path) -> bytes:
 
     initial['looks'] = looks
     header = json.dumps({
-        'initial': initial, 'names': names, 'events': events,
+        'initial': initial, 'names': names, 'events': events, 'stats': stats_changes,
         'frame_count': len(frames),
     }, separators=(',', ':')).encode('utf-8')
     return struct.pack('<I', len(header)) + header + b''.join(struct.pack('<H', len(frame)) + frame for frame in frames)
