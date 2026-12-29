@@ -3,6 +3,9 @@
 const AVATAR_SRC = '/client/tutorial/assets/donatella_avatar.webp';
 const HERO_SRC = '/client/tutorial/assets/donatella_large.webp';
 
+// A long quip gets stale quickly: each one is said at most once per section of the tutorial, and not
+// if the section before it (in the beginner or the advanced tutorial, see parts.js) had it as well.
+// Only the short "Meow!" may come as often as it likes.
 export const QUIPS = {
     surroundings: 'Lynx rule number one: always know your surroundings.',
     paws: 'Relax your paws, sharpen your claws.',

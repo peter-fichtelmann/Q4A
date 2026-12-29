@@ -6,7 +6,7 @@
 import { showBubble, showHero, showHighlight, showHighlights, clearAll, isSmallScreen } from './bubble_engine.js';
 import { BEGINNER, PARTS } from './parts.js';
 import { QUIPS } from './donatella.js';
-import { say, sayHint, hush } from './donatella_voice.js';
+import { say, sayHint, hush, readingSeconds } from './donatella_voice.js';
 
 const STORAGE_KEY = 'q4a_tutorial';
 
@@ -114,6 +114,49 @@ function onDocumentEvent(eventName, listener) {
     return () => document.removeEventListener(eventName, listener);
 }
 
+/**
+ * Keeps a card on screen for at least as long as Donatella needs to read its main text (without quip
+ * and hint, and also with the voice off), so that a quick trainee can still read it. What would
+ * replace the card waits in line: { run() -> whether a new card is shown, isHint?, onlyNow? }.
+ * getText(t): the main text on screen.
+ */
+function createCardPacer(getText) {
+    const waiting = [];
+    let shownAt = 0;
+    let isRead = false;
+    let timer = null;
+    let card = 0; // changes with every card, so that a late answer for an old one is ignored
+
+    /** A new card is on screen (or the same one in another language, which is read anew). */
+    function start() {
+        const mine = ++card;
+        shownAt = performance.now();
+        isRead = false;
+        clearTimeout(timer);
+        readingSeconds(getText).catch(() => 0).then((seconds) => {
+            if (mine !== card) return;
+            timer = setTimeout(() => { isRead = true; runWaiting(); }, shownAt + seconds * 1000 - performance.now());
+        });
+    }
+
+    function runWaiting() {
+        while (isRead && waiting.length) {
+            const next = waiting.shift();
+            if (next.onlyNow && waiting.some((item) => !item.isHint)) continue; // its moment has passed
+            if (next.run()) start();
+        }
+    }
+
+    return {
+        start,
+        /** The text changed for another reason: read it anew, unless it had its time already. */
+        restart() { if (!isRead) start(); },
+        isWaiting: () => waiting.length > 0,
+        add(item) { waiting.push(item); runWaiting(); },
+        stop() { card += 1; waiting.length = 0; clearTimeout(timer); },
+    };
+}
+
 /** Show a step's congratulation bubble; `onContinue` runs once its button was pressed. */
 function showSuccess(step, context, currentAnchor, onContinue) {
     let bubble = null;
@@ -132,6 +175,7 @@ function showSuccess(step, context, currentAnchor, onContinue) {
             getObstacles: context.getObstacles,
             getCriticalRects: context.getCriticalRects,
             isCameraMoving: context.isCameraMoving,
+            pinned: step.pinned,
             buttons: [{
                 label: 'Continue ›',
                 onClick: () => {
@@ -161,6 +205,9 @@ function showSuccess(step, context, currentAnchor, onContinue) {
  * 'done' | 'skip-step' | 'skip-section' | 'prev' | 'prev-section' | 'exit',
  * or 'done-silent' when `when` hides the step.
  *
+ * A card whose step completes by itself stays until it can have been read (createCardPacer); whatever
+ * the trainee clicks happens at once.
+ *
  * Step fields:
  *   id, hero?: bool
  *   text: string[] | (ctx) => string[]   (<= 2 short lines; asked again when the view or the language changes)
@@ -176,7 +223,9 @@ function showSuccess(step, context, currentAnchor, onContinue) {
  *   allCameras?: bool                     (the camera through the player's eyes is allowed, see context.onStepEnter)
  *   hint?: {afterMs, text: string | fn}
  *   dynamicHint?: (ctx) => string|null    (polled; overrides static hint)
- *   progressUpdates?: {detail: {text?, quip?, hint?, anchor?}}  (server progress events; quip only with text)
+ *   progressUpdates?: {detail: {text?, quip?, hint?, anchor?, onlyNow?}}  (server progress events; quip only with text;
+ *     onlyNow: the text describes a moment and is left out if the next one has already come when it is its turn)
+ *   pinned?: bool                         (the bubble stays right above the anchor, see showBubble)
  *   success?: {text: string[] | fn, quip?: string | fn}  (congratulation bubble)
  *   buttons?: (ctx, finish) => button[]   (interaction 'buttons'; finish(result))
  *   onEnter?, onSkip?: (ctx) => void
@@ -207,6 +256,38 @@ function runStep(step, context, progress) {
         // what the bubble says right now, unresolved: progress events replace it
         let currentText = { text: step.text, quip: step.quip };
         let currentHint = null;
+        let shownText = JSON.stringify(resolveText(step.text, context)); // to notice a change
+
+        const pacer = createCardPacer((t) => resolveText(currentText.text, context, t));
+        let isMet = false; // the client check or cancel was true once: that counts
+
+        /** For a client check: end the step with `result` once the card was read. */
+        function finishWhenRead(result) {
+            isMet = true;
+            pacer.add({ run() { finish(result); return false; } });
+        }
+
+        /** Bring a progress update of the server on screen. Returns whether that is a new card. */
+        function showUpdate(update) {
+            let isNewCard = false;
+            if (update.text && bubble.setText) {
+                currentText = { text: update.text, quip: update.quip };
+                const text = resolveText(update.text, context);
+                isNewCard = JSON.stringify(text) !== shownText;
+                shownText = JSON.stringify(text);
+                bubble.setText(text, resolveText(update.quip, context));
+                sayText(true);
+            }
+            if (update.hint && bubble.setHint) showHint(update.hint);
+            if (update.anchor) {
+                // A different element is being pointed at now, so the
+                // bubble is allowed to move once and settle again.
+                currentAnchor = update.anchor;
+                attachAnchor();
+                if (bubble.reposition) bubble.reposition();
+            }
+            return isNewCard;
+        }
 
         /** Put the hint that is due into the bubble; a dynamic one goes first. */
         function updateHint() {
@@ -231,6 +312,7 @@ function runStep(step, context, progress) {
 
         function cleanup() {
             finished = true;
+            pacer.stop();
             hush();
             if (bubble) bubble.close();
             if (highlight) highlight.close();
@@ -265,6 +347,7 @@ function runStep(step, context, progress) {
                 return extra ? rects.concat(extra) : rects;
             },
             isCameraMoving: context.isCameraMoving,
+            pinned: step.pinned,
             showPrevSection: true,
             showPrevStep: true,
             // null when there is nothing earlier on this page → control renders disabled
@@ -310,15 +393,16 @@ function runStep(step, context, progress) {
             bubble = show(baseOptions);
             if (step.check) {
                 // the same thing can also be done without the bubble's button
-                pollTimer = setInterval(() => { if (!finished && step.check(context)) finish('done'); }, 150);
+                pollTimer = setInterval(() => { if (!finished && !isMet && step.check(context)) finishWhenRead('done'); }, 150);
             }
         } else if (step.interaction === 'client') {
             bubble = show(baseOptions);
             pollTimer = setInterval(() => {
                 if (finished) return;
-                if (step.cancel && step.cancel(context)) { finish('skip-step'); return; }
                 if (step.dynamicHint) updateHint();
-                if (step.check && step.check(context)) finish('done');
+                if (isMet) return;
+                if (step.cancel && step.cancel(context)) finishWhenRead('skip-step');
+                else if (step.check && step.check(context)) finishWhenRead('done');
             }, 150);
             if (step.hint && bubble.setHint) {
                 hintTimer = setTimeout(() => {
@@ -331,34 +415,27 @@ function runStep(step, context, progress) {
                 if (finished) return;
                 if (event.step !== step.scenario) return;
                 if (event.event === 'success') {
-                    // Lets a step's success message vary by how it was completed.
-                    context.outcome = event.outcome || 'default';
-                    finish('done');
+                    pacer.add({
+                        run() {
+                            // Lets a step's success message vary by how it was completed.
+                            context.outcome = event.outcome || 'default';
+                            finish('done');
+                            return false;
+                        },
+                    });
                 } else if (event.event === 'progress' && step.progressUpdates) {
                     const update = step.progressUpdates[event.detail];
-                    if (update) {
-                        if (update.text && bubble.setText) {
-                            currentText = { text: update.text, quip: update.quip };
-                            bubble.setText(resolveText(update.text, context), resolveText(update.quip, context));
-                            sayText(true);
-                        }
-                        if (update.hint && bubble.setHint) {
-                            showHint(update.hint);
-                        }
-                        if (update.anchor) {
-                            // A different element is being pointed at now, so the
-                            // bubble is allowed to move once and settle again.
-                            currentAnchor = update.anchor;
-                            attachAnchor();
-                            if (bubble.reposition) bubble.reposition();
-                        }
-                    }
+                    if (!update) return;
+                    // a hint alone leaves the card as it is, but must not overtake a text
+                    if (!update.text && !pacer.isWaiting()) showUpdate(update);
+                    else pacer.add({ isHint: !update.text, onlyNow: update.onlyNow, run: () => showUpdate(update) });
                 }
             });
         } else {
             bubble = show(baseOptions);
         }
         sayText();
+        pacer.start();
 
         if (step.hint && step.interaction !== 'client' && bubble && bubble.setHint) {
             hintTimer = setTimeout(() => {
@@ -369,18 +446,23 @@ function runStep(step, context, progress) {
         // See showSuccess; hero cards stand in the middle and never describe the picture.
         stopViewUpdates = onDocumentEvent('view-changed', () => {
             if (!bubble.setText) return;
-            bubble.setText(resolveText(currentText.text, context), resolveText(currentText.quip, context));
+            const text = resolveText(currentText.text, context);
+            if (JSON.stringify(text) !== shownText) pacer.restart();
+            shownText = JSON.stringify(text);
+            bubble.setText(text, resolveText(currentText.quip, context));
             sayText(true);
             updateHint();
             bubble.reposition();
         });
         stopLanguageUpdates = onDocumentEvent('language-changed', () => {
             baseOptions.text = resolveText(currentText.text, context);
+            shownText = JSON.stringify(baseOptions.text);
             baseOptions.quip = resolveText(currentText.quip, context);
             baseOptions.progress = progress();
             bubble.close();
             bubble = show(baseOptions);
             sayText();
+            pacer.restart();
             updateHint();
         });
     });

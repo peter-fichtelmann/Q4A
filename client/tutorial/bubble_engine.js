@@ -170,6 +170,7 @@ function polygonRects(polygon) {
  *   getObstacles: optional () => rect[]  (placement prefers not to cover these)
  *   getCriticalRects: optional () => rect[]  (placement must not cover these, e.g. the player)
  *   isCameraMoving: optional () => bool  (the picture pans: arrow and bubble follow the anchor)
+ *   pinned: optional bool  (the bubble always stands right above the anchor and only moves sideways)
  *
  * Returns handle {el, setHint(text), setText(lines, quip), reposition(), close()}; the hint is a
  * line below the text, hidden while empty.
@@ -239,6 +240,7 @@ export function showBubble(options) {
 
     function positionArrow(side, left, top, bw, bh, ax, ay) {
         arrow.style.display = '';
+        if (options.pinned) ax = left + bw / 2; // the anchor is wide: straight at it
         const arrowHalf = (arrow.offsetWidth || 14) / 2;
         let arrowLeft, arrowTop;
         if (side === 'top' || side === 'bottom') {
@@ -347,6 +349,17 @@ export function showBubble(options) {
             .filter((rect) => !centerInside(rect, anchor));
         const bubbleArea = Math.max(1, bw * bh);
 
+        if (options.pinned) {
+            // above the anchor and nowhere else: as close to its middle as the player allows
+            candidates.length = 0;
+            const lefts = [ax - bw / 2, ...critical.flatMap((rect) => [rect.left - gap - bw, rect.left + rect.width + gap])];
+            for (const left of lefts) {
+                if (left < MARGIN || left > vw - bw - MARGIN) continue;
+                candidates.push({ side: 'top', left, top: anchor.top - gap - bh, bonus: -Math.abs(left - lefts[0]) / 100 });
+            }
+            if (!candidates.length) candidates.push({ side: 'top', left: lefts[0], top: anchor.top - gap - bh, bonus: 0 });
+        }
+
         let best = null;
         for (const candidate of candidates) {
             const clampedLeft = Math.max(MARGIN, Math.min(vw - bw - MARGIN, candidate.left));
@@ -414,7 +427,8 @@ export function showBubble(options) {
         const outY = Math.max(top - ay, 0, ay - top - height);
 
         // Arrow on the edge the anchor is beyond, aimed at where it is now.
-        if (outX === 0 && outY === 0) arrow.style.display = 'none';
+        if (options.pinned) positionArrow('top', left, top, width, height, ax, ay);
+        else if (outX === 0 && outY === 0) arrow.style.display = 'none';
         else {
             const side = outY >= outX ? (ay > top ? 'top' : 'bottom') : (ax > left ? 'left' : 'right');
             positionArrow(side, left, top, width, height, ax, ay);
@@ -423,7 +437,7 @@ export function showBubble(options) {
         const covers = [anchor, ...(options.getCriticalRects ? options.getCriticalRects() : [])]
             .some((rect) => rectsOverlap(placement, rect));
         const now = performance.now();
-        if (!covers && Math.hypot(outX, outY) < FOLLOW_DISTANCE) { badSince = null; return; }
+        if (!covers && (options.pinned || Math.hypot(outX, outY) < FOLLOW_DISTANCE)) { badSince = null; return; }
         if (badSince === null) badSince = now;
         if (now - badSince < FOLLOW_AFTER_MS || now - movedAt < FOLLOW_PAUSE_MS) return;
         badSince = null;

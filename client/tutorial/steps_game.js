@@ -298,7 +298,6 @@ const CAMERA_TEXTS = {
 const cameraSwitchStep = {
     allCameras: true,
     anchor: () => A.domRect('#viewToggleButton'),
-    quip: QUIPS.surroundings,
     text: (ctx) => {
         if (cameraTour(ctx).seen.size === 2) {
             return ctx.isTouch
@@ -336,7 +335,6 @@ const cameraTourSteps = [
         scenario: 'camera_demo',
         allCameras: true,
         anchor: () => cameraAnchor(),
-        quip: QUIPS.surroundings,
         text: () => ({
             topdown: ['There are three cameras. This is the bird\'s', 'eye view: the game from above.'],
             broadcast: ['There are three cameras. This is the broadcast', 'camera: the game from a seat in the stands.'],
@@ -420,13 +418,12 @@ function moveStep({ id, number, label, text, running, success, retry }) {
         id,
         scenario: id,
         anchor: () => A.domRect('#movesButton'),
-        quip: number % 2 ? QUIPS.stepByStep : undefined,
         text,
         interaction: 'server',
         hint: { afterMs: 1, text: howToAsk(number, label) },
         progressUpdates: {
             running: { ...running, hint: ' ' },
-            retry: { text, hint: retry ? retry.hint : howToAsk(number, label) },
+            retry: { onlyNow: true, text, hint: retry ? retry.hint : howToAsk(number, label) },
         },
         success: {
             text: ({ outcome, t }) => (outcome === 'failed'
@@ -447,7 +444,6 @@ const sections = [
                 id: 'this_is_you',
                 scenario: 'idle_all',
                 anchor: () => traineeRect(1.2),
-                quip: QUIPS.surroundings,
                 text: [
                     'See the yellow ring? That is you.', 
                     // 'The white headband marks you as a chaser.'
@@ -491,7 +487,6 @@ const sections = [
                 scenario: 'hoop_blockage_demo',
                 anchor: () => A.hoopRect(ownCenterHoopId(), 1.1),
                 extraHighlight: () => ownSideHoopRects(),
-                quip: QUIPS.must,
                 text: ['The yellow rings are OUR hoops.', 'Try walking straight through one!'],
                 interaction: 'server',
                 hint: { afterMs: 15000, text: 'Head right at a hoop — something will stop you.' },
@@ -513,6 +508,7 @@ const sections = [
                 interaction: 'server',
                 progressUpdates: {
                     ball_in_hand: {
+                        onlyNow: true,
                         text: (ctx) => ctx.isTouch
                             ? ['Face your teammate, hold the right side, let go to', 'throw. The longer you hold, the harder the throw!']
                             : ['Face your teammate, hold click (or Space), let go to', 'throw. The longer you hold, the harder the throw!'],
@@ -530,7 +526,7 @@ const sections = [
                 scenario: 'throw_strength_practice',
                 // the blue bar only shows while a throw charges: point at its place
                 anchor: () => A.throwBarRect(),
-                quip: QUIPS.paws,
+                pinned: true,
                 text: (ctx) => ctx.isTouch
                     ? ['This blue bar shows your throw strength.', 'Run, then tap the right side: a soft throw!']
                     : ['This blue bar shows your throw strength.', 'Run, then click (or tap Space): a soft throw!'],
@@ -540,6 +536,7 @@ const sections = [
                     dropped: { hint: 'Dropped! The ball flies where you run, so keep moving as you throw.' },
                     too_hard: { hint: 'That was a hard one. Let go sooner, before the bar is half full.' },
                     soft_done: {
+                        onlyNow: true,
                         text: (ctx) => ctx.isTouch
                             ? ['Soft: only a bit of blue. Now hold', 'the right side until the bar is full!']
                             : ['Soft: only a bit of blue. Now hold', 'click (or Space) until the bar is full!'],
@@ -595,7 +592,6 @@ const sections = [
                     const carrier = opponent((p) => p.has_ball);
                     return carrier ? A.playerRect(carrier.id, 1.2) : null;
                 },
-                quip: QUIPS.must,
                 text: (ctx) => ctx.isTouch
                     ? ['That one stole our ball! Touch the carrier', 'and tap the right side to tackle.']
                     : ['That one stole our ball! Touch the carrier', 'and press space to tackle.'],
@@ -660,15 +656,15 @@ const sections = [
                 id: 'startup_practice',
                 scenario: 'startup_practice',
                 anchor: () => traineeRect(1.2),
-                quip: QUIPS.stepByStep,
+                quip: QUIPS.must,
                 text: ['Now for real! The two players starting in the', "opponents' half choose their positions first."],
                 interaction: 'server',
                 progressUpdates: {
-                    remaining: { text: ['Your turn! Pick a spot where the line is green', 'and confirm it.'] },
-                    position_set: { text: ['Good spot, and it is yours now.', 'The others get ready too.'] },
-                    ready_0: { text: ['The referee asks both teams if they are ready.', 'Yours is asked first: answer!'] },
-                    ready_1: { text: ['Now the other team …', 'Get ready to run!'] },
-                    sticks_down: { text: ['Listen to the referee: nobody moves', 'before "Sticks up!".'] },
+                    remaining: { onlyNow: true, text: ['Your turn! Pick a spot where the line is green', 'and confirm it.'] },
+                    position_set: { onlyNow: true, text: ['Good spot, and it is yours now.', 'The others get ready too.'] },
+                    ready_0: { onlyNow: true, text: ['The referee asks both teams if they are ready.', 'Yours is asked first: answer!'] },
+                    ready_1: { onlyNow: true, text: ['Now the other team …', 'Get ready to run!'] },
+                    sticks_down: { onlyNow: true, text: ['Listen to the referee: nobody moves', 'before "Sticks up!".'] },
                 },
                 success: {
                     text: ['And off they go! From "Sticks up!" on', 'the clock runs and everything counts.'],
@@ -721,7 +717,7 @@ const sections = [
                     }
                     return traineeRect(1.2);
                 },
-                quip: QUIPS.must,
+                quip: QUIPS.paws,
                 text: (ctx) => ctx.isTouch
                     ? ['You are a beater now — black band, dodgeball!', 'Face the strolling chaser and tap to throw.']
                     : ['You are a beater now — black band, dodgeball!', 'Face the strolling chaser and click to throw.'],
@@ -740,18 +736,18 @@ const sections = [
                 id: 'get_beaten',
                 scenario: 'get_beaten',
                 anchor: () => traineeRect(1.2),
-                quip: QUIPS.paws,
+                quip: QUIPS.moving,
                 text: ['Fair is fair: their beater hunts YOU now.', 'Try to dodge!'],
                 interaction: 'server',
                 // One more beater joins every 8 seconds of dodging (DODGE_WAVE_SECONDS_REAL in
                 // tutorial_director.py), until all six opponents are after the trainee.
                 progressUpdates: {
-                    dodged_1: { text: ['Nice dodging, trainee! Too easy for you?', 'Here comes a second beater.'], quip: QUIPS.meow },
-                    dodged_2: { text: ['Still standing? You move like a lynx!', 'Beater number three wants a try.'], quip: QUIPS.moving },
-                    dodged_3: { text: ['Incredible reflexes, trainee!', 'Even their chasers grab dodgeballs now: four!'], quip: QUIPS.meow },
-                    dodged_4: { text: ['Are you made of smoke? I am so proud!', 'Five of them are after you now.'], quip: QUIPS.moving },
-                    dodged_5: { text: ['A dodging legend! Now their whole team', 'hunts you: six dodgeballs!'], quip: QUIPS.meow },
-                    dodged_all: { text: ['Nobody can touch you! I have no one left to', 'send. You may let them hit you, legend.'], quip: QUIPS.meow },
+                    dodged_1: { onlyNow: true, text: ['Nice dodging, trainee! Too easy for you?', 'Here comes a second beater.'], quip: QUIPS.meow },
+                    dodged_2: { onlyNow: true, text: ['Still standing? You move like a lynx!', 'Beater number three wants a try.'] },
+                    dodged_3: { onlyNow: true, text: ['Incredible reflexes, trainee!', 'Even their chasers grab dodgeballs now: four!'], quip: QUIPS.meow },
+                    dodged_4: { onlyNow: true, text: ['Are you made of smoke? I am so proud!', 'Five of them are after you now.'] },
+                    dodged_5: { onlyNow: true, text: ['A dodging legend! Now their whole team', 'hunts you: six dodgeballs!'], quip: QUIPS.meow },
+                    dodged_all: { onlyNow: true, text: ['Nobody can touch you! I have no one left to', 'send. You may let them hit you, legend.'], quip: QUIPS.meow },
                     knocked_out: {
                         text: ['Beaten! You drop everything you hold.', 'You auto-jog to your center hoop to recover.'],
                         anchor: () => A.hoopRect(ownCenterHoopId(), 2.0),
@@ -765,7 +761,6 @@ const sections = [
                 id: 'lineup_keeper',
                 scenario: 'lineup',
                 anchor: () => lineupPlayerRect('keeper'),
-                quip: QUIPS.stepByStep,
                 text: ['Green headband: the keeper.', 'A chaser with superpowers.'],
                 interaction: 'next',
             },
@@ -779,7 +774,6 @@ const sections = [
                 id: 'keeper_immunity',
                 scenario: 'keeper_immunity_demo',
                 anchor: () => traineeRect(1.2),
-                quip: QUIPS.paws,
                 text: ['You are the keeper now — green band!', 'See the shield: in your zone, those beats bounce off.'],
                 interaction: 'next',
             },
@@ -809,7 +803,6 @@ const sections = [
                 scenario: 'flag_catch_intro',
                 cameraTarget: A.flagRunnerPosition,
                 anchor: () => traineeRect(1.2),
-                quip: QUIPS.stepByStep,
                 text: ['The last band is yellow: the seeker — you.', 'Seekers only join late in the match.'],
                 interaction: 'next',
             },
@@ -819,7 +812,6 @@ const sections = [
                 onEnter: (ctx) => { if (ctx.scenario !== 'flag_catch_intro') ctx.sendScenario('flag_catch_intro'); },
                 anchor: () => A.flagRunnerRect(1.4),
                 cameraTarget: A.flagRunnerPosition,
-                quip: QUIPS.surroundings,
                 text: () => (broadcastOn()
                     ? ['The one in yellow is the flag runner: a referee', 'with the flag, a sock hanging at the back.']
                     : ['That yellow circle is the flag runner —', 'a referee running with the flag.']),
@@ -902,6 +894,7 @@ const sections = [
                     : 'Stay in contact and hold space, or the count resets.') },
                 progressUpdates: {
                     countdown: {
+                        onlyNow: true,
                         text: ['See the countdown? At zero the stalled ball goes', 'to the closest opponent chaser or keeper: you!'],
                         anchor: () => volleyballRect(),
                     },
@@ -920,6 +913,7 @@ const sections = [
                 interaction: 'server',
                 progressUpdates: {
                     delay_ticking: {
+                        onlyNow: true,
                         text: ['See the clock? That is delay of game.', 'Move it, trainee — cross the midline!'],
                         quip: QUIPS.moving,
                     },
@@ -928,7 +922,6 @@ const sections = [
                     text: (ctx) => (ctx.outcome === 'turnover'
                         ? ['Too slow — the referee handed the ball', 'to the other team. That is a delay turnover!']
                         : ['That is hustle! Keep the game flowing', 'or the referee takes the ball away.']),
-                    quip: (ctx) => (ctx.outcome === 'turnover' ? QUIPS.moving : undefined),
                 },
             },
             {
@@ -955,7 +948,6 @@ const sections = [
                 id: 'protected_keeper',
                 scenario: 'protected_keeper_demo',
                 anchor: () => traineeRect(1.2),
-                quip: QUIPS.must,
                 text: ['Ball in hand, in your zone, your first touch', 'since they had it: you are a protected keeper!'],
                 interaction: 'server',
                 hint: { afterMs: 20000, text: (ctx) => (ctx.isTouch
@@ -963,6 +955,7 @@ const sections = [
                     : 'Face your chaser and click (or Space) to pass.') },
                 progressUpdates: {
                     tackle_blocked: {
+                        onlyNow: true,
                         text: ['See? Their tackles cannot stop you.', 'Now pass to your chaser.'],
                         anchor: () => nearestTeammateRect('chaser'),
                     },
@@ -1004,7 +997,6 @@ const sections = [
                 scenario: 'third_dodgeball_demo',
                 cameraTarget: thirdDodgeballPosition,
                 anchor: (ctx) => thirdDodgeballRect(ctx),
-                quip: QUIPS.must,
                 text: ['You are a beater. They hold both dodgeballs,', 'so the free one is ours. Watch them anyway…'],
                 interaction: 'server',
                 onEnter: (ctx) => { ctx.thirdDodgeballId = null; },
@@ -1024,7 +1016,6 @@ const sections = [
                 scenario: 'claim_rules_demo',
                 cameraTarget: thirdDodgeballPosition,
                 anchor: (ctx) => thirdDodgeballRect(ctx),
-                quip: QUIPS.must,
                 text: ['A claiming beater cannot be beaten, and', 'other beaters must make way. Claim it!'],
                 interaction: 'server',
                 onEnter: (ctx) => { ctx.thirdDodgeballId = null; },
@@ -1069,7 +1060,6 @@ const sections = [
                 id: 'defence_hoop',
                 scenario: 'defence_hoop',
                 anchor: () => tacticAnchor(),
-                quip: QUIPS.must,
                 text: (ctx) => ctx.isTouch
                     ? ['You can change it: 🛡 goes through Hoop, Box', 'and High guard. Tap until it says "Hoop"!']
                     : ['Change it with T, the mouse wheel or 🛡:', 'Hoop, Box, High guard. Choose "Hoop"!'],
@@ -1092,7 +1082,6 @@ const sections = [
                 id: 'defence_box',
                 scenario: 'defence_box',
                 anchor: () => tacticAnchor(),
-                quip: QUIPS.betting,
                 text: (ctx) => ctx.isTouch
                     ? ['Now the other one, while they attack.', 'Tap 🛡 until it says "Box"!']
                     : ['Now the other one, while they attack.', 'Choose "Box" with T, the mouse wheel or 🛡!'],
@@ -1115,7 +1104,6 @@ const sections = [
                 scenario: 'high_guard',
                 anchor: () => tacticAnchor(),
                 extraHighlight: () => ownBeaterRects(),
-                quip: QUIPS.sneaky,
                 text: ['High guard: the beaters hunt the volleyball carrier,', 'the others block the passes. Choose it!'],
                 interaction: 'server',
                 hint: { afterMs: 1, text: (ctx) => (ctx.isTouch ? 'Tap 🛡 until it says "High guard".' : 'T, the mouse wheel or 🛡, until it says "High guard".') },
@@ -1142,7 +1130,6 @@ const sections = [
                 scenario: 'seeker_intro',
                 anchor: () => seekerTacticAnchor(),
                 extraHighlight: () => ownBeaterRects(),
-                quip: QUIPS.surroundings,
                 text: ['With the seekers on pitch, you get 🚩: it tells', 'the beaters whom to help.'],
                 interaction: 'next',
             },
@@ -1159,7 +1146,6 @@ const sections = [
                 id: 'seeker_in_attack',
                 scenario: 'seeker_in_attack',
                 anchor: () => seekerTacticAnchor(),
-                quip: QUIPS.betting,
                 text: (ctx) => ctx.isTouch
                     ? ['The opponents attack, who protects the hoops?', 'Tap 🚩 until it says "Seeker in attack"!']
                     : ['The opponents attack, who protects the hoops?', 'Choose "Seeker in attack" with G or 🚩!'],

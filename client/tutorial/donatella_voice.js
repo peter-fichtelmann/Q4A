@@ -1,5 +1,6 @@
 // Donatella's voice: recordings of a lynx that speaks (made by tools/donatella_voice.py), with a meow
 // or a trill before the words; these two are synthesised here.
+// The name of the trainee is recorded by the server once it is entered.
 // What has no recording, like a text that was just changed, is read by a female voice of the browser
 // with a lynx accent ("nyow", "myore").
 //
@@ -23,6 +24,8 @@ const RATE = 0.98;
 const PHRASE_ATTEMPTS = 3;   // a phrase that was cut off this often is left out
 const VOICE_LIST_WAIT_MS = 1000;
 const FREE_CHECK_MS = 100;
+const NAME_WAIT_MS = 6000;           // for the recording of a name, from when it was entered
+const SECONDS_PER_CHARACTER = 0.075; // of a phrase without a recording
 
 const MEOW_SECONDS = 0.75;
 const TRILL_SECONDS = 0.38;
@@ -116,7 +119,7 @@ export function phrasesOf(text) {
 
 // ---- recordings ----
 
-const indexes = new Map(); // language -> promise of { phrase: file name }, null without recordings
+const indexes = new Map(); // language -> promise of { phrase: [file name, seconds] }, null without recordings
 const buffers = new Map(); // address -> promise of the AudioBuffer, null when it cannot be loaded
 
 function loadIndex(language) {
@@ -132,8 +135,10 @@ function loadIndex(language) {
 function loadRecording(index) {
     const phrase = speech.phrases[index];
     const { language, recordings } = donatella;
-    if (!audio || !recordings || !Object.prototype.hasOwnProperty.call(recordings, phrase)) return Promise.resolve(null);
-    const address = `${RECORDINGS}/${language}/${recordings[phrase]}`;
+    if (!audio) return Promise.resolve(null);
+    if (names.has(phrase)) return loadName(phrase);
+    if (!recordings || !Object.prototype.hasOwnProperty.call(recordings, phrase)) return Promise.resolve(null);
+    const address = `${RECORDINGS}/${language}/${recordings[phrase][0]}`;
     if (!buffers.has(address)) {
         buffers.set(address, fetch(address)
             .then((response) => (response.ok ? response.arrayBuffer() : Promise.reject(new Error(response.statusText))))
@@ -141,6 +146,45 @@ function loadRecording(index) {
             .catch(() => { buffers.delete(address); return null; }));
     }
     return buffers.get(address);
+}
+
+/** Seconds that Donatella takes to read the text that `build` makes with a translation function; also while the voice is off. */
+export async function readingSeconds(build) {
+    const { language } = I18N;
+    const recordings = await loadIndex(language) || {};
+    return phrasesOf(joined(build(translator(language)))).reduce((sum, phrase) => (
+        sum + (Object.prototype.hasOwnProperty.call(recordings, phrase) ? recordings[phrase][1] : phrase.length * SECONDS_PER_CHARACTER)), 0);
+}
+
+// ---- the name of the trainee ----
+// Nobody can record it beforehand, so the server does as soon as it is entered (voice/name_recorder.py).
+// Until then, and on servers that cannot, the phrase is left to a voice of the browser.
+
+const names = new Map(); // phrase with the name -> { data: promise of the file (null without), until: ms }
+
+/** The name as part of one phrase. spoken_name() in voice/name_recorder.py must do the same. */
+export function spokenName(name) {
+    return name.replace(/[.!?…:[\]]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+/** Have the server record the name that it knows for this player. phrase(t): the phrase with the name in it. */
+export function prepareName({ roomId, playerId, phrase }) {
+    const { language } = I18N;
+    const text = phrase(translator(language));
+    if (!isOn || names.has(text)) return;
+    const address = `/api/rooms/${encodeURIComponent(roomId)}/spoken_name/${encodeURIComponent(playerId)}?language=${language}`;
+    const data = fetch(address, { headers: { 'X-Player-Token': PlayerToken.get(playerId) || '' } })
+        .then((response) => (response.status === 200 ? response.arrayBuffer() : null))
+        .catch(() => null);
+    names.set(text, { data, until: performance.now() + NAME_WAIT_MS });
+}
+
+async function loadName(phrase) {
+    const { data, until } = names.get(phrase);
+    const tooLate = new Promise((done) => { setTimeout(() => done(null), Math.max(0, until - performance.now())); });
+    const file = await Promise.race([data, tooLate]);
+    // decoding takes the data away
+    return file ? audio.decodeAudioData(file.slice(0)).catch(() => null) : null;
 }
 
 // ---- meow and trill ----

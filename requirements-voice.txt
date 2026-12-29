@@ -1,0 +1,8 @@
+# Donatella's voice: only for tools/donatella_voice.py (recordings of the tutorial) and for saying the
+# names of trainees. tools/setup_voice.py installs it in an environment of its own; the server runs
+# without it. piper-tts is GPL-3 and only runs as a program of its own.
+piper-tts==1.9.2
+onnx==1.24.0
+pyworld-prebuilt
+soundfile==0.14.0
+numpy==2.6.0

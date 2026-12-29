@@ -10,9 +10,10 @@ import random
 import re
 import uuid
 import json
+import math
 import mimetypes
 import secrets
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Response
+from fastapi import FastAPI, Header, WebSocket, WebSocketDisconnect, Response
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -42,6 +43,7 @@ from room_cleanup import limit_logs, mark_room_abandoned, sweep_abandoned_rooms
 from tutorial import setup_tutorial_room
 import player_switch
 from name_filter import check_name, clean_name, warm_up as warm_up_name_filter
+from voice.name_recorder import record_name
 import logging
 logging.basicConfig(level=logging.WARNING)
 logger = logging.getLogger('quadball')
@@ -556,7 +558,10 @@ class GameRoom:
     @property
     def seeker_minutes(self) -> int:
         """Game minutes until the seekers enter."""
-        return round(self.game_state.seeker_floor_seconds / 60)
+        seconds = self.game_state.seeker_floor_seconds
+        if math.isinf(seconds): # the scenes of the tutorial keep them out for good
+            seconds = Config.SEEKER_FLOOR_SECONDS
+        return round(seconds / 60)
 
     def set_seeker_minutes(self, minutes: int) -> None:
         """Let the seekers enter after this many game minutes, the flag runner shortly before them as always."""
@@ -1044,6 +1049,21 @@ async def replay_data(room_id: str):
 async def list_rooms():
     """List available rooms: public, with somebody in them, not started and not full."""
     return {"rooms": lobby_manager.list_available_rooms()}
+
+
+@app.get("/api/rooms/{room_id}/spoken_name/{player_id}")
+async def spoken_name(room_id: str, player_id: str, language: str = "en", x_player_token: str = Header("")):
+    """
+    Donatella says the name of a trainee (Ogg audio), only for the trainee; 204 when the server
+    has no voice (see voice/name_recorder.py).
+    """
+    room = lobby_manager.get_room(room_id)
+    if room is None or not room.is_tutorial or not room.is_player(player_id, x_player_token):
+        return Response(status_code=404)
+    sound = await asyncio.to_thread(record_name, room.players[player_id]["name"], language)
+    if sound is None:
+        return Response(status_code=204)
+    return Response(sound, media_type="audio/ogg", headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/rooms/{room_id}/bandwidth")

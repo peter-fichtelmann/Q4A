@@ -5,6 +5,7 @@
 import { runSections, saveState, clearState, currentPart, returnToTutorialRoom, askWhatNext, FREE_PLAY } from './engine.js';
 import { BEGINNER } from './parts.js';
 import { QUIPS } from './donatella.js';
+import { phrasesOf, prepareName, spokenName } from './donatella_voice.js';
 
 const TARGET_SLOT = 'team_a_chaser_1';
 
@@ -43,6 +44,23 @@ function mySlot() {
 
 function myPlayer() {
     return (context.roomState.players || []).find((p) => p.id === context.myId) || null;
+}
+
+/** What Donatella says about the name that the trainee entered; t.spoken: as it is read out. */
+function nameComment(t) {
+    const player = myPlayer();
+    const name = player ? I18N.playerName(player.name) : '';
+    return t(['{name}, huh? Sounds dangerous. I like it.'], { name: (t.spoken ? spokenName(name) : name) || t('Trainee') });
+}
+
+/** Have the server record the name right away, so that it is there when Donatella says it. */
+function prepareNameComment() {
+    if (!myPlayer()) return;
+    prepareName({
+        roomId: new URLSearchParams(window.location.search).get('room_id'),
+        playerId: context.myId,
+        phrase: (t) => phrasesOf(nameComment(t).join(' '))[0],
+    });
 }
 
 function persistHandoffToGamePage() {
@@ -120,6 +138,7 @@ const sections = [
                 onEnter: (ctx) => {
                     const player = myPlayer();
                     ctx.initialName = player ? player.name : null;
+                    prepareNameComment(); // also wakes the voice up, for the name that is about to come
                 },
                 check: (ctx) => {
                     const player = myPlayer();
@@ -129,16 +148,12 @@ const sections = [
                     // they walked back here from a later section.
                     const changed = ctx.initialName !== null && player.name !== ctx.initialName;
                     const custom = player.name && !/^player \d+$/i.test(player.name.trim());
+                    if (changed || custom) prepareNameComment();
                     return Boolean(changed || custom);
                 },
                 hint: { afterMs: 12000, text: 'Click the name field inside your card.' },
                 success: {
-                    text: ({ t }) => {
-                        const player = myPlayer();
-                        // Donatella's recordings cannot know the name
-                        const name = player && !t.spoken ? I18N.playerName(player.name) : t('Trainee');
-                        return t(['{name}, huh? Sounds dangerous. I like it.'], { name });
-                    },
+                    text: ({ t }) => nameComment(t),
                 },
             },
             {
@@ -149,7 +164,7 @@ const sections = [
                 interaction: 'client',
                 onEnter: () => persistHandoffToGamePage(),
                 check: () => false, // the page navigates on start_successful
-                hint: { afterMs: 15000, text: 'The green glowing button. You can do it, trainee.' },
+                hint: { afterMs: 15000, text: 'The button at the bottom. You can do it, trainee.' },
                 onSkip: () => {
                     if (mySlot() !== TARGET_SLOT && window.setPlayerSlot) window.setPlayerSlot(TARGET_SLOT);
                     persistHandoffToGamePage();

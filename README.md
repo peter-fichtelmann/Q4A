@@ -68,7 +68,7 @@ You should see output indicating the server is running. The game will be availab
 1. Open your web browser
 2. Go to `http://localhost:8000`
 3. Create a room, drag your player to a team and position in the room lobby, and start the game! Choose your starting position on the sideline and confirm that you are ready. Others join with your room ID; the computer plays the free positions.
-4. New to quadball? Click **Play the Tutorial** in the main lobby and pick the beginner tutorial (game room, controls, start of the game, rules), the advanced tutorial (special rules, tactics and moves) or a single part — Donatella will guide you through it step by step. Afterwards you can go on in free play or return to the tutorial room. Donatella also speaks, with a lynx accent and meows; `🔊` in the speech bubbles turns the voice off.
+4. New to quadball? Click **Play the Tutorial** in the main lobby and pick the beginner tutorial (game room, controls, start of the game, rules), the advanced tutorial (special rules, tactics and moves) or a single part — Donatella will guide you through it step by step. Afterwards you can go on in free play or return to the tutorial room. Donatella also speaks, with a lynx accent and meows; `🔊` in the speech bubbles turns the voice off. It also says the name you enter: in its own voice after `python tools/setup_voice.py` on the server, otherwise in a voice of your browser.
 
 ### Stopping the Server
 Press `Ctrl+C` in the terminal where the server is running to stop it.
@@ -248,6 +248,7 @@ The message types are listed in the docstrings of the two WebSocket handlers in 
 	- `vendor/three/` — vendored three.js build
 - `assets/` — original sound recordings
 - `images/` — graphics for this README
+- `voice/` — Donatella's voice: how a computer voice becomes a lynx, and the recording of entered names (optional, see `tools/setup_voice.py`)
 - `requirements.txt`, `render.yaml` — Python dependencies, deployment on Render
 
 ## Development
@@ -261,7 +262,7 @@ The message types are listed in the docstrings of the two WebSocket handlers in 
 
 The texts in the client are written in English, and the English text is the key of its translation: `I18N.t('Create Room')` in scripts, `data-i18n` on HTML elements. Without a translation the English text is shown.
 
-- **Changing or adding a text:** also change it in every language file in `client/i18n/`; `python tools/check_translations.py` lists what is missing. Texts of the tutorial are spoken: `python tools/donatella_voice.py` records the new ones (setup in the script); until then a voice of the browser reads them.
+- **Changing or adding a text:** also change it in every language file in `client/i18n/`; `python tools/check_translations.py` lists what is missing. Texts of the tutorial are spoken: `python tools/donatella_voice.py` records the new ones (after `python tools/setup_voice.py`, once per computer); until then a voice of the browser reads them.
 - **Adding a language:** copy `client/i18n/de.js` to `client/i18n/<code>.js`, translate the values and add its script tag after the one of `de.js` in `lobby.html`, `tutorial.html`, `room.html`, `game.html` and `replay.html`. The language buttons and the settings menu then list it by themselves.
 
 ### Scripts
@@ -276,7 +277,8 @@ There is no automated test suite. These scripts help to check changes; run them 
 | `tools/collect_cpu_throws.py` | collect passes and shots of computer players as CSV | – |
 | `tools/fit_cpu_throw_models.py` | fit the pass and shot models to that CSV | `numpy`, `scikit-learn` |
 | `tools/check_translations.py` | list texts without a translation and outdated translations | – |
-| `tools/donatella_voice.py` | record Donatella's voice for new or changed texts of the tutorial | see the script |
+| `tools/setup_voice.py` | install Donatella's voice in `~/.q4a_voice` (about 330 MB): for the next tool, and for a server that says the names of trainees | – |
+| `tools/donatella_voice.py` | record Donatella's voice for new or changed texts of the tutorial | installed by `setup_voice.py` |
 | `name_filter/build_external_blacklist.py` | rebuild the generated word list of the name filter from downloaded sources (see its docstring) | – |
 
 For example:
