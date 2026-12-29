@@ -176,7 +176,7 @@ class Config:
     COMPUTER_PLAYER_MIN_SPEED_REAL = 0
     COMPUTER_PLAYER_MIN_SPEED = COMPUTER_PLAYER_MIN_SPEED_REAL / GAME_TIME_TO_REAL_TIME_RATIO
     COMPUTER_PLAYER_LOG_LEVEL = logging.WARNING # logging.INFO: the decisions of the computer players are written to *_computer_player.log
-    COMPUTER_PLAYER_DEFAULT_SKILL = 'medium' # skill level of a team's computer players in a new room (a key of skill_kwargs['levels']), set per team in the room lobby
+    COMPUTER_PLAYER_DEFAULT_SKILL = 'low' # skill level of a team's computer players in a new room (a key of skill_kwargs['levels']), set per team in the room lobby
     COMPUTER_PLAYER_KWARGS = { # constructor arguments of the ComputerPlayerOrchestrator, which passes the nested dicts on to the named classes
         'skill_kwargs': { # TeamSkill: what differs between the skill levels of a team's computer players
             'noise_hold_time': 2.0, # game seconds a decision noise value of one (variable, player, target) is kept before it is redrawn (+-25 %)

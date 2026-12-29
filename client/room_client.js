@@ -12,7 +12,7 @@ let roomPlayers = [];
 let roomSlots = {};
 let teamNames = ['Team A', 'Team B'];
 // Skill level of the computer controlled players of team 0 and team 1.
-let cpuSkill = ['medium', 'medium'];
+let cpuSkill = ['low', 'low'];
 const CPU_SKILL_ELEMENT_IDS = ['teamASkill', 'teamBSkill'];
 // Startup role -> slot id that has it, for team 0 and team 1 (who starts where, see core/game_startup.py).
 let startupRoles = [{}, {}];
