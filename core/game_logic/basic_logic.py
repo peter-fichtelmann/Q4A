@@ -30,7 +30,7 @@ class BasicLogic:
         self.penalty_logic = penalty_logic
         self.logger = logger or BASE_LOGGER
 
-    def update_player_velocity(self, player: Player, dt: float):
+    def update_player_velocity(self, player: Player, dt: float, is_steered_by_rules: bool = False):
         """Integrate one player's velocity from input direction and movement parameters.
 
         The method normalizes oversized direction vectors, zeroes those shorter than min_dir,
@@ -42,7 +42,11 @@ class BasicLogic:
         Args:
             player: The player whose velocity is updated.
             dt: Delta game time since last frame in seconds.
+            is_steered_by_rules: Whether the direction is the vector to a target set by the game instead of the
+                player's own input. The dead zone min_dir is for stick input only: applied to such a vector, it
+                would stop human players just before the target (e.g. off stick 0.5 to 0.6 m from their hoop).
         """
+        min_dir = 0 if is_steered_by_rules else player.min_dir
         # norm player.direction
         mag_dir = UtilityLogic._magnitude(player.direction)
         # on stick reset check before direction norm
@@ -52,7 +56,7 @@ class BasicLogic:
         if mag_dir > 1:
             player.direction.x /= mag_dir
             player.direction.y /= mag_dir
-        elif mag_dir < player.min_dir:
+        elif mag_dir < min_dir:
             player.direction.x = 0
             player.direction.y = 0
         player.velocity.x = player.velocity.x + ( - player.deacceleration_rate * player.velocity.x + player.direction.x * player.acceleration) * dt
@@ -64,7 +68,7 @@ class BasicLogic:
             scale = player.max_speed / speed
             player.velocity.x *= scale
             player.velocity.y *= scale
-        elif (speed < player.min_speed) and (mag_dir < player.min_dir):
+        elif (speed < player.min_speed) and (mag_dir < min_dir):
             player.velocity.x = 0
             player.velocity.y = 0
             speed = 0
@@ -91,7 +95,9 @@ class BasicLogic:
         volleyball = self.state.volleyball
         for player in self.state.players.values():
             # Update player velocity based on direction and current state
+            is_steered_by_rules = False
             if player.is_knocked_out:
+                is_steered_by_rules = True
                 player.direction.x = self.state.hoops[f'hoop_{player.team}_center'].position.x - player.position.x
                 player.direction.y = self.state.hoops[f'hoop_{player.team}_center'].position.y - player.position.y
             elif player.is_claiming:
@@ -100,11 +106,13 @@ class BasicLogic:
                 if third_dodgeball is None or player.team != self.state.third_dodgeball_team or player.has_ball:
                     ProcessActionLogic.end_claim(player)
                 else:
+                    is_steered_by_rules = True
                     player.direction.x = third_dodgeball.position.x - player.position.x
                     player.direction.y = third_dodgeball.position.y - player.position.y
             elif volleyball is not None:
                 if volleyball.is_dead:
                     if volleyball.possession_team == player.team and player.role == PlayerRole.KEEPER:
+                        is_steered_by_rules = True
                         if volleyball.holder_id is None:
                             player.direction.x = volleyball.position.x - player.position.x
                             player.direction.y = volleyball.position.y - player.position.y
@@ -118,6 +126,7 @@ class BasicLogic:
             if player.inbounding is not None: # inbounding
                 # keeper with dead volleyball could be assigned to inbound while being knocked out
                 if not player.is_knocked_out: 
+                    is_steered_by_rules = True
                     ball = self.state.balls[player.inbounding]
                     squared_distance_to_ball = UtilityLogic._squared_distance(player.position, ball.position)
                     if squared_distance_to_ball > (player.radius + ball.radius) ** 2:
@@ -144,7 +153,7 @@ class BasicLogic:
                         # no worries with setting keeper to false because can be set true before Dodgeball checks again by keeper powers
                         player.dodgeball_immunity = False
                         self.logger.info("Inbounding procedure ended by ball re-entering pitch")
-            self.update_player_velocity(player, dt)
+            self.update_player_velocity(player, dt, is_steered_by_rules)
 
     def check_keeper_special_powers(self):
         """
