@@ -13,6 +13,7 @@ import * as Audio from '../js_game-client/audio.js';
 import * as Fullscreen from '../js_game-client/fullscreen.js';
 import * as PlayerSwitch from '../js_game-client/player_switch.js';
 import * as View from '../js_game-client/view.js';
+import { placeButtons } from '../js_game-client/button_column.js';
 import { ensureViewButtons, enableMouseTurning } from '../js_game-client/view_buttons.js';
 import { loadRecording } from './recording.js';
 import { createPlayback } from './playback.js';
@@ -96,6 +97,7 @@ function updateSwitchButtons() {
   for (const button of Object.values(State.playerSwitch.buttons)) {
     button.style.display = State.view.mode === 'player' ? 'flex' : 'none';
   }
+  placeButtons();
 }
 
 function addButtons() {

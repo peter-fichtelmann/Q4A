@@ -260,7 +260,7 @@ function tacticsRects() {
     return rects;
 }
 
-/** Rects of all players, balls, the flag runner, the scorebug, the box of the startup, the camera buttons and the tactics — for bubble placement avoidance. */
+/** Rects of all players, balls, the flag runner, the scorebug, the box of the startup, the camera and switch buttons and the tactics — for bubble placement avoidance. */
 export function obstacleRects() {
     const rects = [];
     if (gameReady()) {
@@ -278,7 +278,7 @@ export function obstacleRects() {
     }
     const scorebug = domRect('.game-ui .scorebug');
     if (scorebug) rects.push(scorebug);
-    for (const selector of ['#viewToggleButton', '#viewTurnButton', '#startupBox']) {
+    for (const selector of ['#viewToggleButton', '#viewTurnButton', '#switchSamePositionButton', '#switchNextPositionButton', '#startupBox']) {
         const rect = domRect(selector);
         if (rect && rect.width > 0) rects.push(rect);
     }

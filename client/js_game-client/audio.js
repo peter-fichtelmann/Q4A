@@ -12,7 +12,7 @@
 // network.js: network.js imports this module to mount the mute button, so that
 // would create a module cycle.
 
-import { buttonStyle } from './player_switch.js';
+import { buttonStyle, placeButtons } from './button_column.js';
 import { onActivate } from './utils.js';
 import { flyingDodgeballTeam, isCaughtByOpponent } from './palette.js';
 import { pickVoice, spokenLanguage } from './voices.js';
@@ -51,9 +51,6 @@ const INTERFERENCE_SUPPRESS_MS = 500;
 // Browsers refuse to start audio before the user has interacted with the page,
 // so playback waits for one of these.
 const UNLOCK_EVENTS = ['pointerdown', 'touchstart', 'keydown'];
-
-// Continues the fullscreen / player-switch button column.
-const MUTE_BUTTON_TOP = 154;
 
 // What should be heard in the background: 'music', 'crowd' or null.
 let background = null;
@@ -477,7 +474,7 @@ export function ensureMuteButton() {
   if (muteButton) return;
   const btn = document.createElement('button');
   btn.id = 'muteButton';
-  btn.style.cssText = buttonStyle(MUTE_BUTTON_TOP);
+  btn.style.cssText = buttonStyle();
   btn.addEventListener('mouseenter', () => {
     btn.style.borderColor = 'rgba(255,255,255,0.6)';
     btn.style.transform = 'scale(1.05)';
@@ -493,5 +490,6 @@ export function ensureMuteButton() {
   });
   document.body.appendChild(btn);
   muteButton = btn;
+  placeButtons();
   updateMuteButton();
 }

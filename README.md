@@ -230,6 +230,7 @@ The message types are listed in the docstrings of the two WebSocket handlers in 
 		- `state.js`, `render_state.js` — runtime state, and the predicted state that is drawn
 		- `rendering.js` — top-down picture and the HUD of all views
 		- `view.js`, `view_buttons.js` — switching and turning the camera
+		- `button_column.js` — order and places of the buttons at the right edge
 		- `followed_player.js` — whose eyes the player view looks through
 		- `broadcast/` — the 3D views: broadcast camera and player's eyes (three.js)
 		- `audio.js` — line-up music, crowd sounds, referee voice, volume

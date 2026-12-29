@@ -16,7 +16,7 @@
 
 import { State } from './state.js';
 import { onActivate } from './utils.js';
-import { buttonStyle } from './player_switch.js';
+import { buttonStyle } from './button_column.js';
 import { followedPlayerId } from './followed_player.js';
 import * as View from './view.js';
 

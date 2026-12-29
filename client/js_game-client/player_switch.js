@@ -1,6 +1,6 @@
 // Two floating buttons that hand control to a CPU teammate: one cycles through
 // the same position, one walks to the next position. Built the same way as the
-// fullscreen button (created in JS, inline styles) and stacked below it.
+// other buttons at the right edge (created in JS, inline styles); button_column.js places them.
 //
 // Imports only small modules without network.js on purpose: network.js imports this module to mount the
 // buttons, so importing network.js back would create a module cycle. The socket
@@ -9,6 +9,7 @@
 import { State } from './state.js';
 import { onActivate } from './utils.js';
 import { followNext } from './followed_player.js';
+import { buttonStyle, placeButtons } from './button_column.js';
 
 export const SAME_POSITION = 'same_position';
 export const NEXT_POSITION = 'next_position';
@@ -29,7 +30,6 @@ const BUTTONS = [
     // Leftwards arrow over rightwards arrow.
     glyph: '⇆',
     title: 'Switch player, same position (Q)',
-    top: 58,
   },
   {
     mode: NEXT_POSITION,
@@ -37,20 +37,8 @@ const BUTTONS = [
     // Upwards arrow beside downwards arrow.
     glyph: '⇅',
     title: 'Switch to the next position (E)',
-    top: 106,
   },
 ];
-
-// Matches the fullscreen button's look; fixed box so the button stack lines up.
-// Exported because audio.js (mute), settings.js and view_buttons.js hang their buttons off
-// the bottom of the same stack. `top` is in px.
-export function buttonStyle(top) {
-  return 'position: fixed; top: ' + top + 'px; right: 10px; z-index: 1000; '
-    + 'width: 44px; height: 40px; display: flex; align-items: center; justify-content: center; '
-    + 'background: rgba(0,0,0,0.7); color: white; border: 2px solid rgba(255,255,255,0.3); '
-    + 'border-radius: 8px; padding: 0; font-size: 18px; cursor: pointer; font-family: monospace; '
-    + 'transition: all 0.3s ease; user-select: none; touch-action: manipulation;';
-}
 
 /**
  * Ask the server for a switch (SAME_POSITION or NEXT_POSITION). The new player arrives
@@ -76,7 +64,7 @@ export function ensureButtons() {
     btn.id = spec.id;
     btn.innerHTML = spec.glyph;
     I18N.mark(btn, { title: spec.title });
-    btn.style.cssText = buttonStyle(spec.top);
+    btn.style.cssText = buttonStyle();
     btn.addEventListener('mouseenter', () => {
       btn.style.borderColor = 'rgba(255,255,255,0.6)';
       btn.style.transform = 'scale(1.05)';
@@ -89,6 +77,7 @@ export function ensureButtons() {
     document.body.appendChild(btn);
     State.playerSwitch.buttons[spec.mode] = btn;
   }
+  placeButtons();
 }
 
 // Circle with a 45-degree rotated cross, drawn as SVG so it looks the same
@@ -106,12 +95,12 @@ function forbiddenOverlay() {
 }
 
 // Explains *why* a switch was refused, next to the button that refused it.
-// Sits left of the button column so it never covers the forbidden sign.
-function messageElement(text, top) {
+// Sits left of the button so it never covers the forbidden sign.
+function messageElement(text, button) {
   const note = document.createElement('div');
   note.className = 'switch-message';
   note.textContent = text;
-  note.style.cssText = 'position: fixed; top: ' + top + 'px; right: 62px; z-index: 1000; '
+  note.style.cssText = 'position: fixed; top: ' + button.style.top + '; right: ' + (parseFloat(button.style.right) + 52) + 'px; z-index: 1000; '
     + 'max-width: 210px; background: rgba(0,0,0,0.8); color: white; '
     + 'border: 1px solid rgba(255,255,255,0.25); border-radius: 8px; padding: 6px 10px; '
     + 'font-size: 13px; font-family: sans-serif; line-height: 1.3; text-align: right; '
@@ -140,8 +129,7 @@ export function showForbidden(mode, reason) {
   let note = null;
   const text = REASON_MESSAGES[reason];
   if (text) {
-    const spec = BUTTONS.find((entry) => entry.mode === mode);
-    note = messageElement(I18N.t(text), spec ? spec.top : 58);
+    note = messageElement(I18N.t(text), button);
     document.body.appendChild(note);
   }
 

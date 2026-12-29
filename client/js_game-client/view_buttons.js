@@ -1,40 +1,30 @@
 // Two floating buttons for the picture: one goes through the views (bird's eye,
 // broadcast camera, a player's eyes), one turns the 3D camera (drag on it; a tap or click resets it).
-// They continue the button column of player_switch.js, audio.js and settings.js, or stand
-// next to it on screens too low for the whole column.
+// button_column.js places them.
 
 import { State } from './state.js';
 import { onActivate } from './utils.js';
-import { buttonStyle } from './player_switch.js';
+import { buttonStyle, placeButtons } from './button_column.js';
 import * as View from './view.js';
 
-const TOGGLE_TOP = 250;
-const TURN_TOP = 298;
-const LOW_SCREEN = 480;      // px; below this height the buttons get a second column
 const TAP_DISTANCE = 6;      // px a press may move and still count as a tap
 
 let toggleButton = null;
 let turnButton = null;
 
-function placeButtons() {
-  const low = window.innerHeight < LOW_SCREEN;
-  toggleButton.style.top = low ? '10px' : `${TOGGLE_TOP}px`;
-  turnButton.style.top = low ? '58px' : `${TURN_TOP}px`;
-  toggleButton.style.right = turnButton.style.right = low ? '62px' : '10px';
-}
-
 function updateButtons() {
   const on = View.is3d();
   toggleButton.style.borderColor = on ? '#ffd740' : 'rgba(255,255,255,0.3)';
   turnButton.style.display = on ? 'flex' : 'none';
+  placeButtons();
 }
 
-function makeButton(id, glyph, title, top) {
+function makeButton(id, glyph, title) {
   const btn = document.createElement('button');
   btn.id = id;
   btn.textContent = glyph;
   I18N.mark(btn, { title, 'aria-label': title });
-  btn.style.cssText = buttonStyle(top);
+  btn.style.cssText = buttonStyle();
   document.body.appendChild(btn);
   return btn;
 }
@@ -93,14 +83,12 @@ function enableTurning(btn) {
 export function ensureViewButtons() {
   if (toggleButton) return;
   toggleButton = makeButton('viewToggleButton', '🎥',
-    State.isTouchDevice ? 'Switch the camera' : 'Switch the camera (V)', TOGGLE_TOP);
+    State.isTouchDevice ? 'Switch the camera' : 'Switch the camera (V)');
   onActivate(toggleButton, () => View.nextView());
   turnButton = makeButton('viewTurnButton', '↻',
     State.isTouchDevice ? 'Drag to turn the camera, tap to reset it'
-      : 'Drag here, or hold the right mouse button anywhere, to turn the camera. Click to reset it.', TURN_TOP);
+      : 'Drag here, or hold the right mouse button anywhere, to turn the camera. Click to reset it.');
   enableTurning(turnButton);
-  placeButtons();
   updateButtons();
-  window.addEventListener('resize', placeButtons);
   document.addEventListener('view-changed', updateButtons);
 }

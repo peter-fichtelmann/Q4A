@@ -8,14 +8,11 @@
 
 import { State } from './state.js';
 import { onActivate } from './utils.js';
-import { buttonStyle } from './player_switch.js';
+import { buttonStyle, placeButtons } from './button_column.js';
 import * as Audio from './audio.js';
 import * as View from './view.js';
 import { statsButton, closeStats, isStatsOpen } from './match_stats.js';
 import { canVibrate, isVibrationOn, setVibration } from './vibration.js';
-
-// Continues the fullscreen / switch / mute button column.
-const SETTINGS_BUTTON_TOP = 202;
 
 let settingsButton = null;
 let panel = null;
@@ -266,8 +263,9 @@ export function ensureSettingsButton() {
   btn.id = 'settingsButton';
   btn.innerHTML = '⚙';
   I18N.mark(btn, { title: 'Settings (Esc)' });
-  btn.style.cssText = buttonStyle(SETTINGS_BUTTON_TOP);
+  btn.style.cssText = buttonStyle();
   onActivate(btn, toggleMenu);
   document.body.appendChild(btn);
   settingsButton = btn;
+  placeButtons();
 }
