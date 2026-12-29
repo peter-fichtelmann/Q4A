@@ -49,6 +49,13 @@ const CATCH_LEAD = 0.35; // s before the ball arrives both hands go for it
 const CATCH_MISS = 0.8; // m, balls passing further away are left alone
 const CATCH_HOLD = 0.45; // s both hands stay at a ball just caught
 const HANDS_APART = 0.15; // m from the ball's centre to each of two hands
+// The game lets a ball be held anywhere, also in the middle of the player. It is drawn outside of the body: an
+// ellipse around the spine, up to just before the jersey (clear of the shorts) and to the outside of the upper arms.
+const BODY_HALF_WIDTH = 0.31; // m
+const BODY_HALF_DEPTH = 0.17; // m
+const BALL_BODY_GAP = 0.03; // m between body and ball
+const BALL_FRONT_PULL = 0.3; // how much a ball near the spine goes to the front rather than to its own side
+const BALL_SHIFT_TAU = 0.05; // s
 
 // A beater catching an opponent dodgeball: it flies on against the chest, both hands cover it there, and
 // after a moment it is carried like any other ball.
@@ -462,6 +469,7 @@ export function createFigure() {
     backArm: 0, // 0..1, the flag runner has one arm at the back
     evade: 0, // -1..1, the flag runner's body gives way to a seeker
     separation: 0, // m the body is moved off the flag runner's
+    ballShiftX: 0, ballShiftZ: 0, // m the held ball is moved out of the body, in torso space
     holdSide: 1, holdTarget: new THREE.Vector3(0, 1.2, 0.5), holdValid: false,
     stickSide: 1, riding: false, // the hand for the stick (1 left, -1 right); fast enough to hold it
     twoHands: 0, caughtTimer: 0, hadBall: false,
@@ -886,6 +894,41 @@ function placeHuggedBall(figure, held) {
   const flown = Math.min(1, figure.hugTime / figure.hugFlight);
   _target.copy(figure.hugFrom).lerp(_hug, flown);
   held.mesh.position.lerp(_target, pose.hug);
+}
+
+/** Moves the drawn ball out of the body, and figure.holdTarget (its centre in torso space) with it. */
+function keepBallOutside(figure, held, frame, dt) {
+  const target = figure.holdTarget;
+  const room = held.radius / figure.scale + BALL_BODY_GAP;
+  const width = BODY_HALF_WIDTH + room;
+  const depth = BODY_HALF_DEPTH + room;
+  // In units of the ellipse on which the ball's centre may be at the closest.
+  const x = target.x / width;
+  const z = target.z / depth;
+  const inside = 1 - x * x - z * z;
+  let shiftX = 0;
+  let shiftZ = 0;
+  if (inside > 0) {
+    // To the side of the player it is held at. The lean does not count: it takes the chest past a ball at the centre.
+    const yaw = figure.yaw + pose.twist;
+    const dx = held.x - figure.root.position.x;
+    const dz = held.y - figure.root.position.z;
+    let dirX = (dx * Math.cos(yaw) - dz * Math.sin(yaw)) / width;
+    let dirZ = (dx * Math.sin(yaw) + dz * Math.cos(yaw)) / depth;
+    dirZ += BALL_FRONT_PULL * Math.max(0, 1 - Math.hypot(dirX, dirZ));
+    const length = Math.hypot(dirX, dirZ);
+    if (length > 1e-3) { dirX /= length; dirZ /= length; } else { dirX = 0; dirZ = 1; }
+    const along = x * dirX + z * dirZ;
+    const way = Math.sqrt(along * along + inside) - along; // until it is on the ellipse
+    shiftX = way * dirX * width;
+    shiftZ = way * dirZ * depth;
+  }
+  const blend = frame.restart ? 1 : 1 - Math.exp(-dt / BALL_SHIFT_TAU);
+  figure.ballShiftX += (shiftX - figure.ballShiftX) * blend;
+  figure.ballShiftZ += (shiftZ - figure.ballShiftZ) * blend;
+  target.x += figure.ballShiftX;
+  target.z += figure.ballShiftZ;
+  held.mesh.position.copy(target).applyMatrix4(figure.torso.matrixWorld);
 }
 
 /** Advances the poses of the start of the game. frame.startCall: 1 after "Sticks down!", 2 after "Ready!", else 0. */
@@ -1363,7 +1406,7 @@ function poseStick(figure) {
  * Arms: running swing, blended over by a hand at the stick, guard, keeping seekers off, an arm at the
  * back, wrap, grab, catching and holding a ball (`held`: its position, or null).
  */
-function poseArms(figure, held, reaching, run, moveF, ctx, dt) {
+function poseArms(figure, held, reaching, run, moveF, ctx, frame, dt) {
   const s = Math.sin(figure.phase);
   const still = 1 - run;
   const breathe = Math.sin(figure.idle * 2.2);
@@ -1374,9 +1417,13 @@ function poseArms(figure, held, reaching, run, moveF, ctx, dt) {
   }
   if (held) {
     figure.holdTarget.set(held.x, held.height, held.y).applyMatrix4(_toTorso);
+    keepBallOutside(figure, held, frame, dt);
     if (!figure.holdValid || Math.abs(figure.holdTarget.x) > 0.12) figure.holdSide = figure.holdTarget.x >= 0 ? 1 : -1;
     figure.holdValid = true;
     if (pose.hug > 0) placeHuggedBall(figure, held);
+    held.shift.set(held.mesh.position.x - held.x, held.mesh.position.y - held.height, held.mesh.position.z - held.y);
+  } else {
+    figure.ballShiftX = figure.ballShiftZ = 0;
   }
   updateGrips(figure, held, reaching, dt);
   if (figure.isFlagRunner) updatePush(figure, ctx, dt);
@@ -1683,7 +1730,7 @@ export function updateFigure(figure, player, frame, isFlagRunner, ctx) {
     const duel = figure.runnerDist >= 0 && figure.runnerDist < SEEKER_FACE_RANGE && !player.is_knocked_out;
     separateFromRunner(figure, duel ? ctx.runnerSpheres : null, dt);
   }
-  poseArms(figure, held, reaching, run, moveF, ctx, dt);
+  poseArms(figure, held, reaching, run, moveF, ctx, frame, dt);
   updateMarkers(figure, player, frame, dt);
 }
 

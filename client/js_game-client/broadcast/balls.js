@@ -12,6 +12,7 @@ const FLIGHT_HEIGHT = 1.3;
 const REST_SPEED = 1.5; // m/s real: below this a free volleyball rolls on the grass
 const FLIGHT_SPEED = 5.0; // m/s real: above this it flies at FLIGHT_HEIGHT
 const HEIGHT_TAU = 0.15; // s, easing of the drawn height
+const RELEASE_TAU = 0.06; // s, a released ball gets from where its holder's figure had it to its true position
 // A free dodgeball stays in the air as long as it can beat somebody and lies or bounces on the
 // grass once it cannot: a player can tell the two apart by the height alone.
 const GRAVITY = 9.81; // m/s^2
@@ -143,8 +144,8 @@ export function createBalls() {
       seen: 0, dead: null, ballColor: '', ringColor: '',
       flyingTeam: null, flyingSpeed: 0, // the last time it was seen flying at the opponents, m/s
       // What the figure holding it needs. caught: only in the frame in which an opponent of the thrower caught it,
-      // { x, height, y } where it was drawn before and its speed (m/s). The figure may move the mesh.
-      heldInfo: { x: 0, y: 0, height: 0, radius: 0, mesh, caught: null },
+      // { x, height, y } where it was drawn before and its speed (m/s). The figure may move the mesh, by `shift`.
+      heldInfo: { x: 0, y: 0, height: 0, radius: 0, mesh, caught: null, shift: new THREE.Vector3() },
     };
   }
 
@@ -207,7 +208,7 @@ export function createBalls() {
     const ease = 1 - Math.exp(-dt / HEIGHT_TAU);
     const timeRatio = frame.timeRatio || 1;
     const holders = frame.holders;
-    if (frame.restart || (lastMs !== null && frame.nowMs - lastMs > GAP_MS)) for (const e of pool.values()) { e.h = -1; e.flyingTeam = null; }
+    if (frame.restart || (lastMs !== null && frame.nowMs - lastMs > GAP_MS)) for (const e of pool.values()) { e.h = -1; e.flyingTeam = null; e.heldInfo.shift.set(0, 0, 0); }
     lastMs = frame.nowMs;
 
     if (balls) {
@@ -236,6 +237,14 @@ export function createBalls() {
           frame.localPlayerId !== null && String(holderId) === String(frame.localPlayerId);
         const vel = ball.velocity;
         const speed = (!holding && vel) ? Math.hypot(vel.x || 0, vel.y || 0) * timeRatio : 0;
+
+        const { shift } = e.heldInfo;
+        if (!holding) {
+          // Let go: it goes on from where the figure had it.
+          if (e.h >= 0) e.h = Math.max(r, e.h + shift.y);
+          shift.y = 0;
+          shift.multiplyScalar(Math.exp(-dt / RELEASE_TAU));
+        }
 
         if (!holding && dodge) {
           moveFreeDodgeball(e, ball, speed, r, dt, ease, timeRatio);
@@ -276,6 +285,7 @@ export function createBalls() {
         }
 
         e.mesh.position.set(px, h, py);
+        if (!holding) e.mesh.position.add(shift);
         e.mesh.scale.setScalar(r);
 
         if (speed > 0.01 && dt > 0) {
